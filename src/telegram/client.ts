@@ -184,6 +184,43 @@ export class TelegramClient implements TelegramApi {
     this.#apiBase = options.apiBase ?? "https://api.telegram.org";
   }
 
+  /**
+   * One attempt: fetch, parse, and return the result, or throw a
+   * classified TelegramError (API failure or network/transient failure).
+   * Retries are the caller's job.
+   */
+  async #attemptCall<T>(
+    method: string,
+    params: Record<string, unknown> | FormData,
+    isMultipart = false,
+  ): Promise<T> {
+    const url = `${this.#apiBase}/bot${this.#token}/${method}`;
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers: isMultipart ? undefined : { "Content-Type": "application/json" },
+        body: isMultipart ? (params as FormData) : JSON.stringify(params),
+        signal: AbortSignal.timeout(this.#timeoutMs),
+      });
+    } catch {
+      // Network / timeout failures are transient.
+      throw new TelegramError("transient", "Telegram request failed");
+    }
+    const parsed = (await response.json().catch(() => null)) as TelegramApiResponse<T> | null;
+    if (!response.ok || !parsed || parsed.ok !== true) {
+      const errorCode = parsed?.error_code ?? response.status;
+      const retryAfter = parsed?.parameters?.retry_after;
+      throw new TelegramError(
+        classifyTelegramError(errorCode, parsed?.description, retryAfter),
+        sanitizeTelegramDescription(parsed?.description),
+        errorCode,
+        retryAfter,
+      );
+    }
+    return parsed.result as T;
+  }
+
   async #call<T>(
     method: string,
     params: Record<string, unknown> | FormData,
@@ -194,49 +231,15 @@ export class TelegramClient implements TelegramApi {
       let lastError: TelegramError | undefined;
       for (let attempt = 0; attempt <= this.#maxRetries; attempt++) {
         try {
-          const url = `${this.#apiBase}/bot${this.#token}/${method}`;
-          const response = await fetch(url, {
-            method: "POST",
-            headers: isMultipart ? undefined : { "Content-Type": "application/json" },
-            body: isMultipart ? (params as FormData) : JSON.stringify(params),
-            signal: AbortSignal.timeout(this.#timeoutMs),
-          });
-          const parsed = (await response.json().catch(() => null)) as TelegramApiResponse<T> | null;
-          if (!response.ok || !parsed || parsed.ok !== true) {
-            const errorCode = parsed?.error_code ?? response.status;
-            const retryAfter = parsed?.parameters?.retry_after;
-            const kind = classifyTelegramError(errorCode, parsed?.description, retryAfter);
-            const error = new TelegramError(
-              kind,
-              sanitizeTelegramDescription(parsed?.description),
-              errorCode,
-              retryAfter,
-            );
-            if (error.isRetryable && attempt < this.#maxRetries) {
-              lastError = error;
-              await sleep(backoffDelayMs(attempt, retryAfter));
-              continue;
-            }
-            throw error;
-          }
-          return parsed.result as T;
+          return await this.#attemptCall<T>(method, params, isMultipart);
         } catch (error) {
-          if (error instanceof TelegramError) {
-            if (error.isRetryable && attempt < this.#maxRetries) {
-              lastError = error;
-              await sleep(backoffDelayMs(attempt, error.retryAfterSeconds));
-              continue;
-            }
-            throw error;
-          }
-          // Network / timeout failures are transient.
-          const transient = new TelegramError("transient", "Telegram request failed");
-          if (attempt < this.#maxRetries) {
-            lastError = transient;
-            await sleep(backoffDelayMs(attempt));
+          if (!(error instanceof TelegramError)) throw error;
+          lastError = error;
+          if (error.isRetryable && attempt < this.#maxRetries) {
+            await sleep(backoffDelayMs(attempt, error.retryAfterSeconds));
             continue;
           }
-          throw transient;
+          throw error;
         }
       }
       throw lastError ?? new TelegramError("transient", "Telegram request failed");

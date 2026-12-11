@@ -10,6 +10,31 @@ export interface ByteRange {
 
 const RANGE_RE = /^bytes=(\d*)-(\d*)$/;
 
+/** Suffix range `bytes=-N`: the last N bytes of the file. */
+function suffixRange(suffixStr: string, fileSize: number): ByteRange | null {
+  const suffix = Number(suffixStr);
+  if (!Number.isSafeInteger(suffix) || suffix <= 0) return null;
+  return { start: suffix >= fileSize ? 0 : fileSize - suffix, end: fileSize - 1 };
+}
+
+/** Open or closed range `bytes=A-` / `bytes=A-B`, before clamping. */
+function boundedRange(startStr: string, endStr: string, fileSize: number): ByteRange | null {
+  const start = Number(startStr);
+  if (!Number.isSafeInteger(start) || start < 0) return null;
+  if (endStr === "") return { start, end: fileSize - 1 };
+  const end = Number(endStr);
+  if (!Number.isSafeInteger(end) || end < 0) return null;
+  return { start, end };
+}
+
+/** Clamp to the file and reject unsatisfiable ranges. */
+function clampRange(range: ByteRange, fileSize: number): ByteRange | null {
+  if (range.start >= fileSize) return null; // unsatisfiable
+  const end = Math.min(range.end, fileSize - 1);
+  if (range.start > end) return null;
+  return { start: range.start, end };
+}
+
 export function parseRange(header: string, fileSize: number): ByteRange | null {
   if (!Number.isSafeInteger(fileSize) || fileSize <= 0) return null;
   const trimmed = header.trim();
@@ -18,33 +43,12 @@ export function parseRange(header: string, fileSize: number): ByteRange | null {
   if (!match) return null;
   const [, startStr, endStr] = match;
   if (startStr === "" && endStr === "") return null;
-
-  let start: number;
-  let end: number;
-  if (startStr === "") {
-    // Suffix range: last N bytes.
-    const suffix = Number(endStr);
-    if (!Number.isSafeInteger(suffix) || suffix <= 0) return null;
-    if (suffix >= fileSize) {
-      start = 0;
-    } else {
-      start = fileSize - suffix;
-    }
-    end = fileSize - 1;
-  } else {
-    start = Number(startStr);
-    if (!Number.isSafeInteger(start) || start < 0) return null;
-    if (endStr === "") {
-      end = fileSize - 1;
-    } else {
-      end = Number(endStr);
-      if (!Number.isSafeInteger(end) || end < 0) return null;
-    }
-  }
-  if (start >= fileSize) return null; // unsatisfiable
-  if (end >= fileSize) end = fileSize - 1;
-  if (start > end) return null;
-  return { start, end };
+  const parsed =
+    startStr === ""
+      ? suffixRange(endStr as string, fileSize)
+      : boundedRange(startStr as string, endStr as string, fileSize);
+  if (!parsed) return null;
+  return clampRange(parsed, fileSize);
 }
 
 /**

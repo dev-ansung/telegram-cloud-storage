@@ -163,6 +163,129 @@ async function processItem(
   }
 }
 
+interface ItemOutcomeResult {
+  deleted: boolean;
+  failed: boolean;
+  /** Last error code, only for retry_wait outcomes. */
+  lastError: string | null;
+}
+
+/**
+ * Persist one item's outcome. Returns whether it was deleted or failed,
+ * and the error code when it must be retried.
+ */
+async function persistItemOutcome(
+  ctx: AppContext,
+  item: CleanupJobItemRow,
+  outcome: { status: CleanupJobItemRow["status"]; errorCode: string | null },
+  attempts: number,
+  nowStr: string,
+): Promise<ItemOutcomeResult> {
+  if (outcome.status === "deleted") {
+    await updateCleanupJobItem(ctx.db, item.id, {
+      status: "deleted",
+      attempts,
+      last_error_code: null,
+      updated_at: nowStr,
+    });
+    return { deleted: true, failed: false, lastError: null };
+  }
+  if (outcome.status === "unavailable") {
+    // Unavailable items do not block the job: the message cannot be
+    // removed, but logical deletion already holds (§10.2).
+    await updateCleanupJobItem(ctx.db, item.id, {
+      status: "unavailable",
+      attempts,
+      last_error_code: outcome.errorCode,
+      updated_at: nowStr,
+    });
+    return { deleted: false, failed: false, lastError: null };
+  }
+  if (attempts >= MAX_ITEM_ATTEMPTS) {
+    await updateCleanupJobItem(ctx.db, item.id, {
+      status: "failed",
+      attempts,
+      last_error_code: outcome.errorCode,
+      updated_at: nowStr,
+    });
+    return { deleted: false, failed: true, lastError: outcome.errorCode };
+  }
+  await updateCleanupJobItem(ctx.db, item.id, {
+    status: "retry_wait",
+    attempts,
+    available_at: new Date(ctx.now().getTime() + retryDelayMs(attempts)).toISOString(),
+    last_error_code: outcome.errorCode,
+    updated_at: nowStr,
+  });
+  return { deleted: false, failed: false, lastError: outcome.errorCode };
+}
+
+/** Process one job's actionable items; returns counts and last error. */
+async function processJobItems(
+  ctx: AppContext,
+  job: CleanupJobRow,
+  nowStr: string,
+): Promise<{ itemsDeleted: number; itemsFailed: number; lastError: string | null }> {
+  const items = await listCleanupJobItems(ctx.db, job.id);
+  let itemsDeleted = 0;
+  let itemsFailed = 0;
+  let lastError: string | null = null;
+  for (const item of items) {
+    const actionable =
+      (item.status === "pending" || item.status === "retry_wait") && item.available_at <= nowStr;
+    if (!actionable) continue;
+    const outcome = await processItem(ctx, item);
+    const result = await persistItemOutcome(ctx, item, outcome, item.attempts + 1, nowStr);
+    if (result.deleted) itemsDeleted++;
+    if (result.failed) itemsFailed++;
+    if (result.lastError) lastError = result.lastError;
+  }
+  return { itemsDeleted, itemsFailed, lastError };
+}
+
+/** Derive the job status from its items' final states. */
+function deriveJobStatus(items: CleanupJobItemRow[]): CleanupJobRow["status"] {
+  if (items.some((i) => i.status === "failed")) return "failed";
+  if (items.some((i) => i.status === "retry_wait" || i.status === "pending")) return "retry_wait";
+  if (items.some((i) => i.status === "unavailable")) return "partial";
+  return "completed";
+}
+
+/**
+ * Finalize one claimed job: derive its status, persist it, and release
+ * what it was cleaning up on terminal outcomes (§10.1).
+ */
+async function finalizeJob(
+  ctx: AppContext,
+  job: CleanupJobRow,
+  lastError: string | null,
+  nowStr: string,
+): Promise<void> {
+  const refreshed = await listCleanupJobItems(ctx.db, job.id);
+  const jobStatus = deriveJobStatus(refreshed);
+  await updateCleanupJob(ctx.db, job.id, {
+    status: jobStatus,
+    attempts: job.attempts + 1,
+    available_at:
+      jobStatus === "retry_wait"
+        ? new Date(ctx.now().getTime() + retryDelayMs(job.attempts + 1)).toISOString()
+        : nowStr,
+    last_error_code: lastError,
+    updated_at: nowIso(ctx),
+  });
+  // Terminal job outcomes release what they were cleaning up (§10.1):
+  // a file whose messages are deleted (or provably unremovable) moves
+  // deleting -> deleted; a cancelled/expired upload's staging rows go
+  // once its messages are gone.
+  if ((jobStatus === "completed" || jobStatus === "partial") && job.file_id) {
+    await setFileStatus(ctx.db, job.file_id, "deleted", nowIso(ctx));
+  }
+  if (jobStatus === "completed" && job.upload_id) {
+    await deleteUploadParts(ctx.db, job.upload_id);
+    await deleteUploadCandidates(ctx.db, job.upload_id);
+  }
+}
+
 /**
  * Claim due jobs with leases and process them in bounded batches (§10.2).
  * Safe to run more than once; a crashed run's lease expires and the job
@@ -185,88 +308,10 @@ export async function processDueCleanupJobs(ctx: AppContext): Promise<{
     const claimed = await claimCleanupJob(ctx.db, job.id, nowStr, leaseUntil);
     if (!claimed) continue; // another worker claimed it
     jobsProcessed++;
-    const items = await listCleanupJobItems(ctx.db, job.id);
-    const actionable = items.filter(
-      (i) => (i.status === "pending" || i.status === "retry_wait") && i.available_at <= nowStr,
-    );
-    let hasRetry = false;
-    let hasFailed = false;
-    let lastError: string | null = null;
-    for (const item of actionable) {
-      const outcome = await processItem(ctx, item);
-      const attempts = item.attempts + 1;
-      if (outcome.status === "deleted") {
-        itemsDeleted++;
-        await updateCleanupJobItem(ctx.db, item.id, {
-          status: "deleted",
-          attempts,
-          last_error_code: null,
-          updated_at: nowIso(ctx),
-        });
-      } else if (outcome.status === "unavailable") {
-        // Unavailable items do not block the job: the message cannot be
-        // removed, but logical deletion already holds (§10.2).
-        await updateCleanupJobItem(ctx.db, item.id, {
-          status: "unavailable",
-          attempts,
-          last_error_code: outcome.errorCode,
-          updated_at: nowIso(ctx),
-        });
-      } else if (outcome.status === "retry_wait") {
-        hasRetry = true;
-        lastError = outcome.errorCode;
-        if (attempts >= MAX_ITEM_ATTEMPTS) {
-          hasFailed = true;
-          itemsFailed++;
-          await updateCleanupJobItem(ctx.db, item.id, {
-            status: "failed",
-            attempts,
-            last_error_code: outcome.errorCode,
-            updated_at: nowIso(ctx),
-          });
-        } else {
-          await updateCleanupJobItem(ctx.db, item.id, {
-            status: "retry_wait",
-            attempts,
-            available_at: new Date(ctx.now().getTime() + retryDelayMs(attempts)).toISOString(),
-            last_error_code: outcome.errorCode,
-            updated_at: nowIso(ctx),
-          });
-        }
-      }
-    }
-    const refreshed = await listCleanupJobItems(ctx.db, job.id);
-    const anyFailed = refreshed.some((i) => i.status === "failed");
-    const anyRetry = refreshed.some((i) => i.status === "retry_wait" || i.status === "pending");
-    const anyUnavailable = refreshed.some((i) => i.status === "unavailable");
-    let jobStatus: CleanupJobRow["status"];
-    if (anyFailed) jobStatus = "failed";
-    else if (anyRetry) jobStatus = "retry_wait";
-    else if (anyUnavailable) jobStatus = "partial";
-    else jobStatus = "completed";
-    await updateCleanupJob(ctx.db, job.id, {
-      status: jobStatus,
-      attempts: job.attempts + 1,
-      available_at:
-        jobStatus === "retry_wait"
-          ? new Date(ctx.now().getTime() + retryDelayMs(job.attempts + 1)).toISOString()
-          : nowStr,
-      last_error_code: lastError,
-      updated_at: nowIso(ctx),
-    });
-    void hasRetry;
-    void hasFailed;
-    // Terminal job outcomes release what they were cleaning up (§10.1):
-    // a file whose messages are deleted (or provably unremovable) moves
-    // deleting -> deleted; a cancelled/expired upload's staging rows go
-    // once its messages are gone.
-    if ((jobStatus === "completed" || jobStatus === "partial") && job.file_id) {
-      await setFileStatus(ctx.db, job.file_id, "deleted", nowIso(ctx));
-    }
-    if (jobStatus === "completed" && job.upload_id) {
-      await deleteUploadParts(ctx.db, job.upload_id);
-      await deleteUploadCandidates(ctx.db, job.upload_id);
-    }
+    const result = await processJobItems(ctx, job, nowStr);
+    itemsDeleted += result.itemsDeleted;
+    itemsFailed += result.itemsFailed;
+    await finalizeJob(ctx, job, result.lastError, nowStr);
   }
   return { jobsProcessed, itemsDeleted, itemsFailed };
 }

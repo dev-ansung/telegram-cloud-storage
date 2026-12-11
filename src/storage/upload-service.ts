@@ -104,6 +104,91 @@ function validateCreateInput(
   return { filename, mimeType, size: input.size };
 }
 
+interface CandidateSelection {
+  candidates: Array<{ id: string; name: string; priority: number }>;
+  preferredChannelId: string | null;
+}
+
+/**
+ * Resolve the destination candidates. A pinned channel (by id or name)
+ * replaces the hash placement; silent failover needs an explicit opt-in.
+ */
+async function resolveCandidates(
+  ctx: AppContext,
+  input: CreateUploadInput,
+  candidates: Array<{ id: string; name: string; priority: number }>,
+): Promise<CandidateSelection> {
+  if (!input.channel) return { candidates, preferredChannelId: null };
+  const pinned =
+    (await findChannelById(ctx.db, input.channel)) ??
+    (await findChannelByName(ctx.db, input.channel));
+  if (!pinned) throw notFound("Requested channel does not exist");
+  if (pinned.enabled !== 1)
+    throw unprocessable("Requested channel is disabled", "channel_disabled");
+  return {
+    candidates: input.allow_failover
+      ? [pinned, ...candidates.filter((c) => c.id !== pinned.id)]
+      : [{ id: pinned.id, name: pinned.name, priority: pinned.priority }],
+    preferredChannelId: pinned.id,
+  };
+}
+
+/**
+ * Idempotency (§8.1 step 6): same key + same fingerprint returns the
+ * original session; same key + different fingerprint conflicts.
+ * Returns the original session info when it exists, else null.
+ */
+async function findIdempotentSession(
+  ctx: AppContext,
+  input: CreateUploadInput,
+  fingerprint: string,
+): Promise<UploadSessionInfo | null> {
+  if (!input.idempotencyKey) return null;
+  const existing = await findIdempotencyKey(ctx.db, input.idempotencyKey);
+  if (!existing) return null;
+  if (existing.request_fingerprint !== fingerprint) {
+    throw conflict(
+      "Idempotency-Key was already used with a different request",
+      "idempotency_conflict",
+    );
+  }
+  const session = await findUploadSession(ctx.db, existing.resource_id);
+  return session ? sessionInfo(ctx, session) : null;
+}
+
+/** Persist a new session, its routing snapshot, and its idempotency key. */
+async function persistSession(
+  ctx: AppContext,
+  session: UploadSessionRow,
+  candidates: Array<{ id: string; name: string; priority: number }>,
+  input: CreateUploadInput,
+  fingerprint: string,
+  nowStr: string,
+): Promise<void> {
+  await insertUploadSession(ctx.db, session);
+  await insertUploadCandidates(
+    ctx.db,
+    candidates.map((c, i) => ({
+      upload_id: session.id,
+      ordinal: i,
+      storage_channel_id: c.id,
+      state: i === 0 ? "active" : "pending",
+      failure_code: null,
+      updated_at: nowStr,
+    })),
+  );
+  if (input.idempotencyKey) {
+    await insertIdempotencyKey(ctx.db, {
+      key: input.idempotencyKey,
+      operation: "uploads:create",
+      request_fingerprint: fingerprint,
+      resource_id: session.id,
+      created_at: nowStr,
+      expires_at: session.expires_at,
+    });
+  }
+}
+
 export async function createUpload(
   ctx: AppContext,
   input: CreateUploadInput,
@@ -117,21 +202,8 @@ export async function createUpload(
     JSON.stringify({ filename, mime_type: mimeType, size, channel: input.channel ?? null }),
   );
 
-  // Idempotency (§8.1 step 6): same key + same fingerprint returns the
-  // original session; same key + different fingerprint conflicts.
-  if (input.idempotencyKey) {
-    const existing = await findIdempotencyKey(ctx.db, input.idempotencyKey);
-    if (existing) {
-      if (existing.request_fingerprint !== fingerprint) {
-        throw conflict(
-          "Idempotency-Key was already used with a different request",
-          "idempotency_conflict",
-        );
-      }
-      const session = await findUploadSession(ctx.db, existing.resource_id);
-      if (session) return sessionInfo(ctx, session);
-    }
-  }
+  const idempotent = await findIdempotentSession(ctx, input, fingerprint);
+  if (idempotent) return idempotent;
 
   // Routing snapshot (§5.1): persisted candidates; pool changes affect
   // new sessions only.
@@ -140,24 +212,11 @@ export async function createUpload(
     throw unprocessable("No enabled storage destination is available", "no_destination");
   }
   const uploadId = newId("upl_");
-  let candidates = await selectCandidates(
+  const placed = await selectCandidates(
     uploadId,
     enabled.map((c) => ({ id: c.id, name: c.name, priority: c.priority })),
   );
-  let preferredChannelId: string | null = null;
-  if (input.channel) {
-    const pinned =
-      (await findChannelById(ctx.db, input.channel)) ??
-      (await findChannelByName(ctx.db, input.channel));
-    if (!pinned) throw notFound("Requested channel does not exist");
-    if (pinned.enabled !== 1)
-      throw unprocessable("Requested channel is disabled", "channel_disabled");
-    preferredChannelId = pinned.id;
-    // Pinned destination: no silent failover unless the caller opts in.
-    candidates = input.allow_failover
-      ? [pinned, ...candidates.filter((c) => c.id !== pinned.id)]
-      : [{ id: pinned.id, name: pinned.name, priority: pinned.priority }];
-  }
+  const { candidates, preferredChannelId } = await resolveCandidates(ctx, input, placed);
   const primary = candidates[0];
   if (primary === undefined) {
     throw unprocessable("No enabled storage destination is available", "no_destination");
@@ -181,28 +240,7 @@ export async function createUpload(
     expires_at: expiresAt,
     completed_at: null,
   };
-  await insertUploadSession(ctx.db, session);
-  await insertUploadCandidates(
-    ctx.db,
-    candidates.map((c, i) => ({
-      upload_id: uploadId,
-      ordinal: i,
-      storage_channel_id: c.id,
-      state: i === 0 ? "active" : "pending",
-      failure_code: null,
-      updated_at: nowStr,
-    })),
-  );
-  if (input.idempotencyKey) {
-    await insertIdempotencyKey(ctx.db, {
-      key: input.idempotencyKey,
-      operation: "uploads:create",
-      request_fingerprint: fingerprint,
-      resource_id: uploadId,
-      created_at: nowStr,
-      expires_at: expiresAt,
-    });
-  }
+  await persistSession(ctx, session, candidates, input, fingerprint, nowStr);
   return sessionInfo(ctx, session);
 }
 
@@ -253,37 +291,39 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * Accept one chunk (§8.3). The caller (router) has already verified the
- * signed capability. Reads at most one bounded chunk; never buffers the
- * whole file. Idempotent on identical bytes, 409 on different bytes.
+ * A completed session's parts live in file_chunks (staging rows were
+ * removed at completion); a repeated part with identical bytes is still
+ * idempotent, anything else conflicts.
  */
-export async function acceptPart(
+async function handleCompletedSessionPart(
   ctx: AppContext,
-  uploadId: string,
+  session: UploadSessionRow,
   partNumber: number,
   bytes: Uint8Array,
 ): Promise<AcceptedPart> {
-  const session = await findUploadSession(ctx.db, uploadId);
-  if (!session) throw notFound("Upload session not found");
-  if (session.status === "completed") {
-    // A completed session's parts live in file_chunks (staging rows were
-    // removed at completion); a repeated part with identical bytes is
-    // still idempotent.
-    const chunks = await listFileChunks(ctx.db, uploadId);
-    const existing = chunks.find((c) => c.part_number === partNumber);
-    if (existing && existing.size_bytes === bytes.length) {
-      const digest = await sha256Hex(bytes);
-      if (existing.sha256 === digest) {
-        return {
-          part_number: partNumber,
-          size_bytes: existing.size_bytes,
-          sha256: existing.sha256,
-          status: session.status,
-        };
-      }
+  const chunks = await listFileChunks(ctx.db, session.id);
+  const existing = chunks.find((c) => c.part_number === partNumber);
+  if (existing && existing.size_bytes === bytes.length) {
+    const digest = await sha256Hex(bytes);
+    if (existing.sha256 === digest) {
+      return {
+        part_number: partNumber,
+        size_bytes: existing.size_bytes,
+        sha256: existing.sha256,
+        status: session.status,
+      };
     }
-    throw conflict("Upload session is already completed", "session_completed");
   }
+  throw conflict("Upload session is already completed", "session_completed");
+}
+
+/** Validate an active session and part; returns the part's SHA-256. */
+async function validateActivePart(
+  ctx: AppContext,
+  session: UploadSessionRow,
+  partNumber: number,
+  bytes: Uint8Array,
+): Promise<string> {
   if (session.status !== "created" && session.status !== "uploading") {
     throw conflict(`Upload session is ${session.status}`, "session_state");
   }
@@ -297,25 +337,47 @@ export async function acceptPart(
   if (bytes.length !== expected) {
     throw badRequest(`Chunk ${partNumber} must be exactly ${expected} bytes, got ${bytes.length}`);
   }
-  const digest = await sha256Hex(bytes);
+  return sha256Hex(bytes);
+}
 
+/**
+ * Return the already-committed part when it matches, else null to
+ * proceed. A committed part with different content conflicts.
+ */
+async function checkExistingPart(
+  ctx: AppContext,
+  uploadId: string,
+  partNumber: number,
+  bytes: Uint8Array,
+  digest: string,
+  status: string,
+): Promise<AcceptedPart | null> {
   const existing = await findUploadPart(ctx.db, uploadId, partNumber);
-  if (existing) {
-    if (existing.sha256 === digest && existing.size_bytes === bytes.length) {
-      return {
-        part_number: partNumber,
-        size_bytes: existing.size_bytes,
-        sha256: existing.sha256,
-        status: session.status,
-      };
-    }
-    throw conflict("This part was already uploaded with different content.");
+  if (!existing) return null;
+  if (existing.sha256 === digest && existing.size_bytes === bytes.length) {
+    return {
+      part_number: partNumber,
+      size_bytes: existing.size_bytes,
+      sha256: existing.sha256,
+      status,
+    };
   }
+  throw conflict("This part was already uploaded with different content.");
+}
 
-  // Reserve the part so concurrent duplicate sends cannot both upload to
-  // Telegram (§8.3 step 8). The idempotency table's primary key gives an
-  // atomic reservation; a conflicting reservation is polled briefly for
-  // the committed part before reporting a conflict.
+/**
+ * Reserve the part so concurrent duplicate sends cannot both upload to
+ * Telegram (§8.3 step 8). Returns the committed part when another
+ * request won the race, else null meaning this caller holds the
+ * reservation and must proceed with the upload.
+ */
+async function reservePart(
+  ctx: AppContext,
+  uploadId: string,
+  partNumber: number,
+  digest: string,
+  status: string,
+): Promise<AcceptedPart | null> {
   const reservationKey = `part:${uploadId}:${partNumber}`;
   const reserved = await insertIdempotencyKey(ctx.db, {
     key: reservationKey,
@@ -325,35 +387,49 @@ export async function acceptPart(
     created_at: nowIso(ctx),
     expires_at: new Date(ctx.now().getTime() + 5 * 60_000).toISOString(),
   });
-  if (!reserved) {
-    for (let attempt = 0; attempt < 5; attempt++) {
-      await sleep(200);
-      const committed = await findUploadPart(ctx.db, uploadId, partNumber);
-      if (committed) {
-        if (committed.sha256 === digest) {
-          return {
-            part_number: partNumber,
-            size_bytes: committed.size_bytes,
-            sha256: committed.sha256,
-            status: session.status,
-          };
-        }
-        throw conflict("This part was already uploaded with different content.");
-      }
+  if (reserved) return null;
+  // A conflicting reservation is polled briefly for the committed part
+  // before reporting a conflict.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await sleep(200);
+    const committed = await findUploadPart(ctx.db, uploadId, partNumber);
+    if (!committed) continue;
+    if (committed.sha256 === digest) {
+      return {
+        part_number: partNumber,
+        size_bytes: committed.size_bytes,
+        sha256: committed.sha256,
+        status,
+      };
     }
-    throw conflict("This part is already being uploaded by another request", "part_in_progress");
+    throw conflict("This part was already uploaded with different content.");
   }
+  throw conflict("This part is already being uploaded by another request", "part_in_progress");
+}
 
-  // Telegram upload happens OUTSIDE any D1 transaction (§7.3).
+interface UploadedPart {
+  channel: { id: string; chat_id: string };
+  credential: { id: string };
+  fileId: string;
+  messageId: number;
+}
+
+/** Upload one part to Telegram, outside any D1 transaction (§7.3). */
+async function uploadPartToTelegram(
+  ctx: AppContext,
+  session: UploadSessionRow,
+  partNumber: number,
+  bytes: Uint8Array,
+): Promise<UploadedPart> {
   const { channel, credential, client } = await buildChannelClient(ctx, session.active_channel_id);
-  let uploaded: { fileId: string; messageId: number };
   try {
-    uploaded = await uploadDocument(
+    const uploaded = await uploadDocument(
       client,
       channel.chat_id,
       bytes,
       `${session.filename}.part${partNumber}`,
     );
+    return { channel, credential, fileId: uploaded.fileId, messageId: uploaded.messageId };
   } catch (error) {
     if (error instanceof TelegramError) {
       // Classify: auth/permission/invalid errors are not transient and
@@ -364,12 +440,26 @@ export async function acceptPart(
     }
     throw error;
   }
+}
 
+/**
+ * Record the accepted part. A D1 failure after Telegram accepted the
+ * message records the orphan for reconciliation, then fails so the
+ * client retries (§8.3 step 11).
+ */
+async function recordAcceptedPart(
+  ctx: AppContext,
+  session: UploadSessionRow,
+  partNumber: number,
+  bytes: Uint8Array,
+  digest: string,
+  uploaded: UploadedPart,
+): Promise<AcceptedPart> {
   const partRow: UploadPartRow = {
-    upload_id: uploadId,
+    upload_id: session.id,
     part_number: partNumber,
-    storage_channel_id: channel.id,
-    credential_version_id: credential.id,
+    storage_channel_id: uploaded.channel.id,
+    credential_version_id: uploaded.credential.id,
     telegram_file_id: uploaded.fileId,
     telegram_message_id: uploaded.messageId,
     size_bytes: bytes.length,
@@ -380,13 +470,10 @@ export async function acceptPart(
   try {
     await insertUploadPart(ctx.db, partRow);
   } catch {
-    // D1 write failed after Telegram accepted the message (§8.3 step 11):
-    // record the uncertain side effect as a cleanup item so the orphan
-    // message can be reconciled, then fail so the client retries.
-    await createCleanupJobForParts(ctx, null, uploadId, [
+    await createCleanupJobForParts(ctx, null, session.id, [
       {
-        storage_channel_id: channel.id,
-        credential_version_id: credential.id,
+        storage_channel_id: uploaded.channel.id,
+        credential_version_id: uploaded.credential.id,
         telegram_message_id: uploaded.messageId,
       },
     ]);
@@ -395,9 +482,41 @@ export async function acceptPart(
     );
   }
   if (session.status === "created") {
-    await setSessionStatus(ctx.db, uploadId, "uploading", session.version);
+    await setSessionStatus(ctx.db, session.id, "uploading", session.version);
   }
   return { part_number: partNumber, size_bytes: bytes.length, sha256: digest, status: "uploading" };
+}
+
+/**
+ * Accept one chunk (§8.3). The caller (router) has already verified the
+ * signed capability. Reads at most one bounded chunk; never buffers the
+ * whole file. Idempotent on identical bytes, 409 on different bytes.
+ */
+export async function acceptPart(
+  ctx: AppContext,
+  uploadId: string,
+  partNumber: number,
+  bytes: Uint8Array,
+): Promise<AcceptedPart> {
+  const session = await findUploadSession(ctx.db, uploadId);
+  if (!session) throw notFound("Upload session not found");
+  if (session.status === "completed") {
+    return handleCompletedSessionPart(ctx, session, partNumber, bytes);
+  }
+  const digest = await validateActivePart(ctx, session, partNumber, bytes);
+  const existing = await checkExistingPart(
+    ctx,
+    uploadId,
+    partNumber,
+    bytes,
+    digest,
+    session.status,
+  );
+  if (existing) return existing;
+  const raced = await reservePart(ctx, uploadId, partNumber, digest, session.status);
+  if (raced) return raced;
+  const uploaded = await uploadPartToTelegram(ctx, session, partNumber, bytes);
+  return recordAcceptedPart(ctx, session, partNumber, bytes, digest, uploaded);
 }
 
 export interface CompletedFile {
