@@ -1,6 +1,11 @@
 // Stable error mapping and response envelope (TECHNICAL.md §11.2).
 // Internal details and upstream (Telegram) error bodies are never leaked:
 // unknown failures map to a generic 500; known HttpErrors pass through.
+// A classified TelegramError maps by kind instead of falling through
+// to 500, so a bad chat ID or a revoked token is reported as a 4xx
+// with an actionable message rather than "Unexpected internal error".
+
+import { TelegramError } from "../telegram/client";
 
 export interface ErrorEnvelope {
   error: { code: string; message: string; request_id: string };
@@ -52,6 +57,48 @@ export function errorResponse(
 export function errorResponseFor(error: unknown, requestId: string): Response {
   if (error instanceof HttpError) {
     return errorResponse(error.status, error.code, error.message, requestId);
+  }
+  if (error instanceof TelegramError) {
+    // Fixed messages per kind: the upstream description is never used,
+    // so no upstream body or token material can leak into the response.
+    switch (error.kind) {
+      case "invalid_resource":
+        return errorResponse(
+          400,
+          "invalid_resource",
+          "Telegram could not find that bot or channel — check the chat ID and that the bot is an admin of the channel.",
+          requestId,
+        );
+      case "authentication":
+        return errorResponse(
+          401,
+          "unauthorized",
+          "Telegram rejected the bot token — check that it is still valid.",
+          requestId,
+        );
+      case "permission":
+        return errorResponse(
+          403,
+          "forbidden",
+          "Telegram refused: the bot does not have access to that channel — add it as an admin of the channel.",
+          requestId,
+        );
+      case "rate_limited":
+        return errorResponse(
+          429,
+          "rate_limited",
+          "Telegram rate-limited the request — try again shortly.",
+          requestId,
+        );
+      case "transient":
+      case "permanent":
+        return errorResponse(
+          502,
+          "upstream_error",
+          "Telegram is temporarily unavailable — try again shortly.",
+          requestId,
+        );
+    }
   }
   // Never leak internal or upstream details.
   return errorResponse(500, "internal_error", "Unexpected internal error", requestId);

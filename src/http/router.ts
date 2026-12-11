@@ -310,7 +310,7 @@ async function createChannelRoute({ request, ctx }: HandlerArgs): Promise<Respon
   await requireAuth(request, ctx, "channels:write");
   const body = await readJsonBody(request);
   const channel = await createChannel(ctx, {
-    name: body.name as string,
+    name: body.name as string | undefined,
     chat_id: body.chat_id as string,
     bot_token: body.bot_token as string,
     priority: body.priority as number | undefined,
@@ -334,6 +334,8 @@ async function updateChannelRoute({ request, ctx, params }: HandlerArgs): Promis
   const body = await readJsonBody(request);
   return jsonResponse(
     await updateChannel(ctx, routeParam(params, "id"), {
+      name: body.name as string | undefined,
+      chat_id: body.chat_id as string | undefined,
       priority: body.priority as number | undefined,
       enabled: body.enabled as boolean | undefined,
     }),

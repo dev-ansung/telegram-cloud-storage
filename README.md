@@ -302,10 +302,12 @@ removed.
 
   `POST`                  `/api/channels`                                                   Add a destination and
                                                                                             initial bot credential
+                                                                                            (name optional —
+                                                                                            defaults to bot name)
 
   `PATCH`                 `/api/channels/{channel_id}`                                      Update destination
-                                                                                            settings or add a
-                                                                                            credential version
+                                                                                            name, chat ID, priority
+                                                                                            or enabled
 
   `POST`                  `/api/channels/{channel_id}/credentials/{credential_id}/retire`   Retire a credential
                                                                                             version when safe

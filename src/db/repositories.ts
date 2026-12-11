@@ -323,6 +323,8 @@ export async function updateChannelSettings(
   db: D1Database,
   id: string,
   fields: {
+    name?: string;
+    chat_id?: string;
     priority?: number;
     enabled?: number;
     current_credential_id?: string;
@@ -331,6 +333,14 @@ export async function updateChannelSettings(
 ): Promise<boolean> {
   const sets: string[] = [];
   const params: unknown[] = [];
+  if (fields.name !== undefined) {
+    sets.push("name = ?");
+    params.push(fields.name);
+  }
+  if (fields.chat_id !== undefined) {
+    sets.push("chat_id = ?");
+    params.push(fields.chat_id);
+  }
   if (fields.priority !== undefined) {
     sets.push("priority = ?");
     params.push(fields.priority);

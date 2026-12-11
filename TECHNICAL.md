@@ -963,7 +963,8 @@ codes and retain sanitized diagnostic context.
 
 ### 11.3 Channel payloads
 
-Create destination:
+Create destination (`name` is optional — when blank, the bot's username
+from `getMe` is used as the destination name):
 
 ``` json
 {
@@ -975,18 +976,28 @@ Create destination:
 }
 ```
 
-The service validates the token with `getMe`, validates bot access to
-the channel, creates or resolves the bot identity, stores a new
-encrypted credential version, and returns safe metadata.
+The service validates the chat ID format first (a numeric Telegram ID
+or a @username — an internal `ch_…` ID is rejected with a 400),
+validates the token with `getMe`, validates bot access to the channel,
+creates or resolves the bot identity, stores a new encrypted credential
+version, and returns safe metadata. A Telegram failure is mapped by
+kind (not found → 400, bad token → 401, no access → 403, rate-limited
+→ 429, Telegram unavailable → 502) instead of a generic 500.
 
 Update destination settings without changing credential identity:
 
 ``` json
 {
+  "name": "archive-primary-2",
+  "chat_id": "-1001234567890",
   "priority": 50,
   "enabled": true
 }
 ```
+
+A rename keeps the same bot identity and credential. Changing
+`chat_id` is verified with `getChat` using the current credential
+before it is saved, so a bad chat ID never replaces a working one.
 
 Credential rotation should use a dedicated endpoint and produce a new
 credential version. Do not overload generic PATCH semantics in a way

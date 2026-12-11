@@ -156,7 +156,7 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
 <tr><td>POST</td><td>/api/channels</td><td>Add a destination + bot credential (channels:write)</td></tr>
 <tr><td>GET</td><td>/api/channels/:id</td><td>One destination (channels:read)</td></tr>
 <tr><td>GET</td><td>/api/channels/:id/health</td><td>Per-bot health: getMe + getChat right now (channels:read)</td></tr>
-<tr><td>PATCH</td><td>/api/channels/:id</td><td>Update priority / enabled (channels:write)</td></tr>
+<tr><td>PATCH</td><td>/api/channels/:id</td><td>Update name, chat ID, priority / enabled (channels:write)</td></tr>
 <tr><td>DELETE</td><td>/api/channels/:id</td><td>Disable a destination (channels:delete)</td></tr>
 <tr><td>POST</td><td>/api/channels/:id/credentials</td><td>Rotate a bot credential (credentials:write)</td></tr>
 <tr><td>POST</td><td>/api/channels/:id/credentials/:credentialId/retire</td><td>Retire a credential version (credentials:write)</td></tr>
@@ -186,10 +186,12 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
 </div>
 <div class="card">
 <h2>Add a destination</h2>
-<label for="chName">Name</label>
-<input type="text" id="chName" placeholder="FileDump" autocomplete="off">
-<label for="chChatId">Channel chat ID</label>
-<input type="text" id="chChatId" placeholder="-100…" autocomplete="off">
+<label for="chName">Destination name (defaults to bot name)</label>
+<input type="text" id="chName" placeholder="an_muse2_bot" autocomplete="off">
+<p class="muted">Leave blank to use the bot's name.</p>
+<label for="chChatId">Telegram channel chat ID (e.g. -100…)</label>
+<input type="text" id="chChatId" placeholder="-1005831784371" autocomplete="off">
+<p class="muted">This is the Telegram channel ID — a number like -100…. The ch_… value in the pool list above is the Worker's internal ID, not the chat ID: do not paste it here.</p>
 <label for="chBotToken">Bot token</label>
 <input type="password" id="chBotToken" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
 <label for="chPriority">Priority (1–1000, default 100)</label>
@@ -197,6 +199,22 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
 <div class="row"><button id="addChannelBtn">Add channel</button></div>
 <div id="addChannelErr" class="err" style="display:none"></div>
 <p class="muted">The Worker verifies the token with getMe and proves channel access with getChat before enabling the destination. Bot tokens are never displayed after entry.</p>
+</div>
+<div class="card" id="editCard" style="display:none">
+<h2>Edit a destination</h2>
+<input type="hidden" id="edId">
+<label for="edName">Destination name</label>
+<input type="text" id="edName" autocomplete="off">
+<label for="edChatId">Telegram channel chat ID (e.g. -100…)</label>
+<input type="text" id="edChatId" autocomplete="off">
+<p class="muted">Changing the chat ID is verified with getChat before it is saved. The ch_… value in the pool list is the Worker's internal ID, not the chat ID.</p>
+<label for="edPriority">Priority (1–1000)</label>
+<input type="text" id="edPriority" autocomplete="off">
+<label><input type="checkbox" id="edEnabled" style="width:auto"> Enabled</label>
+<label for="edToken">New bot token (optional — rotates the credential for this bot)</label>
+<input type="password" id="edToken" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+<div class="row"><button id="saveEditBtn">Save changes</button><button id="cancelEditBtn" class="secondary">Cancel</button></div>
+<div id="editErr" class="err" style="display:none"></div>
 </div>
 <div class="card">
 <h2>Rotate a credential</h2>
@@ -413,6 +431,9 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
         var checkBtn = document.createElement("button");
         checkBtn.className = "secondary"; checkBtn.textContent = "Check";
         checkBtn.onclick = function () { checkHealth(c.id, checkBtn); };
+        var editBtn = document.createElement("button");
+        editBtn.className = "secondary"; editBtn.textContent = "Edit";
+        editBtn.onclick = function () { openEdit(c); };
         var toggleBtn = document.createElement("button");
         toggleBtn.className = "secondary"; toggleBtn.textContent = c.enabled ? "Disable" : "Enable";
         toggleBtn.onclick = function () { toggleChannel(c, !c.enabled); };
@@ -426,6 +447,7 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
           updateChannel(c.id, { priority: n });
         };
         cell.appendChild(checkBtn); cell.appendChild(document.createTextNode(" "));
+        cell.appendChild(editBtn); cell.appendChild(document.createTextNode(" "));
         cell.appendChild(toggleBtn); cell.appendChild(document.createTextNode(" "));
         cell.appendChild(priBtn);
         body.appendChild(tr);
@@ -481,14 +503,63 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
     var chatId = el("chChatId").value.trim();
     var botToken = cleanBotToken(el("chBotToken").value);
     var pri = parseInt(el("chPriority").value, 10);
-    if (!name || !chatId || !botToken) { showErr("addChannelErr", "Name, channel chat ID, and bot token are all required."); return; }
+    if (!chatId || !botToken) { showErr("addChannelErr", "Channel chat ID and bot token are required. The name is optional — leave it blank to use the bot's name."); return; }
+    if (chatId.indexOf("ch_") === 0 || chatId.indexOf("bot_") === 0 || chatId.indexOf("cred_") === 0 || chatId.indexOf("tok_") === 0) {
+      showErr("addChannelErr", "That looks like an internal destination ID (ch_…), not a Telegram channel ID. Use the Telegram channel ID (e.g. -100…).");
+      return;
+    }
     if (!pri || pri < 1 || pri > 1000) pri = 100;
     try {
-      await api("/api/channels", { method: "POST", body: { name: name, chat_id: chatId, bot_token: botToken, priority: pri } });
+      await api("/api/channels", { method: "POST", body: { name: name || undefined, chat_id: chatId, bot_token: botToken, priority: pri } });
+      el("chName").value = "";
+      el("chChatId").value = "";
       el("chBotToken").value = "";
       await loadChannels();
       await loadStats();
     } catch (e) { showErr("addChannelErr", String(e && e.message ? e.message : e)); }
+  }
+
+  function openEdit(c) {
+    showErr("editErr", null);
+    el("edId").value = c.id;
+    el("edName").value = c.name || "";
+    el("edChatId").value = c.chat_id || "";
+    el("edPriority").value = String(c.priority || 100);
+    el("edEnabled").checked = !!c.enabled;
+    el("edToken").value = "";
+    el("editCard").style.display = "";
+    el("editCard").scrollIntoView();
+  }
+
+  function closeEdit() {
+    el("editCard").style.display = "none";
+    el("edId").value = "";
+    el("edToken").value = "";
+    showErr("editErr", null);
+  }
+
+  async function saveEdit() {
+    showErr("editErr", null);
+    var id = el("edId").value;
+    var name = el("edName").value.trim();
+    var chatId = el("edChatId").value.trim();
+    var pri = parseInt(el("edPriority").value, 10);
+    var newToken = cleanBotToken(el("edToken").value);
+    if (!id || !name || !chatId) { showErr("editErr", "Name and channel chat ID are required."); return; }
+    if (!pri || pri < 1 || pri > 1000) { showErr("editErr", "Priority must be 1-1000."); return; }
+    if (chatId.indexOf("ch_") === 0 || chatId.indexOf("bot_") === 0 || chatId.indexOf("cred_") === 0 || chatId.indexOf("tok_") === 0) {
+      showErr("editErr", "That looks like an internal destination ID (ch_…), not a Telegram channel ID. Use the Telegram channel ID (e.g. -100…).");
+      return;
+    }
+    try {
+      await api("/api/channels/" + encodeURIComponent(id), { method: "PATCH", body: { name: name, chat_id: chatId, priority: pri, enabled: el("edEnabled").checked } });
+      if (newToken) {
+        await api("/api/channels/" + encodeURIComponent(id) + "/credentials", { method: "POST", body: { bot_token: newToken } });
+      }
+      closeEdit();
+      await loadChannels();
+      await loadStats();
+    } catch (e) { showErr("editErr", String(e && e.message ? e.message : e)); }
   }
 
   async function rotateCredential() {
@@ -691,6 +762,8 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
     el("filesNextBtn").addEventListener("click", loadFiles);
     el("fileSearch").addEventListener("input", renderFiles);
     el("addChannelBtn").addEventListener("click", addChannel);
+    el("saveEditBtn").addEventListener("click", saveEdit);
+    el("cancelEditBtn").addEventListener("click", closeEdit);
     el("rotateBtn").addEventListener("click", rotateCredential);
     el("jobLookupBtn").addEventListener("click", lookupJob);
     el("lookupBtn").addEventListener("click", function () { lookupUpload(false); });

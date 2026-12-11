@@ -17,6 +17,7 @@ import {
   updateChannelSettings,
 } from "../db/repositories";
 import { HttpError, badRequest, notFound } from "../http/errors";
+import { validateChatId } from "./chat-id";
 import { decryptChannelCredential, encryptAndStoreCredential } from "./credentials";
 
 export interface ChannelInfo {
@@ -66,7 +67,8 @@ export async function listChannels(ctx: AppContext): Promise<ChannelInfo[]> {
 }
 
 export interface CreateChannelInput {
-  name: string;
+  /** Optional: when blank, the bot's username from getMe is used. */
+  name?: string;
   chat_id: string;
   bot_token: string;
   priority?: number;
@@ -77,22 +79,26 @@ export async function createChannel(
   ctx: AppContext,
   input: CreateChannelInput,
 ): Promise<ChannelInfo> {
-  const name = input.name?.trim();
-  if (!name || name.length > 128) throw badRequest("channel name must be 1-128 characters");
-  const chatId = input.chat_id?.trim();
-  if (!chatId) throw badRequest("chat_id is required");
+  // Validate the chat ID format before calling Telegram: an internal
+  // destination ID (ch_…) pasted here is a 400, not a Telegram lookup.
+  const chatId = validateChatId(input.chat_id);
   if (!input.bot_token) throw badRequest("bot_token is required");
   const priority = input.priority ?? 100;
   if (!Number.isSafeInteger(priority) || priority < 1 || priority > 1000) {
     throw badRequest("priority must be an integer between 1 and 1000");
   }
-  const existing = await findChannelByName(ctx.db, name);
-  if (existing) throw new HttpError(409, "conflict", "A channel with this name already exists");
 
   // Validate the token with getMe and prove channel access with getChat.
   const client = ctx.telegramFactory(input.bot_token, ctx.config.maxConcurrentTelegramOperations);
   const me = await client.getMe();
   if (!me.is_bot) throw badRequest("The supplied token does not belong to a bot");
+  // A blank name defaults to the bot's username.
+  const name = input.name?.trim() || me.username || "";
+  if (!name || name.length > 128) {
+    throw badRequest("channel name must be 1-128 characters");
+  }
+  const existing = await findChannelByName(ctx.db, name);
+  if (existing) throw new HttpError(409, "conflict", "A channel with this name already exists");
   await client.getChat(chatId);
 
   const now = nowIso(ctx);
@@ -144,8 +150,46 @@ export async function buildChannelClient(ctx: AppContext, channelId: string) {
 }
 
 export interface UpdateChannelInput {
+  name?: string;
+  chat_id?: string;
   priority?: number;
   enabled?: boolean;
+}
+
+async function resolveUpdateName(
+  ctx: AppContext,
+  channelId: string,
+  rawName: string | undefined,
+): Promise<string | undefined> {
+  if (rawName === undefined) return undefined;
+  const name = rawName.trim();
+  if (!name || name.length > 128) {
+    throw badRequest("channel name must be 1-128 characters");
+  }
+  const clash = await findChannelByName(ctx.db, name);
+  if (clash && clash.id !== channelId) {
+    throw new HttpError(409, "conflict", "A channel with this name already exists");
+  }
+  return name;
+}
+
+/**
+ * Validate a new chat ID and, when it differs from the stored one,
+ * verify access with the channel's current credential before saving.
+ * A Telegram failure propagates and the router maps it by kind.
+ */
+async function resolveUpdateChatId(
+  ctx: AppContext,
+  row: StorageChannelRow,
+  rawChatId: string | undefined,
+): Promise<string | undefined> {
+  if (rawChatId === undefined) return undefined;
+  const chatId = validateChatId(rawChatId);
+  if (chatId !== row.chat_id) {
+    const { client } = await buildChannelClient(ctx, row.id);
+    await client.getChat(chatId);
+  }
+  return chatId;
 }
 
 export async function updateChannel(
@@ -155,6 +199,8 @@ export async function updateChannel(
 ): Promise<ChannelInfo> {
   const row = await findChannelById(ctx.db, channelId);
   if (!row) throw notFound("Channel not found");
+  const name = await resolveUpdateName(ctx, channelId, input.name);
+  const chatId = await resolveUpdateChatId(ctx, row, input.chat_id);
   if (
     input.priority !== undefined &&
     (!Number.isSafeInteger(input.priority) || input.priority < 1 || input.priority > 1000)
@@ -162,6 +208,8 @@ export async function updateChannel(
     throw badRequest("priority must be an integer between 1 and 1000");
   }
   const changed = await updateChannelSettings(ctx.db, channelId, {
+    name,
+    chat_id: chatId,
     priority: input.priority,
     enabled: input.enabled === undefined ? undefined : input.enabled ? 1 : 0,
     updated_at: nowIso(ctx),

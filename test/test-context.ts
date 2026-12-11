@@ -14,7 +14,7 @@ import { MockTelegramServer } from "./mock-telegram";
 export const TEST_BOT_TOKEN = "mock-bot-token-1";
 export const TEST_BOT_TOKEN_V2 = "mock-bot-token-1-rotated";
 export const TEST_BOT_ID = 1001;
-export const TEST_CHAT_ID = "test-channel-1";
+export const TEST_CHAT_ID = "-1000000001";
 
 export interface TestEnv {
   ctx: AppContext;
