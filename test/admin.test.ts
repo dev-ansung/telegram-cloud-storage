@@ -87,13 +87,14 @@ describe("admin dashboard (GET / and /admin)", () => {
       // with the current value on edit.
       expect(res.text).toContain('id="chPriority" value="100"');
       expect(res.text).toContain('id="edPriority"');
-      // Watch/Listen player: a Watch button is created for video files, a
-      // Listen button for audio, and the overlay holds the player.
-      expect(res.text).toContain('textContent = "Watch"');
-      expect(res.text).toContain('textContent = "Listen"');
-      expect(res.text).toContain('id="playerOverlay"');
-      expect(res.text).toContain('id="playerVideo"');
-      expect(res.text).toContain('id="playerFreshBtn"');
+      // Filetype-agnostic files: one primary "Open" action per file (the
+      // browser plays video/audio/PDF/images inline and downloads the
+      // rest). No Watch/Listen buttons, no in-page player.
+      expect(res.text).toContain('textContent = "Open"');
+      expect(res.text).not.toContain('textContent = "Watch"');
+      expect(res.text).not.toContain('textContent = "Listen"');
+      expect(res.text).not.toContain('id="playerOverlay"');
+      expect(res.text).not.toContain('id="playerVideo"');
       // The Download button forces an attachment with ?download=1.
       expect(res.text).toContain('"&download=1"');
       // Signed URLs are absolute (the API returns the full origin), so

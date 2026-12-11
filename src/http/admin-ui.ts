@@ -51,12 +51,6 @@ progress { width: 100%; height: 14px; }
 pre { background: #1a202c; color: #e2e8f0; padding: 12px; border-radius: 8px; overflow-x: auto; font-size: 12px; }
 code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
 .drop { border: 2px dashed #a0aec0; border-radius: 10px; padding: 22px; text-align: center; color: #4a5568; margin-top: 10px; }
-.overlay { position: fixed; inset: 0; background: rgba(0,0,0,.75); display: none; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
-.overlay.open { display: flex; }
-.player-card { background: #fff; border-radius: 10px; padding: 14px; max-width: 900px; width: 100%; max-height: 92vh; overflow-y: auto; }
-.player-card h3 { margin: 0; word-break: break-word; }
-.player-card video, .player-card audio { width: 100%; display: block; margin-top: 10px; }
-.player-card video { max-height: 68vh; background: #000; border-radius: 8px; }
 </style>
 </head>
 <body>
@@ -129,24 +123,13 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
 <section id="tab-download" class="panel">
 <div class="card">
 <h2>Download</h2>
-<p class="muted">Browse files, watch a video or listen to audio in the browser, get a signed link, or delete a file (logical delete immediately; Telegram cleanup runs as a background job).</p>
+<p class="muted">Browse files, open a file in the browser, get a signed link, or delete a file (logical delete immediately; Telegram cleanup runs as a background job).</p>
 <div class="row"><button id="filesRefreshBtn">Refresh files</button><input type="text" id="fileSearch" placeholder="Filter by filename…" style="flex:1; min-width:160px"></div>
 <div id="filesErr" class="err" style="display:none"></div>
 <table><thead><tr><th>Filename</th><th>Size</th><th>Chunks</th><th>Created</th><th></th></tr></thead><tbody id="filesBody"></tbody></table>
 <div class="row"><button id="filesNextBtn" class="secondary" style="display:none">Next page</button></div>
 </div>
 </section>
-
-<div id="playerOverlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="playerTitle">
-<div class="player-card">
-<div class="row" style="justify-content:space-between; margin-top:0"><h3 id="playerTitle"></h3><button id="playerCloseBtn" class="secondary">Close</button></div>
-<p class="muted">Playing from a short-lived signed link. If the link expires, get a fresh one below.</p>
-<video id="playerVideo" controls autoplay preload="metadata" style="display:none"></video>
-<audio id="playerAudio" controls autoplay preload="metadata" style="display:none"></audio>
-<div id="playerErr" class="err" style="display:none"></div>
-<div class="row"><button id="playerFreshBtn" class="secondary" style="display:none">Get a fresh link</button></div>
-</div>
-</div>
 
 <section id="tab-api" class="panel">
 <div class="card">
@@ -261,8 +244,6 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
   var healthResults = {};
   var filesCursor = null;
   var filesCache = [];
-  var playerFile = null;
-  var playerKind = null;
   var uploadAbort = null;
   var currentUploadId = null;
 
@@ -631,20 +612,14 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
         + "<td>" + esc(f.chunk_count) + "</td>"
         + "<td>" + esc(fmtTime(f.created_at)) + "</td><td></td>";
       var cell = tr.lastChild;
-      // Watch is the primary action for video, Listen for audio; Download
-      // and Copy signed link stay secondary, Delete stays danger.
-      var kind = playableKind(f);
-      if (kind === "video") {
-        var watchBtn = document.createElement("button");
-        watchBtn.textContent = "Watch";
-        watchBtn.onclick = function () { openPlayer(f, "video"); };
-        cell.appendChild(watchBtn); cell.appendChild(document.createTextNode(" "));
-      } else if (kind === "audio") {
-        var listenBtn = document.createElement("button");
-        listenBtn.textContent = "Listen";
-        listenBtn.onclick = function () { openPlayer(f, "audio"); };
-        cell.appendChild(listenBtn); cell.appendChild(document.createTextNode(" "));
-      }
+      // Filetype-agnostic: one primary action per file. Open opens the
+      // signed link in a new tab — the browser plays video/audio/PDF/
+      // images inline and downloads anything else. Download forces a
+      // download; Copy signed link copies the same link.
+      var openBtn = document.createElement("button");
+      openBtn.textContent = "Open";
+      openBtn.onclick = function () { openFile(f); };
+      cell.appendChild(openBtn); cell.appendChild(document.createTextNode(" "));
       var dlBtn = document.createElement("button");
       dlBtn.className = "secondary"; dlBtn.textContent = "Download";
       dlBtn.onclick = function () { downloadFile(f); };
@@ -661,57 +636,11 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
     });
   }
 
-  function playableKind(f) {
-    var mime = String(f.mime_type || "").toLowerCase();
-    var name = String(f.filename || "").toLowerCase();
-    if (mime.indexOf("video/") === 0 || /\\.(mp4|webm|mov|m4v|mkv)$/.test(name)) return "video";
-    if (mime.indexOf("audio/") === 0 || /\\.(mp3|wav|ogg|oga|m4a|flac)$/.test(name)) return "audio";
-    return null;
-  }
-
-  function showPlayerErr(msg) {
-    showErr("playerErr", msg);
-    el("playerFreshBtn").style.display = "";
-  }
-
-  function onPlayerError() {
-    showPlayerErr("This file could not be played — the signed link may have expired, or the format is not supported by this browser.");
-  }
-
-  async function openPlayer(f, kind) {
-    playerFile = f; playerKind = kind;
-    el("playerTitle").textContent = f.filename;
-    showErr("playerErr", null);
-    el("playerFreshBtn").style.display = "none";
-    el("playerOverlay").classList.add("open");
-    await loadPlayer();
-  }
-
-  async function loadPlayer() {
-    if (!playerFile) return;
+  async function openFile(f) {
     try {
-      var res = await api("/api/files/" + encodeURIComponent(playerFile.file_id) + "/download-url", { method: "POST", body: {} });
-      var url = absUrl(res.download_url);
-      var media = playerKind === "video" ? el("playerVideo") : el("playerAudio");
-      var other = playerKind === "video" ? el("playerAudio") : el("playerVideo");
-      other.pause(); other.removeAttribute("src"); other.load(); other.style.display = "none";
-      media.style.display = "";
-      media.src = url;
-      media.load();
-      var play = media.play();
-      if (play && play.catch) play.catch(function () { /* autoplay blocked; the user can press play */ });
-    } catch (e) {
-      showPlayerErr("Could not get a signed link: " + String(e && e.message ? e.message : e));
-    }
-  }
-
-  function closePlayer() {
-    var v = el("playerVideo"); var a = el("playerAudio");
-    v.pause(); a.pause();
-    v.removeAttribute("src"); a.removeAttribute("src");
-    v.load(); a.load();
-    el("playerOverlay").classList.remove("open");
-    playerFile = null; playerKind = null;
+      var res = await api("/api/files/" + encodeURIComponent(f.file_id) + "/download-url", { method: "POST", body: {} });
+      window.open(absUrl(res.download_url), "_blank");
+    } catch (e) { showErr("filesErr", String(e && e.message ? e.message : e)); }
   }
 
   async function downloadFile(f) {
@@ -856,20 +785,6 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
     el("refreshBtn").addEventListener("click", refreshAll);
     el("channelsRefreshBtn").addEventListener("click", refreshPool);
     el("filesRefreshBtn").addEventListener("click", function () { filesCursor = null; loadFiles(); });
-    el("playerCloseBtn").addEventListener("click", closePlayer);
-    el("playerFreshBtn").addEventListener("click", function () {
-      showErr("playerErr", null);
-      el("playerFreshBtn").style.display = "none";
-      loadPlayer();
-    });
-    el("playerVideo").addEventListener("error", onPlayerError);
-    el("playerAudio").addEventListener("error", onPlayerError);
-    el("playerOverlay").addEventListener("click", function (e) {
-      if (e.target === el("playerOverlay")) closePlayer();
-    });
-    document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && el("playerOverlay").classList.contains("open")) closePlayer();
-    });
     el("filesNextBtn").addEventListener("click", loadFiles);
     el("fileSearch").addEventListener("input", renderFiles);
     el("addBotBtn").addEventListener("click", function () {
