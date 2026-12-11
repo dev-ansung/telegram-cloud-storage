@@ -349,13 +349,17 @@ The dashboard has six use-case tabs: Overview (live stats),
 Upload (real browser uploader: 16 MiB parts via signed transfer
 URLs), Download (file list, signed links, delete), API (the REST
 contract), MCP (tool inventory — Phase 3, not live yet), and
-Settings (pool/channels, credential rotation, load-balancing
+Settings (pool/bots, load-balancing
 weights, cleanup-job lookup). Per-bot health is available at
-`GET /api/channels/{channel_id}/health` and as a Check button per
-channel in Settings: it calls Telegram `getMe` (and `getChat` for
-the channel) with the channel's current credential and reports
-whether the bot is reachable right now. Telegram bots have no
-presence, so a successful `getMe` is the health signal.
+`GET /api/channels/{channel_id}/health` and through the pool's
+Refresh button in Settings, which health-checks every bot at once
+and shows the result in each row's Health column: it calls Telegram
+`getMe` (and `getChat` for the channel) with the channel's current
+credential and reports whether the bot is reachable right now.
+Telegram bots have no presence, so a successful `getMe` is the
+health signal. The pool has a single Add bot button and each bot row
+has an Edit bot button; the add/edit forms only appear when opened,
+and priority (1–1000, default 100) is a field in both forms.
 
 ## MCP integration
 

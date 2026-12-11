@@ -69,6 +69,24 @@ describe("admin dashboard (GET / and /admin)", () => {
         expect(res.text).toContain(tab);
       }
       expect(res.text).toContain("Admin API token");
+      // Pool interaction: one "Add bot" button, per-row "Edit bot", one
+      // pool "Refresh" that health-checks every bot. Both forms are
+      // hidden until opened, and there is no per-channel Check button.
+      expect(res.text).toContain("Add bot");
+      expect(res.text).toContain("Edit bot");
+      expect(res.text).toContain("Refresh");
+      expect(res.text).toContain('id="addCard" style="display:none"');
+      expect(res.text).toContain('id="editCard" style="display:none"');
+      expect(res.text).not.toContain(">Check<");
+      // Labels in the operator's words: bot, not destination; the
+      // internal ch_… ID is not shown in the pool rows.
+      expect(res.text).toContain("Each bot posts to one private channel.");
+      expect(res.text).not.toContain("Destination name");
+      expect(res.text).not.toContain(">Channel</th><th>Bot</th>");
+      // Priority lives in both forms: default 100 on add, pre-filled
+      // with the current value on edit.
+      expect(res.text).toContain('id="chPriority" value="100"');
+      expect(res.text).toContain('id="edPriority"');
       expect(res.text).not.toContain("mock-bot-token");
     }
   });

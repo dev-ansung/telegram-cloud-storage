@@ -27,6 +27,7 @@ header p { color: #4a5568; margin: 0 0 12px; }
 .ok { color: #276749; }
 button { background: #2b6cb0; color: #fff; border: 0; border-radius: 8px; padding: 9px 14px; font-size: 14px; cursor: pointer; }
 button.secondary { background: #e2e8f0; color: #1a202c; }
+button.quiet { background: transparent; color: #718096; text-decoration: underline; padding: 9px 6px; }
 button.danger { background: #c53030; }
 button:disabled { opacity: .5; cursor: default; }
 .tabs { position: sticky; top: 0; background: #f4f6f8; padding: 8px 0; display: flex; gap: 6px; overflow-x: auto; z-index: 5; }
@@ -101,9 +102,9 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
 <label for="upFile">File</label>
 <input type="file" id="upFile">
 <div class="drop" id="dropZone">Or drop a file here</div>
-<label for="upChannel">Destination channel (optional — leave blank for consistent-hash placement)</label>
+<label for="upChannel">Bot (optional — leave blank for automatic placement)</label>
 <select id="upChannel"><option value="">Automatic placement</option></select>
-<label><input type="checkbox" id="upFailover" style="width:auto"> Allow failover to another destination if the pinned one fails</label>
+<label><input type="checkbox" id="upFailover" style="width:auto"> Allow failover to another bot if the pinned one fails</label>
 <div class="row"><button id="startUploadBtn">Start upload</button><button id="cancelUploadBtn" class="secondary" disabled>Cancel</button></div>
 <progress id="upProgress" value="0" max="100" style="display:none"></progress>
 <p id="upStatus" class="muted"></p>
@@ -178,36 +179,37 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
 
 <section id="tab-settings" class="panel">
 <div class="card">
-<h2>Pool — channels and bots</h2>
-<p class="muted">A destination is a bot + private channel pair. Connect above to manage them.</p>
-<div class="row"><button id="channelsRefreshBtn">Refresh</button></div>
+<h2>Bots</h2>
+<p class="muted">Each bot posts to one private channel. Connect above to manage them.</p>
+<div class="row"><button id="addBotBtn">Add bot</button><button id="channelsRefreshBtn" class="secondary">Refresh</button><span id="poolStatus" class="muted"></span></div>
 <div id="channelsErr" class="err" style="display:none"></div>
-<table><thead><tr><th>Channel</th><th>Bot</th><th>Enabled</th><th>Priority</th><th>Health</th><th></th></tr></thead><tbody id="channelsBody"></tbody></table>
+<table><thead><tr><th>Bot</th><th>Channel</th><th>Enabled</th><th>Priority</th><th>Health</th><th></th></tr></thead><tbody id="channelsBody"></tbody></table>
+<p class="muted">Refresh re-loads the pool and stats, and checks every bot's health (getMe + getChat) — the result shows in each row's Health column.</p>
 </div>
-<div class="card">
-<h2>Add a destination</h2>
-<label for="chName">Destination name (defaults to bot name)</label>
+<div class="card" id="addCard" style="display:none">
+<h2>Add bot</h2>
+<label for="chName">Bot name</label>
 <input type="text" id="chName" placeholder="an_muse2_bot" autocomplete="off">
 <p class="muted">Leave blank to use the bot's name.</p>
-<label for="chChatId">Telegram channel chat ID (e.g. -100…)</label>
+<label for="chChatId">Channel ID</label>
 <input type="text" id="chChatId" placeholder="-1005831784371" autocomplete="off">
-<p class="muted">This is the Telegram channel ID — a number like -100…. The ch_… value in the pool list above is the Worker's internal ID, not the chat ID: do not paste it here.</p>
+<p class="muted">The Telegram channel ID — a number like -100…. The ch_… value in the list is this Worker's internal ID, not the channel ID: do not paste it here.</p>
 <label for="chBotToken">Bot token</label>
 <input type="password" id="chBotToken" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
 <label for="chPriority">Priority (1–1000, default 100)</label>
 <input type="text" id="chPriority" value="100" autocomplete="off">
-<div class="row"><button id="addChannelBtn">Add channel</button></div>
+<div class="row"><button id="addChannelBtn">Add bot</button><button id="cancelAddBtn" class="secondary">Cancel</button></div>
 <div id="addChannelErr" class="err" style="display:none"></div>
-<p class="muted">The Worker verifies the token with getMe and proves channel access with getChat before enabling the destination. Bot tokens are never displayed after entry.</p>
+<p class="muted">The Worker verifies the token with getMe and proves channel access with getChat before adding the bot. Bot tokens are never displayed after entry.</p>
 </div>
 <div class="card" id="editCard" style="display:none">
-<h2>Edit a destination</h2>
+<h2>Edit bot</h2>
 <input type="hidden" id="edId">
-<label for="edName">Destination name</label>
+<label for="edName">Bot name</label>
 <input type="text" id="edName" autocomplete="off">
-<label for="edChatId">Telegram channel chat ID (e.g. -100…)</label>
+<label for="edChatId">Channel ID</label>
 <input type="text" id="edChatId" autocomplete="off">
-<p class="muted">Changing the chat ID is verified with getChat before it is saved. The ch_… value in the pool list is the Worker's internal ID, not the chat ID.</p>
+<p class="muted">Changing the channel ID is verified with getChat before it is saved. The ch_… value in the list is the Worker's internal ID, not the channel ID.</p>
 <label for="edPriority">Priority (1–1000)</label>
 <input type="text" id="edPriority" autocomplete="off">
 <label><input type="checkbox" id="edEnabled" style="width:auto"> Enabled</label>
@@ -217,17 +219,8 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
 <div id="editErr" class="err" style="display:none"></div>
 </div>
 <div class="card">
-<h2>Rotate a credential</h2>
-<label for="rotChannel">Channel</label>
-<select id="rotChannel"></select>
-<label for="rotToken">New bot token (must belong to the same bot)</label>
-<input type="password" id="rotToken" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
-<div class="row"><button id="rotateBtn">Rotate credential</button></div>
-<div id="rotateErr" class="err" style="display:none"></div>
-</div>
-<div class="card">
 <h2>Load balancing</h2>
-<p class="muted">Placement weights come from channel priority: weight = priority ÷ total priority. Per-destination files / chunks / bytes, hash candidate order, and failover events are not exposed by the API, so they are shown as not available instead of invented.</p>
+<p class="muted">Placement weights come from bot priority: weight = priority ÷ total priority. Per-bot files / chunks / bytes, hash candidate order, and failover events are not exposed by the API, so they are shown as not available instead of invented.</p>
 <div id="lbOut"></div>
 </div>
 <div class="card">
@@ -248,6 +241,7 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
   var CHUNK = 16777216;
   var token = "";
   var channels = [];
+  var healthResults = {};
   var filesCursor = null;
   var filesCache = [];
   var uploadAbort = null;
@@ -391,16 +385,12 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
 
   function channelOptions() {
     var up = el("upChannel");
-    var rot = el("rotChannel");
     var keepUp = up.value;
     up.innerHTML = '<option value="">Automatic placement</option>';
-    rot.innerHTML = "";
     channels.forEach(function (c) {
       var label = c.name + " (@" + (c.bot_username || "?") + ")";
       var o1 = document.createElement("option");
       o1.value = c.id; o1.textContent = label; up.appendChild(o1);
-      var o2 = document.createElement("option");
-      o2.value = c.id; o2.textContent = label; rot.appendChild(o2);
     });
     if (keepUp) up.value = keepUp;
   }
@@ -416,40 +406,36 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
       var body = el("channelsBody");
       body.innerHTML = "";
       if (!channels.length) {
-        body.innerHTML = '<tr><td colspan="6" class="muted">No channels yet. Add one below.</td></tr>';
+        body.innerHTML = '<tr><td colspan="6" class="muted">No bots yet. Use Add bot above.</td></tr>';
         return;
       }
       channels.forEach(function (c) {
+        var h = healthResults[c.id];
+        var healthCell = '<span class="badge na" data-health="' + esc(c.id) + '">Not checked</span>';
+        if (h && h.failed) {
+          healthCell = '<span class="badge down" data-health="' + esc(c.id) + '"'
+            + ' title="' + esc(h.error || "") + '">Check failed</span>';
+        } else if (h) {
+          healthCell = '<span class="badge ' + (h.reachable ? "" : "down") + '" data-health="' + esc(c.id) + '"'
+            + ' title="Last checked ' + esc(fmtTime(h.last_checked_at)) + (h.error ? " — " + esc(h.error) : "") + '">'
+            + (h.reachable ? "Reachable" : "Unreachable") + "</span>";
+        }
         var tr = document.createElement("tr");
-        tr.innerHTML = "<td><b>" + esc(c.name) + "</b><br><span class='muted'>" + esc(c.id) + "</span></td>"
-          + "<td>@" + esc(c.bot_username || "?") + "<br><span class='muted'>" + esc(c.telegram_bot_id || "") + "</span></td>"
+        tr.innerHTML = "<td><b>" + esc(c.name) + "</b><br><span class='muted'>@" + esc(c.bot_username || "?") + "</span></td>"
+          + "<td>" + esc(c.chat_id || "") + "</td>"
           + "<td>" + (c.enabled ? "Yes" : "No") + "</td>"
           + "<td>" + esc(c.priority) + "</td>"
-          + '<td><span class="badge na" data-health="' + esc(c.id) + '">Not checked</span></td>'
+          + "<td>" + healthCell + "</td>"
           + "<td></td>";
         var cell = tr.lastChild;
-        var checkBtn = document.createElement("button");
-        checkBtn.className = "secondary"; checkBtn.textContent = "Check";
-        checkBtn.onclick = function () { checkHealth(c.id, checkBtn); };
         var editBtn = document.createElement("button");
-        editBtn.className = "secondary"; editBtn.textContent = "Edit";
+        editBtn.className = "secondary"; editBtn.textContent = "Edit bot";
         editBtn.onclick = function () { openEdit(c); };
         var toggleBtn = document.createElement("button");
-        toggleBtn.className = "secondary"; toggleBtn.textContent = c.enabled ? "Disable" : "Enable";
+        toggleBtn.className = "quiet"; toggleBtn.textContent = c.enabled ? "Disable" : "Enable";
         toggleBtn.onclick = function () { toggleChannel(c, !c.enabled); };
-        var priBtn = document.createElement("button");
-        priBtn.className = "secondary"; priBtn.textContent = "Priority";
-        priBtn.onclick = function () {
-          var v = window.prompt("Priority for " + c.name + " (1-1000):", String(c.priority));
-          if (v === null) return;
-          var n = parseInt(v, 10);
-          if (!n || n < 1 || n > 1000) { window.alert("Priority must be 1-1000."); return; }
-          updateChannel(c.id, { priority: n });
-        };
-        cell.appendChild(checkBtn); cell.appendChild(document.createTextNode(" "));
         cell.appendChild(editBtn); cell.appendChild(document.createTextNode(" "));
-        cell.appendChild(toggleBtn); cell.appendChild(document.createTextNode(" "));
-        cell.appendChild(priBtn);
+        cell.appendChild(toggleBtn);
         body.appendChild(tr);
       });
     } catch (e) {
@@ -462,7 +448,7 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
     if (!channels.length) { out.innerHTML = '<p class="muted">No channels yet.</p>'; return; }
     var total = 0;
     channels.forEach(function (c) { total += c.priority || 0; });
-    var html = "<table><thead><tr><th>Destination</th><th>Priority</th><th>Weight</th><th>Files / chunks / bytes</th></tr></thead><tbody>";
+    var html = "<table><thead><tr><th>Bot</th><th>Priority</th><th>Weight</th><th>Files / chunks / bytes</th></tr></thead><tbody>";
     channels.forEach(function (c) {
       var w = total ? Math.round(((c.priority || 0) / total) * 100) : 0;
       html += "<tr><td>" + esc(c.name) + " (@" + esc(c.bot_username || "?") + ")</td><td>" + esc(c.priority) + "</td><td>" + w + "%</td><td><span class='badge na'>Not available</span></td></tr>";
@@ -471,32 +457,50 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
     out.innerHTML = html;
   }
 
-  async function checkHealth(channelId, btn) {
+  function paintHealth(channelId) {
+    var h = healthResults[channelId];
     var badge = document.querySelector('[data-health="' + channelId + '"]');
-    if (btn) btn.disabled = true;
-    if (badge) { badge.textContent = "Checking…"; badge.className = "badge na"; }
-    try {
-      var h = await api("/api/channels/" + encodeURIComponent(channelId) + "/health");
-      if (badge) {
-        badge.textContent = h.reachable ? "Reachable" : "Unreachable";
-        badge.className = h.reachable ? "badge" : "badge down";
-        badge.title = "Last checked " + fmtTime(h.last_checked_at) + (h.error ? " — " + h.error : "");
-      }
-    } catch (e) {
-      if (badge) { badge.textContent = "Check failed"; badge.className = "badge down"; badge.title = String(e && e.message ? e.message : e); }
+    if (!badge || !h) return;
+    if (h.failed) {
+      badge.textContent = "Check failed";
+      badge.className = "badge down";
+      badge.title = h.error || "";
+      return;
     }
-    if (btn) btn.disabled = false;
+    badge.textContent = h.reachable ? "Reachable" : "Unreachable";
+    badge.className = h.reachable ? "badge" : "badge down";
+    badge.title = "Last checked " + fmtTime(h.last_checked_at) + (h.error ? " — " + h.error : "");
+  }
+
+  // One "refresh everything" action for the pool: re-load the list and
+  // stats, then health-check every bot. A per-bot failure is shown on
+  // that bot's row only and never hides the list.
+  async function refreshPool() {
+    if (!token) return;
+    var btn = el("channelsRefreshBtn");
+    btn.disabled = true;
+    el("poolStatus").textContent = "Refreshing…";
+    try {
+      await loadChannels();
+      await loadStats();
+      await Promise.all(channels.map(async function (c) {
+        try {
+          healthResults[c.id] = await api("/api/channels/" + encodeURIComponent(c.id) + "/health");
+        } catch (e) {
+          healthResults[c.id] = { reachable: false, last_checked_at: null, failed: true, error: String(e && e.message ? e.message : e) };
+        }
+        paintHealth(c.id);
+      }));
+      el("poolStatus").textContent = "Refreshed " + fmtTime(new Date().toISOString()) + ".";
+    } finally {
+      btn.disabled = false;
+    }
   }
 
   async function toggleChannel(c, enabled) {
     try { await api("/api/channels/" + encodeURIComponent(c.id), { method: "PATCH", body: { enabled: enabled } }); await loadChannels(); }
     catch (e) { showErr("channelsErr", String(e && e.message ? e.message : e)); }
   }
-  async function updateChannel(id, patch) {
-    try { await api("/api/channels/" + encodeURIComponent(id), { method: "PATCH", body: patch }); await loadChannels(); }
-    catch (e) { showErr("channelsErr", String(e && e.message ? e.message : e)); }
-  }
-
   async function addChannel() {
     showErr("addChannelErr", null);
     var name = el("chName").value.trim();
@@ -505,21 +509,36 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
     var pri = parseInt(el("chPriority").value, 10);
     if (!chatId || !botToken) { showErr("addChannelErr", "Channel chat ID and bot token are required. The name is optional — leave it blank to use the bot's name."); return; }
     if (chatId.indexOf("ch_") === 0 || chatId.indexOf("bot_") === 0 || chatId.indexOf("cred_") === 0 || chatId.indexOf("tok_") === 0) {
-      showErr("addChannelErr", "That looks like an internal destination ID (ch_…), not a Telegram channel ID. Use the Telegram channel ID (e.g. -100…).");
+      showErr("addChannelErr", "That looks like an internal ID (ch_…), not a Telegram channel ID. Use the Telegram channel ID (e.g. -100…).");
       return;
     }
     if (!pri || pri < 1 || pri > 1000) pri = 100;
     try {
       await api("/api/channels", { method: "POST", body: { name: name || undefined, chat_id: chatId, bot_token: botToken, priority: pri } });
-      el("chName").value = "";
-      el("chChatId").value = "";
-      el("chBotToken").value = "";
+      closeAdd();
       await loadChannels();
       await loadStats();
     } catch (e) { showErr("addChannelErr", String(e && e.message ? e.message : e)); }
   }
 
+  function openAdd() {
+    closeEdit();
+    showErr("addChannelErr", null);
+    el("addCard").style.display = "";
+    el("chName").focus();
+  }
+
+  function closeAdd() {
+    el("addCard").style.display = "none";
+    el("chName").value = "";
+    el("chChatId").value = "";
+    el("chBotToken").value = "";
+    el("chPriority").value = "100";
+    showErr("addChannelErr", null);
+  }
+
   function openEdit(c) {
+    closeAdd();
     showErr("editErr", null);
     el("edId").value = c.id;
     el("edName").value = c.name || "";
@@ -548,7 +567,7 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
     if (!id || !name || !chatId) { showErr("editErr", "Name and channel chat ID are required."); return; }
     if (!pri || pri < 1 || pri > 1000) { showErr("editErr", "Priority must be 1-1000."); return; }
     if (chatId.indexOf("ch_") === 0 || chatId.indexOf("bot_") === 0 || chatId.indexOf("cred_") === 0 || chatId.indexOf("tok_") === 0) {
-      showErr("editErr", "That looks like an internal destination ID (ch_…), not a Telegram channel ID. Use the Telegram channel ID (e.g. -100…).");
+      showErr("editErr", "That looks like an internal ID (ch_…), not a Telegram channel ID. Use the Telegram channel ID (e.g. -100…).");
       return;
     }
     try {
@@ -560,18 +579,6 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
       await loadChannels();
       await loadStats();
     } catch (e) { showErr("editErr", String(e && e.message ? e.message : e)); }
-  }
-
-  async function rotateCredential() {
-    showErr("rotateErr", null);
-    var id = el("rotChannel").value;
-    var botToken = cleanBotToken(el("rotToken").value);
-    if (!id || !botToken) { showErr("rotateErr", "Pick a channel and paste the new bot token (same bot)."); return; }
-    try {
-      await api("/api/channels/" + encodeURIComponent(id) + "/credentials", { method: "POST", body: { bot_token: botToken } });
-      el("rotToken").value = "";
-      await loadChannels();
-    } catch (e) { showErr("rotateErr", String(e && e.message ? e.message : e)); }
   }
 
   async function loadFiles() {
@@ -757,14 +764,17 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
     el("disconnectBtn").addEventListener("click", disconnect);
     el("token").addEventListener("keydown", function (e) { if (e.key === "Enter") connect(); });
     el("refreshBtn").addEventListener("click", refreshAll);
-    el("channelsRefreshBtn").addEventListener("click", loadChannels);
+    el("channelsRefreshBtn").addEventListener("click", refreshPool);
     el("filesRefreshBtn").addEventListener("click", function () { filesCursor = null; loadFiles(); });
     el("filesNextBtn").addEventListener("click", loadFiles);
     el("fileSearch").addEventListener("input", renderFiles);
+    el("addBotBtn").addEventListener("click", function () {
+      if (el("addCard").style.display === "none") openAdd(); else closeAdd();
+    });
     el("addChannelBtn").addEventListener("click", addChannel);
+    el("cancelAddBtn").addEventListener("click", closeAdd);
     el("saveEditBtn").addEventListener("click", saveEdit);
     el("cancelEditBtn").addEventListener("click", closeEdit);
-    el("rotateBtn").addEventListener("click", rotateCredential);
     el("jobLookupBtn").addEventListener("click", lookupJob);
     el("lookupBtn").addEventListener("click", function () { lookupUpload(false); });
     el("completeBtn").addEventListener("click", function () { lookupUpload(true); });
