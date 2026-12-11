@@ -5,14 +5,17 @@
 // parameterized queries from src/ run against a real SQL engine in
 // tests. It is test-only: production code uses the Workers D1 binding.
 
-import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const { DatabaseSync } = require("node:sqlite") as any;
+// node:sqlite has no bundled types here; describe the constructor shape
+// structurally instead of casting through any.
+const { DatabaseSync } = require("node:sqlite") as {
+  DatabaseSync: new (path: string) => SqliteDb;
+};
 
 type SqliteDb = {
   exec: (sql: string) => void;

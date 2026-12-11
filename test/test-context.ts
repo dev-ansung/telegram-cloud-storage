@@ -3,10 +3,10 @@
 // tiny (16 bytes) so multi-chunk flows stay cheap; the production
 // default is 16 MiB and is covered by the chunk-math tests.
 
-import { base64Encode, randomBytes } from "../src/crypto/utils";
+import { createApiToken } from "../src/auth/api-tokens";
 import { importMasterKey } from "../src/config";
 import type { AppContext } from "../src/context";
-import { createApiToken } from "../src/auth/api-tokens";
+import { base64Encode, randomBytes } from "../src/crypto/utils";
 import { createChannel } from "../src/pool/service";
 import { createTestDb } from "./helpers";
 import { MockTelegramServer } from "./mock-telegram";
@@ -49,7 +49,11 @@ export async function makeTestEnv(chunkSize = 16): Promise<TestEnv> {
   return { ctx, mock, db };
 }
 
-export async function makeTestChannel(ctx: AppContext, name = "test-channel", chatId = TEST_CHAT_ID) {
+export async function makeTestChannel(
+  ctx: AppContext,
+  name = "test-channel",
+  chatId = TEST_CHAT_ID,
+) {
   return createChannel(ctx, { name, chat_id: chatId, bot_token: TEST_BOT_TOKEN });
 }
 

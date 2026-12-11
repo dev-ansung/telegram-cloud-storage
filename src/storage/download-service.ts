@@ -5,15 +5,20 @@
 // is never buffered. Telegram's internal file URL stays server-side; the
 // client receives one continuous stream and never sees chunk boundaries.
 
-import { sha256Hex } from "../crypto/utils";
-import { HttpError, contentDisposition, notFound, upstreamError } from "../http/errors";
 import { mintDownloadCapability } from "../auth/signing";
 import type { AppContext } from "../context";
+import { sha256Hex } from "../crypto/utils";
+import {
+  type FileChunkRow,
+  findChannelById,
+  findFileById,
+  listFileChunks,
+} from "../db/repositories";
+import { HttpError, contentDisposition, notFound, upstreamError } from "../http/errors";
 import { decryptCredentialById } from "../pool/credentials";
-import { downloadFile } from "../telegram/download";
 import { TelegramError } from "../telegram/client";
-import { findChannelById, findFileById, listFileChunks, type FileChunkRow } from "../db/repositories";
-import { chunkRangeForPart, parseRange, partsForRange, type ByteRange } from "./range";
+import { downloadFile } from "../telegram/download";
+import { type ByteRange, chunkRangeForPart, parseRange, partsForRange } from "./range";
 
 export interface DownloadPlan {
   fileId: string;
@@ -39,7 +44,11 @@ export async function planDownload(
   if (rangeHeader !== null) {
     range = parseRange(rangeHeader, file.size_bytes);
     if (!range) {
-      throw new HttpError(416, "range_not_satisfiable", "The requested byte range is not satisfiable");
+      throw new HttpError(
+        416,
+        "range_not_satisfiable",
+        "The requested byte range is not satisfiable",
+      );
     }
     status = 206;
     contentLength = range.end - range.start + 1;
@@ -56,10 +65,7 @@ export async function planDownload(
   };
 }
 
-async function fetchAndVerifyChunk(
-  ctx: AppContext,
-  chunk: FileChunkRow,
-): Promise<Uint8Array> {
+async function fetchAndVerifyChunk(ctx: AppContext, chunk: FileChunkRow): Promise<Uint8Array> {
   const channel = await findChannelById(ctx.db, chunk.storage_channel_id);
   if (!channel) throw upstreamError("Chunk origin channel is unavailable");
   let token: string;
@@ -94,7 +100,11 @@ async function fetchAndVerifyChunk(
  * Telegram download per stream (§9.3 conservative default) — and each
  * chunk is verified before emission.
  */
-export function streamFileContent(ctx: AppContext, plan: DownloadPlan, chunks: FileChunkRow[]): ReadableStream<Uint8Array> {
+export function streamFileContent(
+  ctx: AppContext,
+  plan: DownloadPlan,
+  chunks: FileChunkRow[],
+): ReadableStream<Uint8Array> {
   const { first, last } = plan.range
     ? partsForRange(plan.range, plan.chunkSize)
     : { first: 0, last: chunks.length - 1 };
@@ -109,6 +119,10 @@ export function streamFileContent(ctx: AppContext, plan: DownloadPlan, chunks: F
         return;
       }
       const chunk = needed[index++];
+      if (chunk === undefined) {
+        controller.close();
+        return;
+      }
       const bytes = await fetchAndVerifyChunk(ctx, chunk);
       let slice = bytes;
       if (plan.range) {
@@ -154,7 +168,11 @@ export async function serveDownload(
       const size = file?.size_bytes ?? 0;
       return new Response(
         JSON.stringify({
-          error: { code: "range_not_satisfiable", message: error.message, request_id: crypto.randomUUID() },
+          error: {
+            code: "range_not_satisfiable",
+            message: error.message,
+            request_id: crypto.randomUUID(),
+          },
         }),
         {
           status: 416,
@@ -175,12 +193,25 @@ export async function serveDownload(
   return new Response(streamFileContent(ctx, plan, chunks), { status: plan.status, headers });
 }
 
-export async function createDownloadUrl(ctx: AppContext, fileId: string): Promise<{ download_url: string; expires_at: string; token: string }> {
+export async function createDownloadUrl(
+  ctx: AppContext,
+  fileId: string,
+): Promise<{ download_url: string; expires_at: string; token: string }> {
   const file = await findFileById(ctx.db, fileId);
   if (!file || file.status !== "active") throw notFound("File not found or not visible");
-  const token = await mintDownloadCapability(fileId, ctx.config.downloadTtlSeconds, ctx.signingSecret);
-  const expiresAt = new Date(ctx.now().getTime() + ctx.config.downloadTtlSeconds * 1000).toISOString();
-  return { download_url: `/transfer/downloads/${fileId}?token=${token}`, expires_at: expiresAt, token };
+  const token = await mintDownloadCapability(
+    fileId,
+    ctx.config.downloadTtlSeconds,
+    ctx.signingSecret,
+  );
+  const expiresAt = new Date(
+    ctx.now().getTime() + ctx.config.downloadTtlSeconds * 1000,
+  ).toISOString();
+  return {
+    download_url: `/transfer/downloads/${fileId}?token=${token}`,
+    expires_at: expiresAt,
+    token,
+  };
 }
 
 /** Backwards-compatible name from the scaffold. */

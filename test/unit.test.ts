@@ -1,15 +1,11 @@
-import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { parseRange, chunkRangeForPart } from "../src/storage/range";
+import { describe, expect, it, vi } from "vitest";
 import { signCapability, verifyCapability } from "../src/auth/signing";
-import { encryptCredential, decryptCredential } from "../src/crypto/envelope";
 import { importMasterKey, parseConfig } from "../src/config";
+import { decryptCredential, encryptCredential } from "../src/crypto/envelope";
 import { base64Encode, randomBytes } from "../src/crypto/utils";
-import { sanitizeFilename, contentDisposition } from "../src/http/errors";
-import {
-  classifyTelegramError,
-  TelegramClient,
-  TelegramError,
-} from "../src/telegram/client";
+import { contentDisposition, sanitizeFilename } from "../src/http/errors";
+import { chunkRangeForPart, parseRange } from "../src/storage/range";
+import { TelegramClient, TelegramError, classifyTelegramError } from "../src/telegram/client";
 
 const SECRET = "test-signing-secret";
 
@@ -45,7 +41,14 @@ describe("range parsing (TECHNICAL.md §9.2)", () => {
 describe("signed capabilities (TECHNICAL.md §8.2, §12.3)", () => {
   it("round-trips and rejects tampering, wrong scope, and expiry", async () => {
     const token = await signCapability(
-      { v: 1, sub: "upl_1", scope: "upload:part", exp: Math.floor(Date.now() / 1000) + 600, max_part_size: 16, methods: ["PUT"] },
+      {
+        v: 1,
+        sub: "upl_1",
+        scope: "upload:part",
+        exp: Math.floor(Date.now() / 1000) + 600,
+        max_part_size: 16,
+        methods: ["PUT"],
+      },
       SECRET,
     );
     const verified = await verifyCapability(token, SECRET);
@@ -54,6 +57,8 @@ describe("signed capabilities (TECHNICAL.md §8.2, §12.3)", () => {
 
     // Tampered payload.
     const [payload, mac] = token.split(".");
+    if (payload === undefined || mac === undefined)
+      throw new Error("expected a signed capability token");
     const tampered = `${payload.slice(0, -2)}AA.${mac}`;
     await expect(verifyCapability(tampered, SECRET)).rejects.toThrow();
 
@@ -62,7 +67,13 @@ describe("signed capabilities (TECHNICAL.md §8.2, §12.3)", () => {
 
     // Expired.
     const expired = await signCapability(
-      { v: 1, sub: "upl_1", scope: "upload:part", exp: Math.floor(Date.now() / 1000) - 10, methods: ["PUT"] },
+      {
+        v: 1,
+        sub: "upl_1",
+        scope: "upload:part",
+        exp: Math.floor(Date.now() / 1000) - 10,
+        methods: ["PUT"],
+      },
       SECRET,
     );
     await expect(verifyCapability(expired, SECRET)).rejects.toThrow();
@@ -91,7 +102,9 @@ describe("AES-256-GCM credential envelope (TECHNICAL.md §13)", () => {
     // Wrong key and wrong AAD both fail authentication.
     await expect(decryptCredential(encrypted, aad, otherKey)).rejects.toThrow();
     await expect(decryptCredential(encrypted, "cred_1|bot_1|2", key)).rejects.toThrow();
-    await expect(decryptCredential({ ...encrypted, ciphertext: "!!!not-base64!!!" }, aad, key)).rejects.toThrow();
+    await expect(
+      decryptCredential({ ...encrypted, ciphertext: "!!!not-base64!!!" }, aad, key),
+    ).rejects.toThrow();
   });
 
   it("rejects a master key that is not 32 bytes", async () => {
@@ -132,7 +145,12 @@ describe("Telegram error classification (TECHNICAL.md §14)", () => {
 
   it("respects retry_after and retries transient failures, but not auth failures", async () => {
     const okBody = { ok: true, result: { id: 1, is_bot: true, first_name: "Bot" } };
-    const rateLimitedBody = { ok: false, error_code: 429, description: "Too Many Requests", parameters: { retry_after: 0 } };
+    const rateLimitedBody = {
+      ok: false,
+      error_code: 429,
+      description: "Too Many Requests",
+      parameters: { retry_after: 0 },
+    };
     const calls: number[] = [];
     const fetchMock = vi.fn(async () => {
       calls.push(1);
@@ -157,7 +175,10 @@ describe("Telegram error classification (TECHNICAL.md §14)", () => {
       "fetch",
       vi.fn(async () => {
         authCalls.push(1);
-        return new Response(JSON.stringify({ ok: false, error_code: 401, description: "Unauthorized" }), { status: 401 });
+        return new Response(
+          JSON.stringify({ ok: false, error_code: 401, description: "Unauthorized" }),
+          { status: 401 },
+        );
       }),
     );
     try {

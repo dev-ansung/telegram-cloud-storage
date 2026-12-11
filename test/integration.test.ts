@@ -1,25 +1,25 @@
 import { describe, expect, it } from "vitest";
 import { sha256Hex } from "../src/crypto/utils";
+import { type FileChunkRow, listFileChunks } from "../src/db/repositories";
+import { retireCredential, rotateCredential } from "../src/pool/credentials";
+import { getCleanupJobStatus, processDueCleanupJobs } from "../src/storage/cleanup-service";
+import { serveDownload } from "../src/storage/download-service";
+import { deleteFile, getFileInfo, getStorageStats, listFiles } from "../src/storage/file-service";
 import {
+  acceptPart,
+  cancelUpload,
+  completeUpload,
   createUpload,
   getUploadStatus,
-  acceptPart,
-  completeUpload,
-  cancelUpload,
 } from "../src/storage/upload-service";
-import { serveDownload, createDownloadUrl } from "../src/storage/download-service";
-import { listFiles, getFileInfo, deleteFile, getStorageStats } from "../src/storage/file-service";
-import { processDueCleanupJobs, getCleanupJobStatus } from "../src/storage/cleanup-service";
-import { rotateCredential, retireCredential } from "../src/pool/credentials";
-import { listFileChunks } from "../src/db/repositories";
 import {
-  makeTestEnv,
-  makeTestChannel,
-  uploadBuffer,
-  utf8,
-  concat,
   TEST_BOT_TOKEN_V2,
   TEST_CHAT_ID,
+  concat,
+  makeTestChannel,
+  makeTestEnv,
+  uploadBuffer,
+  utf8,
 } from "./test-context";
 
 async function readAll(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
@@ -38,6 +38,13 @@ async function readResponse(response: Response): Promise<Uint8Array> {
   return readAll(response.body);
 }
 
+/** First chunk of a completed file; every test below uploads at least one. */
+function firstChunk(chunks: FileChunkRow[]): FileChunkRow {
+  const chunk = chunks[0];
+  if (chunk === undefined) throw new Error("expected at least one chunk");
+  return chunk;
+}
+
 describe("channel provisioning (TECHNICAL.md §4)", () => {
   it("creates a channel after getMe + getChat validation, with safe metadata only", async () => {
     const { ctx } = await makeTestEnv();
@@ -50,15 +57,17 @@ describe("channel provisioning (TECHNICAL.md §4)", () => {
 
   it("rejects an unknown bot token and an unadministered channel", async () => {
     const { ctx } = await makeTestEnv();
-    await expect(
-      createUpload(ctx, { filename: "x", size: 1 }),
-    ).rejects.toThrow(); // no channels yet
+    await expect(createUpload(ctx, { filename: "x", size: 1 })).rejects.toThrow(); // no channels yet
     const { createChannel } = await import("../src/pool/service");
     await expect(
       createChannel(ctx, { name: "bad", chat_id: "nope", bot_token: "unknown-token" }),
     ).rejects.toThrow();
     await expect(
-      createChannel(ctx, { name: "bad2", chat_id: "unregistered-channel", bot_token: "mock-bot-token-1" }),
+      createChannel(ctx, {
+        name: "bad2",
+        chat_id: "unregistered-channel",
+        bot_token: "mock-bot-token-1",
+      }),
     ).rejects.toThrow();
   });
 });
@@ -68,7 +77,11 @@ describe("upload -> complete -> download (TECHNICAL.md §8, §9)", () => {
     const { ctx, mock } = await makeTestEnv(16);
     await makeTestChannel(ctx);
     const data = utf8("hello telegram cloud storage, this is a multi-chunk file!");
-    const info = await createUpload(ctx, { filename: "notes.txt", mime_type: "text/plain", size: data.length });
+    const info = await createUpload(ctx, {
+      filename: "notes.txt",
+      mime_type: "text/plain",
+      size: data.length,
+    });
     expect(info.total_chunks).toBe(Math.ceil(data.length / 16));
     expect(info.chunk_size).toBe(16);
     expect(info.uploaded_chunks).toEqual([]);
@@ -123,8 +136,12 @@ describe("upload -> complete -> download (TECHNICAL.md §8, §9)", () => {
     expect(second.sha256).toBe(first.sha256);
     expect(mock.messageCount(TEST_CHAT_ID)).toBe(1); // no duplicate Telegram send
     const different = new Uint8Array(part0);
-    different[0] ^= 0xff;
-    await expect(acceptPart(ctx, info.upload_id, 0, different)).rejects.toMatchObject({ status: 409 });
+    const firstByte = different[0];
+    if (firstByte === undefined) throw new Error("expected part0 to be non-empty");
+    different[0] = firstByte ^ 0xff;
+    await expect(acceptPart(ctx, info.upload_id, 0, different)).rejects.toMatchObject({
+      status: 409,
+    });
   });
 
   it("rejects out-of-range parts and wrong lengths, and refuses incomplete completion", async () => {
@@ -132,8 +149,12 @@ describe("upload -> complete -> download (TECHNICAL.md §8, §9)", () => {
     await makeTestChannel(ctx);
     const data = utf8("0123456789abcdef0123456789abcdef");
     const info = await createUpload(ctx, { filename: "bad.bin", size: data.length });
-    await expect(acceptPart(ctx, info.upload_id, 2, data.slice(0, 16))).rejects.toMatchObject({ status: 400 });
-    await expect(acceptPart(ctx, info.upload_id, 0, data.slice(0, 8))).rejects.toMatchObject({ status: 400 });
+    await expect(acceptPart(ctx, info.upload_id, 2, data.slice(0, 16))).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(acceptPart(ctx, info.upload_id, 0, data.slice(0, 8))).rejects.toMatchObject({
+      status: 400,
+    });
     await expect(completeUpload(ctx, info.upload_id)).rejects.toMatchObject({ status: 409 });
   });
 
@@ -216,7 +237,7 @@ describe("range downloads (TECHNICAL.md §9.2)", () => {
     await uploadBuffer(ctx, info.upload_id, data, 16);
     const file = await completeUpload(ctx, info.upload_id);
     const chunks = await listFileChunks(ctx.db, file.file_id);
-    mock.tamperFile(chunks[0].telegram_file_id);
+    mock.tamperFile(firstChunk(chunks).telegram_file_id);
     const response = await serveDownload(ctx, file.file_id, null, "GET");
     // The stream verifies each chunk before emitting it, so the failure
     // surfaces when the body is read, not when the response is built.
@@ -233,7 +254,7 @@ describe("credential rotation (TECHNICAL.md §4.3)", () => {
     await uploadBuffer(ctx, info.upload_id, data, 16);
     const file = await completeUpload(ctx, info.upload_id);
     const chunksBefore = await listFileChunks(ctx.db, file.file_id);
-    const originalCredential = chunksBefore[0].credential_version_id;
+    const originalCredential = firstChunk(chunksBefore).credential_version_id;
 
     const rotated = await rotateCredential(ctx, channel.id, TEST_BOT_TOKEN_V2);
     expect(rotated.version).toBe(2);
@@ -241,7 +262,7 @@ describe("credential rotation (TECHNICAL.md §4.3)", () => {
 
     // Historical chunks still reference the original version — and still download.
     const chunksAfter = await listFileChunks(ctx.db, file.file_id);
-    expect(chunksAfter[0].credential_version_id).toBe(originalCredential);
+    expect(firstChunk(chunksAfter).credential_version_id).toBe(originalCredential);
     const response = await serveDownload(ctx, file.file_id, null, "GET");
     expect(Buffer.from(await readResponse(response)).toString()).toBe(Buffer.from(data).toString());
     expect(mock.messageCount(TEST_CHAT_ID)).toBe(2);
@@ -251,7 +272,7 @@ describe("credential rotation (TECHNICAL.md §4.3)", () => {
     await uploadBuffer(ctx, info2.upload_id, data, 16);
     await completeUpload(ctx, info2.upload_id);
     const chunks2 = await listFileChunks(ctx.db, info2.upload_id); // file id == upload id
-    expect(chunks2[0].credential_version_id).toBe(rotated.id);
+    expect(firstChunk(chunks2).credential_version_id).toBe(rotated.id);
   });
 
   it("refuses to retire a credential version still referenced by chunks", async () => {
@@ -262,7 +283,9 @@ describe("credential rotation (TECHNICAL.md §4.3)", () => {
     await uploadBuffer(ctx, info.upload_id, data, 16);
     await completeUpload(ctx, info.upload_id);
     const chunks = await listFileChunks(ctx.db, info.upload_id); // file id == upload id
-    await expect(retireCredential(ctx, chunks[0].credential_version_id)).rejects.toMatchObject({
+    await expect(
+      retireCredential(ctx, firstChunk(chunks).credential_version_id),
+    ).rejects.toMatchObject({
       status: 409,
     });
     void channel;
@@ -284,7 +307,9 @@ describe("logical deletion + cleanup (TECHNICAL.md §10)", () => {
     // Immediately unavailable to normal reads.
     await expect(getFileInfo(ctx, file.file_id)).rejects.toMatchObject({ status: 404 });
     expect((await listFiles(ctx, {})).files).toHaveLength(0);
-    await expect(serveDownload(ctx, file.file_id, null, "GET")).rejects.toMatchObject({ status: 404 });
+    await expect(serveDownload(ctx, file.file_id, null, "GET")).rejects.toMatchObject({
+      status: 404,
+    });
 
     const job = await getCleanupJobStatus(ctx, deleted.cleanup_job_id);
     expect(job.items).toHaveLength(2);

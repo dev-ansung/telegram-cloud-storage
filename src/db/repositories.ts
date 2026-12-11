@@ -167,10 +167,17 @@ export async function findBotIdentityByTelegramId(
   db: D1Database,
   telegramBotId: string,
 ): Promise<BotIdentityRow | null> {
-  return first<BotIdentityRow>(db, "SELECT * FROM bot_identities WHERE telegram_bot_id = ?", telegramBotId);
+  return first<BotIdentityRow>(
+    db,
+    "SELECT * FROM bot_identities WHERE telegram_bot_id = ?",
+    telegramBotId,
+  );
 }
 
-export async function findBotIdentityById(db: D1Database, id: string): Promise<BotIdentityRow | null> {
+export async function findBotIdentityById(
+  db: D1Database,
+  id: string,
+): Promise<BotIdentityRow | null> {
   return first<BotIdentityRow>(db, "SELECT * FROM bot_identities WHERE id = ?", id);
 }
 
@@ -185,7 +192,10 @@ export async function insertBotIdentity(db: D1Database, row: BotIdentityRow): Pr
   );
 }
 
-export async function findCredentialById(db: D1Database, id: string): Promise<BotCredentialRow | null> {
+export async function findCredentialById(
+  db: D1Database,
+  id: string,
+): Promise<BotCredentialRow | null> {
   return first<BotCredentialRow>(db, "SELECT * FROM bot_credentials WHERE id = ?", id);
 }
 
@@ -235,10 +245,21 @@ export async function setCredentialStatus(
 }
 
 /** Count retained references to a credential version (chunks, parts, cleanup items). */
-export async function countCredentialReferences(db: D1Database, credentialId: string): Promise<number> {
+export async function countCredentialReferences(
+  db: D1Database,
+  credentialId: string,
+): Promise<number> {
   const [a, b, c] = await Promise.all([
-    first<{ n: number }>(db, "SELECT COUNT(*) AS n FROM file_chunks WHERE credential_version_id = ?", credentialId),
-    first<{ n: number }>(db, "SELECT COUNT(*) AS n FROM upload_parts WHERE credential_version_id = ?", credentialId),
+    first<{ n: number }>(
+      db,
+      "SELECT COUNT(*) AS n FROM file_chunks WHERE credential_version_id = ?",
+      credentialId,
+    ),
+    first<{ n: number }>(
+      db,
+      "SELECT COUNT(*) AS n FROM upload_parts WHERE credential_version_id = ?",
+      credentialId,
+    ),
     first<{ n: number }>(
       db,
       "SELECT COUNT(*) AS n FROM cleanup_job_items WHERE credential_version_id = ? AND status IN ('pending','retry_wait')",
@@ -253,7 +274,10 @@ export async function countCredentialReferences(db: D1Database, credentialId: st
 // ---------------------------------------------------------------------------
 
 export async function listStorageChannels(db: D1Database): Promise<StorageChannelRow[]> {
-  return all<StorageChannelRow>(db, "SELECT * FROM storage_channels ORDER BY priority ASC, name ASC");
+  return all<StorageChannelRow>(
+    db,
+    "SELECT * FROM storage_channels ORDER BY priority ASC, name ASC",
+  );
 }
 
 export async function listEnabledChannels(db: D1Database): Promise<StorageChannelRow[]> {
@@ -263,11 +287,17 @@ export async function listEnabledChannels(db: D1Database): Promise<StorageChanne
   );
 }
 
-export async function findChannelById(db: D1Database, id: string): Promise<StorageChannelRow | null> {
+export async function findChannelById(
+  db: D1Database,
+  id: string,
+): Promise<StorageChannelRow | null> {
   return first<StorageChannelRow>(db, "SELECT * FROM storage_channels WHERE id = ?", id);
 }
 
-export async function findChannelByName(db: D1Database, name: string): Promise<StorageChannelRow | null> {
+export async function findChannelByName(
+  db: D1Database,
+  name: string,
+): Promise<StorageChannelRow | null> {
   return first<StorageChannelRow>(db, "SELECT * FROM storage_channels WHERE name = ?", name);
 }
 
@@ -292,7 +322,12 @@ export async function insertStorageChannel(db: D1Database, row: StorageChannelRo
 export async function updateChannelSettings(
   db: D1Database,
   id: string,
-  fields: { priority?: number; enabled?: number; current_credential_id?: string; updated_at: string },
+  fields: {
+    priority?: number;
+    enabled?: number;
+    current_credential_id?: string;
+    updated_at: string;
+  },
 ): Promise<boolean> {
   const sets: string[] = [];
   const params: unknown[] = [];
@@ -311,7 +346,11 @@ export async function updateChannelSettings(
   sets.push("updated_at = ?");
   params.push(fields.updated_at);
   params.push(id);
-  const result = await run(db, `UPDATE storage_channels SET ${sets.join(", ")} WHERE id = ?`, ...params);
+  const result = await run(
+    db,
+    `UPDATE storage_channels SET ${sets.join(", ")} WHERE id = ?`,
+    ...params,
+  );
   return (result.meta?.changes ?? 0) === 1;
 }
 
@@ -400,23 +439,26 @@ export async function listFileChunks(db: D1Database, fileId: string): Promise<Fi
 export async function insertFileChunks(db: D1Database, rows: FileChunkRow[]): Promise<void> {
   await batch(
     db,
-    rows.map((r) => [
-      `INSERT INTO file_chunks
+    rows.map(
+      (r) =>
+        [
+          `INSERT INTO file_chunks
          (file_id, part_number, storage_channel_id, credential_version_id,
           telegram_file_id, telegram_message_id, size_bytes, sha256, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        r.file_id,
-        r.part_number,
-        r.storage_channel_id,
-        r.credential_version_id,
-        r.telegram_file_id,
-        r.telegram_message_id,
-        r.size_bytes,
-        r.sha256,
-        r.created_at,
-      ],
-    ] as [string, unknown[]]),
+          [
+            r.file_id,
+            r.part_number,
+            r.storage_channel_id,
+            r.credential_version_id,
+            r.telegram_file_id,
+            r.telegram_message_id,
+            r.size_bytes,
+            r.sha256,
+            r.created_at,
+          ],
+        ] as [string, unknown[]],
+    ),
   );
 }
 
@@ -451,23 +493,35 @@ export async function insertUploadSession(db: D1Database, row: UploadSessionRow)
   );
 }
 
-export async function findUploadSession(db: D1Database, id: string): Promise<UploadSessionRow | null> {
+export async function findUploadSession(
+  db: D1Database,
+  id: string,
+): Promise<UploadSessionRow | null> {
   return first<UploadSessionRow>(db, "SELECT * FROM upload_sessions WHERE id = ?", id);
 }
 
-export async function insertUploadCandidates(db: D1Database, rows: UploadCandidateRow[]): Promise<void> {
+export async function insertUploadCandidates(
+  db: D1Database,
+  rows: UploadCandidateRow[],
+): Promise<void> {
   await batch(
     db,
-    rows.map((r) => [
-      `INSERT INTO upload_session_candidates
+    rows.map(
+      (r) =>
+        [
+          `INSERT INTO upload_session_candidates
          (upload_id, ordinal, storage_channel_id, state, failure_code, updated_at)
        VALUES (?, ?, ?, ?, ?, ?)`,
-      [r.upload_id, r.ordinal, r.storage_channel_id, r.state, r.failure_code, r.updated_at],
-    ] as [string, unknown[]]),
+          [r.upload_id, r.ordinal, r.storage_channel_id, r.state, r.failure_code, r.updated_at],
+        ] as [string, unknown[]],
+    ),
   );
 }
 
-export async function listUploadCandidates(db: D1Database, uploadId: string): Promise<UploadCandidateRow[]> {
+export async function listUploadCandidates(
+  db: D1Database,
+  uploadId: string,
+): Promise<UploadCandidateRow[]> {
   return all<UploadCandidateRow>(
     db,
     "SELECT * FROM upload_session_candidates WHERE upload_id = ? ORDER BY ordinal ASC",
@@ -554,7 +608,11 @@ export async function listUploadParts(db: D1Database, uploadId: string): Promise
   );
 }
 
-export async function findUploadPart(db: D1Database, uploadId: string, partNumber: number): Promise<UploadPartRow | null> {
+export async function findUploadPart(
+  db: D1Database,
+  uploadId: string,
+  partNumber: number,
+): Promise<UploadPartRow | null> {
   return first<UploadPartRow>(
     db,
     "SELECT * FROM upload_parts WHERE upload_id = ? AND part_number = ?",
@@ -601,7 +659,10 @@ export async function deleteUploadCandidates(db: D1Database, uploadId: string): 
   await run(db, "DELETE FROM upload_session_candidates WHERE upload_id = ?", uploadId);
 }
 
-export async function listExpiredUploadSessions(db: D1Database, now: string): Promise<UploadSessionRow[]> {
+export async function listExpiredUploadSessions(
+  db: D1Database,
+  now: string,
+): Promise<UploadSessionRow[]> {
   return all<UploadSessionRow>(
     db,
     `SELECT * FROM upload_sessions
@@ -617,7 +678,10 @@ export async function listExpiredUploadSessions(db: D1Database, now: string): Pr
 
 export async function insertApiToken(
   db: D1Database,
-  row: Pick<ApiTokenRow, "id" | "name" | "token_hash" | "scopes_json" | "created_at" | "expires_at">,
+  row: Pick<
+    ApiTokenRow,
+    "id" | "name" | "token_hash" | "scopes_json" | "created_at" | "expires_at"
+  >,
 ): Promise<void> {
   await run(
     db,
@@ -646,7 +710,10 @@ export async function revokeApiToken(db: D1Database, id: string, now: string): P
   return (result.meta?.changes ?? 0) === 1;
 }
 
-export async function findIdempotencyKey(db: D1Database, key: string): Promise<IdempotencyRow | null> {
+export async function findIdempotencyKey(
+  db: D1Database,
+  key: string,
+): Promise<IdempotencyRow | null> {
   return first<IdempotencyRow>(db, "SELECT * FROM idempotency_keys WHERE key = ?", key);
 }
 
@@ -693,27 +760,33 @@ export async function insertCleanupJob(db: D1Database, row: CleanupJobRow): Prom
   );
 }
 
-export async function insertCleanupJobItems(db: D1Database, rows: CleanupJobItemRow[]): Promise<void> {
+export async function insertCleanupJobItems(
+  db: D1Database,
+  rows: CleanupJobItemRow[],
+): Promise<void> {
   await batch(
     db,
-    rows.map((r) => [
-      `INSERT INTO cleanup_job_items
+    rows.map(
+      (r) =>
+        [
+          `INSERT INTO cleanup_job_items
          (id, job_id, storage_channel_id, credential_version_id, telegram_message_id,
           status, attempts, available_at, last_error_code, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        r.id,
-        r.job_id,
-        r.storage_channel_id,
-        r.credential_version_id,
-        r.telegram_message_id,
-        r.status,
-        r.attempts,
-        r.available_at,
-        r.last_error_code,
-        r.updated_at,
-      ],
-    ] as [string, unknown[]]),
+          [
+            r.id,
+            r.job_id,
+            r.storage_channel_id,
+            r.credential_version_id,
+            r.telegram_message_id,
+            r.status,
+            r.attempts,
+            r.available_at,
+            r.last_error_code,
+            r.updated_at,
+          ],
+        ] as [string, unknown[]],
+    ),
   );
 }
 
@@ -721,7 +794,10 @@ export async function findCleanupJob(db: D1Database, id: string): Promise<Cleanu
   return first<CleanupJobRow>(db, "SELECT * FROM cleanup_jobs WHERE id = ?", id);
 }
 
-export async function listCleanupJobItems(db: D1Database, jobId: string): Promise<CleanupJobItemRow[]> {
+export async function listCleanupJobItems(
+  db: D1Database,
+  jobId: string,
+): Promise<CleanupJobItemRow[]> {
   return all<CleanupJobItemRow>(
     db,
     "SELECT * FROM cleanup_job_items WHERE job_id = ? ORDER BY updated_at ASC",
@@ -729,7 +805,11 @@ export async function listCleanupJobItems(db: D1Database, jobId: string): Promis
   );
 }
 
-export async function listDueCleanupJobs(db: D1Database, now: string, limit: number): Promise<CleanupJobRow[]> {
+export async function listDueCleanupJobs(
+  db: D1Database,
+  now: string,
+  limit: number,
+): Promise<CleanupJobRow[]> {
   return all<CleanupJobRow>(
     db,
     `SELECT * FROM cleanup_jobs
@@ -743,7 +823,12 @@ export async function listDueCleanupJobs(db: D1Database, now: string, limit: num
   );
 }
 
-export async function claimCleanupJob(db: D1Database, id: string, now: string, leaseUntil: string): Promise<boolean> {
+export async function claimCleanupJob(
+  db: D1Database,
+  id: string,
+  now: string,
+  leaseUntil: string,
+): Promise<boolean> {
   const result = await run(
     db,
     `UPDATE cleanup_jobs SET status = 'running', lease_until = ?, updated_at = ?
@@ -760,7 +845,13 @@ export async function claimCleanupJob(db: D1Database, id: string, now: string, l
 export async function updateCleanupJob(
   db: D1Database,
   id: string,
-  fields: { status: CleanupJobRow["status"]; attempts?: number; available_at?: string; last_error_code?: string | null; updated_at: string },
+  fields: {
+    status: CleanupJobRow["status"];
+    attempts?: number;
+    available_at?: string;
+    last_error_code?: string | null;
+    updated_at: string;
+  },
 ): Promise<void> {
   const sets: string[] = ["status = ?"];
   const params: unknown[] = [fields.status];
@@ -786,7 +877,13 @@ export async function updateCleanupJob(
 export async function updateCleanupJobItem(
   db: D1Database,
   id: string,
-  fields: { status: CleanupJobItemRow["status"]; attempts?: number; available_at?: string; last_error_code?: string | null; updated_at: string },
+  fields: {
+    status: CleanupJobItemRow["status"];
+    attempts?: number;
+    available_at?: string;
+    last_error_code?: string | null;
+    updated_at: string;
+  },
 ): Promise<void> {
   const sets: string[] = ["status = ?"];
   const params: unknown[] = [fields.status];
@@ -808,7 +905,14 @@ export async function updateCleanupJobItem(
   await run(db, `UPDATE cleanup_job_items SET ${sets.join(", ")} WHERE id = ?`, ...params);
 }
 
-export async function countCleanupJobsByStatus(db: D1Database, status: CleanupJobRow["status"]): Promise<number> {
-  const row = await first<{ n: number }>(db, "SELECT COUNT(*) AS n FROM cleanup_jobs WHERE status = ?", status);
+export async function countCleanupJobsByStatus(
+  db: D1Database,
+  status: CleanupJobRow["status"],
+): Promise<number> {
+  const row = await first<{ n: number }>(
+    db,
+    "SELECT COUNT(*) AS n FROM cleanup_jobs WHERE status = ?",
+    status,
+  );
   return row?.n ?? 0;
 }

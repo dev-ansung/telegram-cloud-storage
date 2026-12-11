@@ -4,13 +4,11 @@
 // bounded batches, and re-running a job is safe (idempotent). Per-item
 // outcomes: deleted, unavailable, retry_wait, failed.
 
-import { HttpError, notFound } from "../http/errors";
 import type { AppContext } from "../context";
 import { newId, nowIso } from "../context";
-import { decryptCredentialById } from "../pool/credentials";
-import { deleteMessage } from "../telegram/delete";
-import { TelegramError } from "../telegram/client";
 import {
+  type CleanupJobItemRow,
+  type CleanupJobRow,
   claimCleanupJob,
   deleteUploadCandidates,
   deleteUploadParts,
@@ -23,9 +21,11 @@ import {
   setFileStatus,
   updateCleanupJob,
   updateCleanupJobItem,
-  type CleanupJobItemRow,
-  type CleanupJobRow,
 } from "../db/repositories";
+import { type HttpError, notFound } from "../http/errors";
+import { decryptCredentialById } from "../pool/credentials";
+import { type TelegramApi, TelegramError } from "../telegram/client";
+import { deleteMessage } from "../telegram/delete";
 
 export interface CleanupPartRef {
   storage_channel_id: string;
@@ -131,7 +131,7 @@ async function processItem(
   const now = nowIso(ctx);
   const channel = await findChannelById(ctx.db, item.storage_channel_id);
   if (!channel) return { status: "unavailable", errorCode: "channel_missing" };
-  let client;
+  let client: TelegramApi;
   try {
     const { token } = await decryptCredentialById(ctx, item.credential_version_id);
     client = ctx.telegramFactory(token, ctx.config.maxConcurrentTelegramOperations);
@@ -145,7 +145,11 @@ async function processItem(
     return { status: "deleted", errorCode: null };
   } catch (error) {
     if (error instanceof TelegramError) {
-      if (error.kind === "authentication" || error.kind === "permission" || error.kind === "invalid_resource") {
+      if (
+        error.kind === "authentication" ||
+        error.kind === "permission" ||
+        error.kind === "invalid_resource"
+      ) {
         // "message to delete not found" arrives as invalid_resource from
         // some clients; treat a missing message as already deleted.
         if (error.kind === "invalid_resource") return { status: "deleted", errorCode: null };
@@ -183,8 +187,7 @@ export async function processDueCleanupJobs(ctx: AppContext): Promise<{
     jobsProcessed++;
     const items = await listCleanupJobItems(ctx.db, job.id);
     const actionable = items.filter(
-      (i) =>
-        (i.status === "pending" || i.status === "retry_wait") && i.available_at <= nowStr,
+      (i) => (i.status === "pending" || i.status === "retry_wait") && i.available_at <= nowStr,
     );
     let hasRetry = false;
     let hasFailed = false;

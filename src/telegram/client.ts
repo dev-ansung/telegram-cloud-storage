@@ -49,10 +49,12 @@ export class TelegramError extends Error {
  * 401 is authentication; 403 is permission; 400/404 resource errors are
  * invalid_resource; 5xx and network failures are transient; everything
  * else is permanent and must not be retried blindly.
+ * The description is accepted for call-site compatibility but plays no
+ * part in classification — only the code and retry_after do.
  */
 export function classifyTelegramError(
   errorCode: number | undefined,
-  description: string | undefined,
+  _description: string | undefined,
   retryAfter?: number,
 ): TelegramErrorKind {
   if (errorCode === 429 || retryAfter !== undefined) return "rate_limited";

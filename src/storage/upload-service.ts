@@ -7,18 +7,13 @@
 // message whose D1 commit fails is recorded as a cleanup item so it can
 // be reconciled instead of silently orphaned (§8.3 step 11).
 
-import { sha256Hex } from "../crypto/utils";
-import { HttpError, badRequest, conflict, notFound, unprocessable, upstreamError } from "../http/errors";
 import { mintUploadCapability } from "../auth/signing";
-import { sanitizeFilename } from "../http/errors";
 import type { AppContext } from "../context";
 import { newId, nowIso } from "../context";
-import { totalChunks, expectedChunkSize } from "./chunk-math";
-import { selectCandidates } from "../pool/router";
-import { buildChannelClient } from "../pool/service";
-import { uploadDocument } from "../telegram/upload";
-import { TelegramError } from "../telegram/client";
+import { sha256Hex } from "../crypto/utils";
 import {
+  type UploadPartRow,
+  type UploadSessionRow,
   deleteUploadCandidates,
   deleteUploadParts,
   findChannelById,
@@ -39,12 +34,23 @@ import {
   listUploadCandidates,
   listUploadParts,
   setCandidateState,
-  setSessionActiveChannel,
   setSessionStatus,
   setUploadPartsStatus,
-  type UploadPartRow,
-  type UploadSessionRow,
 } from "../db/repositories";
+import {
+  HttpError,
+  badRequest,
+  conflict,
+  notFound,
+  unprocessable,
+  upstreamError,
+} from "../http/errors";
+import { sanitizeFilename } from "../http/errors";
+import { selectCandidates } from "../pool/router";
+import { buildChannelClient } from "../pool/service";
+import { TelegramError } from "../telegram/client";
+import { uploadDocument } from "../telegram/upload";
+import { expectedChunkSize, totalChunks } from "./chunk-math";
 import { createCleanupJobForParts } from "./cleanup-service";
 
 export interface CreateUploadInput {
@@ -72,7 +78,10 @@ export interface UploadSessionInfo {
 
 const MIME_RE = /^[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]{0,126}\/[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]{0,126}$/;
 
-function validateCreateInput(ctx: AppContext, input: CreateUploadInput): {
+function validateCreateInput(
+  ctx: AppContext,
+  input: CreateUploadInput,
+): {
   filename: string;
   mimeType: string;
   size: number;
@@ -95,7 +104,10 @@ function validateCreateInput(ctx: AppContext, input: CreateUploadInput): {
   return { filename, mimeType, size: input.size };
 }
 
-export async function createUpload(ctx: AppContext, input: CreateUploadInput): Promise<UploadSessionInfo> {
+export async function createUpload(
+  ctx: AppContext,
+  input: CreateUploadInput,
+): Promise<UploadSessionInfo> {
   const { filename, mimeType, size } = validateCreateInput(ctx, input);
   const now = ctx.now();
   const nowStr = nowIso(ctx);
@@ -111,7 +123,10 @@ export async function createUpload(ctx: AppContext, input: CreateUploadInput): P
     const existing = await findIdempotencyKey(ctx.db, input.idempotencyKey);
     if (existing) {
       if (existing.request_fingerprint !== fingerprint) {
-        throw conflict("Idempotency-Key was already used with a different request", "idempotency_conflict");
+        throw conflict(
+          "Idempotency-Key was already used with a different request",
+          "idempotency_conflict",
+        );
       }
       const session = await findUploadSession(ctx.db, existing.resource_id);
       if (session) return sessionInfo(ctx, session);
@@ -135,7 +150,8 @@ export async function createUpload(ctx: AppContext, input: CreateUploadInput): P
       (await findChannelById(ctx.db, input.channel)) ??
       (await findChannelByName(ctx.db, input.channel));
     if (!pinned) throw notFound("Requested channel does not exist");
-    if (pinned.enabled !== 1) throw unprocessable("Requested channel is disabled", "channel_disabled");
+    if (pinned.enabled !== 1)
+      throw unprocessable("Requested channel is disabled", "channel_disabled");
     preferredChannelId = pinned.id;
     // Pinned destination: no silent failover unless the caller opts in.
     candidates = input.allow_failover
@@ -143,6 +159,9 @@ export async function createUpload(ctx: AppContext, input: CreateUploadInput): P
       : [{ id: pinned.id, name: pinned.name, priority: pinned.priority }];
   }
   const primary = candidates[0];
+  if (primary === undefined) {
+    throw unprocessable("No enabled storage destination is available", "no_destination");
+  }
   const expiresAt = new Date(now.getTime() + ctx.config.uploadTtlSeconds * 1000).toISOString();
   const session: UploadSessionRow = {
     id: uploadId,
@@ -187,7 +206,10 @@ export async function createUpload(ctx: AppContext, input: CreateUploadInput): P
   return sessionInfo(ctx, session);
 }
 
-export async function getUploadStatus(ctx: AppContext, uploadId: string): Promise<UploadSessionInfo> {
+export async function getUploadStatus(
+  ctx: AppContext,
+  uploadId: string,
+): Promise<UploadSessionInfo> {
   const session = await findUploadSession(ctx.db, uploadId);
   if (!session) throw notFound("Upload session not found");
   return sessionInfo(ctx, session);
@@ -252,7 +274,12 @@ export async function acceptPart(
     if (existing && existing.size_bytes === bytes.length) {
       const digest = await sha256Hex(bytes);
       if (existing.sha256 === digest) {
-        return { part_number: partNumber, size_bytes: existing.size_bytes, sha256: existing.sha256, status: session.status };
+        return {
+          part_number: partNumber,
+          size_bytes: existing.size_bytes,
+          sha256: existing.sha256,
+          status: session.status,
+        };
       }
     }
     throw conflict("Upload session is already completed", "session_completed");
@@ -268,16 +295,19 @@ export async function acceptPart(
   }
   const expected = expectedChunkSize(partNumber, session.expected_size, session.chunk_size);
   if (bytes.length !== expected) {
-    throw badRequest(
-      `Chunk ${partNumber} must be exactly ${expected} bytes, got ${bytes.length}`,
-    );
+    throw badRequest(`Chunk ${partNumber} must be exactly ${expected} bytes, got ${bytes.length}`);
   }
   const digest = await sha256Hex(bytes);
 
   const existing = await findUploadPart(ctx.db, uploadId, partNumber);
   if (existing) {
     if (existing.sha256 === digest && existing.size_bytes === bytes.length) {
-      return { part_number: partNumber, size_bytes: existing.size_bytes, sha256: existing.sha256, status: session.status };
+      return {
+        part_number: partNumber,
+        size_bytes: existing.size_bytes,
+        sha256: existing.sha256,
+        status: session.status,
+      };
     }
     throw conflict("This part was already uploaded with different content.");
   }
@@ -301,7 +331,12 @@ export async function acceptPart(
       const committed = await findUploadPart(ctx.db, uploadId, partNumber);
       if (committed) {
         if (committed.sha256 === digest) {
-          return { part_number: partNumber, size_bytes: committed.size_bytes, sha256: committed.sha256, status: session.status };
+          return {
+            part_number: partNumber,
+            size_bytes: committed.size_bytes,
+            sha256: committed.sha256,
+            status: session.status,
+          };
         }
         throw conflict("This part was already uploaded with different content.");
       }
@@ -313,7 +348,12 @@ export async function acceptPart(
   const { channel, credential, client } = await buildChannelClient(ctx, session.active_channel_id);
   let uploaded: { fileId: string; messageId: number };
   try {
-    uploaded = await uploadDocument(client, channel.chat_id, bytes, `${session.filename}.part${partNumber}`);
+    uploaded = await uploadDocument(
+      client,
+      channel.chat_id,
+      bytes,
+      `${session.filename}.part${partNumber}`,
+    );
   } catch (error) {
     if (error instanceof TelegramError) {
       // Classify: auth/permission/invalid errors are not transient and
@@ -339,7 +379,7 @@ export async function acceptPart(
   };
   try {
     await insertUploadPart(ctx.db, partRow);
-  } catch (error) {
+  } catch {
     // D1 write failed after Telegram accepted the message (§8.3 step 11):
     // record the uncertain side effect as a cleanup item so the orphan
     // message can be reconciled, then fail so the client retries.
@@ -350,7 +390,9 @@ export async function acceptPart(
         telegram_message_id: uploaded.messageId,
       },
     ]);
-    throw upstreamError("Upload was accepted by Telegram but could not be recorded; retry the part");
+    throw upstreamError(
+      "Upload was accepted by Telegram but could not be recorded; retry the part",
+    );
   }
   if (session.status === "created") {
     await setSessionStatus(ctx.db, uploadId, "uploading", session.version);
@@ -377,7 +419,8 @@ export async function completeUpload(ctx: AppContext, uploadId: string): Promise
     // part rows were removed at completion (§8.5 step 7), so the file
     // record itself is the idempotency source here.
     const file = await findFileById(ctx.db, uploadId);
-    if (!file) throw conflict("Upload session is completed but the file record is missing", "session_state");
+    if (!file)
+      throw conflict("Upload session is completed but the file record is missing", "session_state");
     return {
       file_id: file.id,
       filename: file.filename,
@@ -393,7 +436,8 @@ export async function completeUpload(ctx: AppContext, uploadId: string): Promise
   }
   // Atomically transition uploading -> finalizing (CAS on version).
   const moved = await setSessionStatus(ctx.db, uploadId, "finalizing", session.version);
-  if (!moved) throw conflict("Upload session changed concurrently; retry completion", "session_conflict");
+  if (!moved)
+    throw conflict("Upload session changed concurrently; retry completion", "session_conflict");
 
   const parts = await listUploadParts(ctx.db, uploadId);
   const byPart = new Map(parts.map((p) => [p.part_number, p]));

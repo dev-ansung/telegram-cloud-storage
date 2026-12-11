@@ -3,10 +3,10 @@
 // identity) and proves channel access with getChat before enabling the
 // destination. Responses carry safe metadata only — never a raw token.
 
-import { HttpError, badRequest, notFound } from "../http/errors";
 import type { AppContext } from "../context";
 import { newId, nowIso } from "../context";
 import {
+  type StorageChannelRow,
   findBotIdentityById,
   findBotIdentityByTelegramId,
   findChannelById,
@@ -15,8 +15,8 @@ import {
   insertStorageChannel,
   listStorageChannels,
   updateChannelSettings,
-  type StorageChannelRow,
 } from "../db/repositories";
+import { HttpError, badRequest, notFound } from "../http/errors";
 import { decryptChannelCredential, encryptAndStoreCredential } from "./credentials";
 
 export interface ChannelInfo {
@@ -34,7 +34,11 @@ export interface ChannelInfo {
   updated_at: string;
 }
 
-export function toChannelInfo(row: StorageChannelRow, telegramBotId: string, botUsername: string | null): ChannelInfo {
+export function toChannelInfo(
+  row: StorageChannelRow,
+  telegramBotId: string,
+  botUsername: string | null,
+): ChannelInfo {
   return {
     id: row.id,
     name: row.name,
@@ -69,7 +73,10 @@ export interface CreateChannelInput {
   enabled?: boolean;
 }
 
-export async function createChannel(ctx: AppContext, input: CreateChannelInput): Promise<ChannelInfo> {
+export async function createChannel(
+  ctx: AppContext,
+  input: CreateChannelInput,
+): Promise<ChannelInfo> {
   const name = input.name?.trim();
   if (!name || name.length > 128) throw badRequest("channel name must be 1-128 characters");
   const chatId = input.chat_id?.trim();
@@ -148,7 +155,10 @@ export async function updateChannel(
 ): Promise<ChannelInfo> {
   const row = await findChannelById(ctx.db, channelId);
   if (!row) throw notFound("Channel not found");
-  if (input.priority !== undefined && (!Number.isSafeInteger(input.priority) || input.priority < 1 || input.priority > 1000)) {
+  if (
+    input.priority !== undefined &&
+    (!Number.isSafeInteger(input.priority) || input.priority < 1 || input.priority > 1000)
+  ) {
     throw badRequest("priority must be an integer between 1 and 1000");
   }
   const changed = await updateChannelSettings(ctx.db, channelId, {

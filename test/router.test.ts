@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { handleRequest } from "../src/http/router";
 import type { Env } from "../src/context";
-import type { TelegramApi } from "../src/telegram/client";
 import { base64Encode, randomBytes } from "../src/crypto/utils";
-import { makeTestEnv, makeAdminToken, TEST_BOT_TOKEN, TEST_CHAT_ID, utf8, type TestEnv } from "./test-context";
+import { handleRequest } from "../src/http/router";
+import type { TelegramApi } from "../src/telegram/client";
+import {
+  TEST_BOT_TOKEN,
+  TEST_CHAT_ID,
+  type TestEnv,
+  makeAdminToken,
+  makeTestEnv,
+  utf8,
+} from "./test-context";
 
 type Factory = (token: string) => TelegramApi;
 
@@ -27,7 +34,12 @@ async function call(
   factory: Factory,
   method: string,
   path: string,
-  options: { token?: string; body?: unknown; rawBody?: Uint8Array; headers?: Record<string, string> } = {},
+  options: {
+    token?: string;
+    body?: unknown;
+    rawBody?: Uint8Array;
+    headers?: Record<string, string>;
+  } = {},
 ): Promise<{ status: number; json: Record<string, unknown>; headers: Headers }> {
   const headers: Record<string, string> = { ...(options.headers ?? {}) };
   if (options.token) headers.Authorization = `Bearer ${options.token}`;
@@ -141,10 +153,14 @@ describe("router (TECHNICAL.md §11)", () => {
     expect(stats.status).toBe(200);
     expect((stats.json.files as { count: number }).count).toBe(1);
 
-    const deleted = await call(routerEnv, factory, "DELETE", `/api/files/${uploadId}`, { token: admin });
+    const deleted = await call(routerEnv, factory, "DELETE", `/api/files/${uploadId}`, {
+      token: admin,
+    });
     expect(deleted.status).toBe(202);
     const jobId = deleted.json.cleanup_job_id as string;
-    const job = await call(routerEnv, factory, "GET", `/api/cleanup-jobs/${jobId}`, { token: admin });
+    const job = await call(routerEnv, factory, "GET", `/api/cleanup-jobs/${jobId}`, {
+      token: admin,
+    });
     expect(job.status).toBe(200);
     expect((job.json.items as unknown[]).length).toBe(total);
   });
@@ -164,14 +180,26 @@ describe("router (TECHNICAL.md §11)", () => {
       body: { filename: "x.bin", size: data.length },
     });
     const uploadId = created.json.upload_id as string;
-    const put = await call(routerEnv, factory, "PUT", `/transfer/uploads/${uploadId}/0?token=bad.token`, {
-      rawBody: data,
-    });
+    const put = await call(
+      routerEnv,
+      factory,
+      "PUT",
+      `/transfer/uploads/${uploadId}/0?token=bad.token`,
+      {
+        rawBody: data,
+      },
+    );
     expect(put.status).toBe(401);
 
     // A files:read-only token cannot create uploads.
     const { createApiToken } = await import("../src/auth/api-tokens");
-    const { plaintext } = await createApiToken(env.ctx.db, "reader", ["files:read"], null, new Date().toISOString());
+    const { plaintext } = await createApiToken(
+      env.ctx.db,
+      "reader",
+      ["files:read"],
+      null,
+      new Date().toISOString(),
+    );
     const forbidden = await call(routerEnv, factory, "POST", "/api/uploads", {
       token: plaintext,
       body: { filename: "x.bin", size: 4 },

@@ -3,21 +3,21 @@
 // files are excluded from list and download. Logical deletion is
 // immediate and creates a durable cleanup job (§10.1).
 
-import { base64UrlDecode, base64UrlEncode, utf8Bytes, utf8String } from "../crypto/utils";
-import { HttpError, badRequest, notFound } from "../http/errors";
 import type { AppContext } from "../context";
 import { nowIso } from "../context";
+import { base64UrlDecode, base64UrlEncode, utf8Bytes, utf8String } from "../crypto/utils";
 import {
+  type FileRow,
   countActiveFiles,
   countCleanupJobsByStatus,
   findFileById,
   listActiveFilesPage,
   listEnabledChannels,
-  listStorageChannels,
   listFileChunks,
+  listStorageChannels,
   setFileStatus,
-  type FileRow,
 } from "../db/repositories";
+import { HttpError, badRequest, notFound } from "../http/errors";
 import { createCleanupJobForParts } from "./cleanup-service";
 
 export interface FileInfo {
@@ -86,17 +86,13 @@ export async function listFiles(
   }
   const cursor = options.cursor ? decodeCursor(options.cursor) : undefined;
   // Fetch one extra row to know whether another page exists.
-  const rows = await listActiveFilesPage(
-    ctx.db,
-    limit + 1,
-    cursor?.created_at,
-    cursor?.id,
-  );
+  const rows = await listActiveFilesPage(ctx.db, limit + 1, cursor?.created_at, cursor?.id);
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
+  const lastPageRow = page[page.length - 1];
   const nextCursor =
-    hasMore && page.length > 0
-      ? encodeCursor({ created_at: page[page.length - 1].created_at, id: page[page.length - 1].id })
+    hasMore && lastPageRow !== undefined
+      ? encodeCursor({ created_at: lastPageRow.created_at, id: lastPageRow.id })
       : null;
   return { files: page.map(toFileInfo), next_cursor: nextCursor };
 }

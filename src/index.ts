@@ -3,8 +3,8 @@
 // services. No UI is served from the Worker in Phase 1: the admin
 // dashboard lives in the Muse Space and is built on the management APIs.
 
+import { type Env, buildContext } from "./context";
 import { handleRequest } from "./http/router";
-import { buildContext, type Env } from "./context";
 import { processDueCleanupJobs } from "./storage/cleanup-service";
 import { reclaimExpiredUploads } from "./storage/upload-service";
 

@@ -3,7 +3,7 @@
 // imported master encryption key, the signing secret, the D1 binding, and
 // a Telegram client factory (real by default; injectable in tests).
 
-import { importMasterKey, parseConfig, requireSigningSecret, type AppConfig } from "./config";
+import { type AppConfig, importMasterKey, parseConfig, requireSigningSecret } from "./config";
 import type { TelegramClientFactory } from "./telegram/client";
 import { createTelegramClient } from "./telegram/client";
 

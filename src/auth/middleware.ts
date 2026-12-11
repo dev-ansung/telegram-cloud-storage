@@ -10,7 +10,11 @@ export interface AuthContext {
   scopes: string[];
 }
 
-export async function authenticate(request: Request, db: D1Database, now: string): Promise<AuthContext> {
+export async function authenticate(
+  request: Request,
+  db: D1Database,
+  now: string,
+): Promise<AuthContext> {
   const header = request.headers.get("Authorization");
   if (!header || !header.startsWith("Bearer ")) {
     throw unauthorized();

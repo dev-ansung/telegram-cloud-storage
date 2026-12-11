@@ -28,7 +28,11 @@ export async function run(db: D1Database, sql: string, ...params: unknown[]): Pr
 }
 
 /** First row or null. */
-export async function first<T>(db: D1Database, sql: string, ...params: unknown[]): Promise<T | null> {
+export async function first<T>(
+  db: D1Database,
+  sql: string,
+  ...params: unknown[]
+): Promise<T | null> {
   const stmt = params.length > 0 ? db.prepare(sql).bind(...params) : db.prepare(sql);
   const row = await stmt.first<T>();
   return row ?? null;
@@ -45,7 +49,10 @@ export async function all<T>(db: D1Database, sql: string, ...params: unknown[]):
  * Execute prepared statements atomically via D1 batch(). Each entry is
  * [sql, params]. Returns the number of rows changed per statement.
  */
-export async function batch(db: D1Database, statements: Array<[string, unknown[]]>): Promise<number[]> {
+export async function batch(
+  db: D1Database,
+  statements: Array<[string, unknown[]]>,
+): Promise<number[]> {
   const prepared = statements.map(([sql, params]) =>
     params.length > 0 ? db.prepare(sql).bind(...params) : db.prepare(sql),
   );

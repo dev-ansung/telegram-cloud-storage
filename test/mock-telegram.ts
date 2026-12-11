@@ -4,7 +4,14 @@
 // No network is used. Tokens, bot ids, and channel ids here are synthetic
 // test fixtures only.
 
-import { TelegramError, type BotChat, type BotFile, type BotMe, type BotMessage, type TelegramApi } from "../src/telegram/client";
+import {
+  type BotChat,
+  type BotFile,
+  type BotMe,
+  type BotMessage,
+  type TelegramApi,
+  TelegramError,
+} from "../src/telegram/client";
 
 export interface MockBot {
   id: number;
@@ -47,15 +54,19 @@ export class MockTelegramServer {
       async getChat(chatId: string): Promise<BotChat> {
         if (!bot) throw new TelegramError("authentication", "Unauthorized", 401);
         const admin = server.#channels.get(chatId);
-        if (admin === undefined) throw new TelegramError("invalid_resource", "Bad Request: chat not found", 400);
-        if (admin !== bot.id) throw new TelegramError("permission", "Forbidden: bot is not a member of the chat", 403);
+        if (admin === undefined)
+          throw new TelegramError("invalid_resource", "Bad Request: chat not found", 400);
+        if (admin !== bot.id)
+          throw new TelegramError("permission", "Forbidden: bot is not a member of the chat", 403);
         return { id: Number(chatId) || 0, type: "channel", title: "Mock Channel" };
       },
       async sendDocument(chatId: string, bytes: Uint8Array, filename: string): Promise<BotMessage> {
         if (!bot) throw new TelegramError("authentication", "Unauthorized", 401);
         const admin = server.#channels.get(chatId);
-        if (admin === undefined) throw new TelegramError("invalid_resource", "Bad Request: chat not found", 400);
-        if (admin !== bot.id) throw new TelegramError("permission", "Forbidden: bot is not a member of the chat", 403);
+        if (admin === undefined)
+          throw new TelegramError("invalid_resource", "Bad Request: chat not found", 400);
+        if (admin !== bot.id)
+          throw new TelegramError("permission", "Forbidden: bot is not a member of the chat", 403);
         const messageId = server.#nextMessageId++;
         const fileId = `mockfile_${server.#nextFileId++}`;
         const stored: StoredMessage = {
@@ -70,17 +81,29 @@ export class MockTelegramServer {
         server.#files.set(fileId, stored);
         return {
           message_id: messageId,
-          document: { file_id: fileId, file_unique_id: `unique_${fileId}`, file_name: filename, file_size: bytes.length },
+          document: {
+            file_id: fileId,
+            file_unique_id: `unique_${fileId}`,
+            file_name: filename,
+            file_size: bytes.length,
+          },
         };
       },
       async getFile(fileId: string): Promise<BotFile> {
         const stored = server.#files.get(fileId);
-        if (!stored) throw new TelegramError("invalid_resource", "Bad Request: file not found", 400);
-        return { file_id: fileId, file_unique_id: `unique_${fileId}`, file_path: `mock/${fileId}`, file_size: stored.bytes.length };
+        if (!stored)
+          throw new TelegramError("invalid_resource", "Bad Request: file not found", 400);
+        return {
+          file_id: fileId,
+          file_unique_id: `unique_${fileId}`,
+          file_path: `mock/${fileId}`,
+          file_size: stored.bytes.length,
+        };
       },
       async downloadFileBytes(fileId: string): Promise<Uint8Array> {
         const stored = server.#files.get(fileId);
-        if (!stored) throw new TelegramError("invalid_resource", "Bad Request: file not found", 400);
+        if (!stored)
+          throw new TelegramError("invalid_resource", "Bad Request: file not found", 400);
         return new Uint8Array(stored.bytes);
       },
       async deleteMessage(chatId: string, messageId: number): Promise<boolean> {
@@ -95,13 +118,17 @@ export class MockTelegramServer {
 
   messageCount(chatId?: string): number {
     let count = 0;
-    for (const m of this.#messages.values()) if (chatId === undefined || m.chat_id === chatId) count++;
+    for (const m of this.#messages.values())
+      if (chatId === undefined || m.chat_id === chatId) count++;
     return count;
   }
 
   /** Corrupt stored bytes for one file (integrity-verification tests). */
   tamperFile(fileId: string): void {
     const stored = this.#files.get(fileId);
-    if (stored && stored.bytes.length > 0) stored.bytes[0] ^= 0xff;
+    if (stored && stored.bytes.length > 0) {
+      const firstByte = stored.bytes[0];
+      if (firstByte !== undefined) stored.bytes[0] = firstByte ^ 0xff;
+    }
   }
 }

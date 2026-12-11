@@ -5,16 +5,28 @@
 // The admin dashboard (Muse Space) is built on exactly these endpoints;
 // no UI code lives in the Worker in Phase 1.
 
-import { HttpError, badRequest, errorResponseFor, notFound, tooLarge } from "./errors";
-import { authenticate, requireScope, type AuthContext } from "../auth/middleware";
-import { verifyCapability, DOWNLOAD_SCOPE, UPLOAD_SCOPE } from "../auth/signing";
-import { buildContext, type AppContext, type Env } from "../context";
-import { createUpload, getUploadStatus, completeUpload, cancelUpload, acceptPart } from "../storage/upload-service";
-import { serveDownload, createDownloadUrl } from "../storage/download-service";
-import { listFiles, getFileInfo, deleteFile, getStorageStats } from "../storage/file-service";
+import { type AuthContext, authenticate, requireScope } from "../auth/middleware";
+import { DOWNLOAD_SCOPE, UPLOAD_SCOPE, verifyCapability } from "../auth/signing";
+import { type AppContext, type Env, buildContext } from "../context";
+import { retireCredential, rotateCredential } from "../pool/credentials";
+import {
+  createChannel,
+  disableChannel,
+  getChannel,
+  listChannels,
+  updateChannel,
+} from "../pool/service";
 import { getCleanupJobStatus } from "../storage/cleanup-service";
-import { listChannels, createChannel, updateChannel, disableChannel, getChannel } from "../pool/service";
-import { rotateCredential, retireCredential } from "../pool/credentials";
+import { createDownloadUrl, serveDownload } from "../storage/download-service";
+import { deleteFile, getFileInfo, getStorageStats, listFiles } from "../storage/file-service";
+import {
+  acceptPart,
+  cancelUpload,
+  completeUpload,
+  createUpload,
+  getUploadStatus,
+} from "../storage/upload-service";
+import { HttpError, badRequest, errorResponseFor, notFound, tooLarge } from "./errors";
 
 export interface RouterDeps {
   telegramFactory?: AppContext["telegramFactory"];
@@ -75,7 +87,22 @@ function absoluteUrl(request: Request, path: string): string {
   return `${new URL(request.url).origin}${path}`;
 }
 
-export async function handleRequest(request: Request, env: Env, deps?: RouterDeps): Promise<Response> {
+/**
+ * Read a required path segment. The route shape was already matched
+ * (length checks above), so a missing segment is a 404, not a crash:
+ * with noUncheckedIndexedAccess the index type is string | undefined.
+ */
+function pathParam(parts: string[], index: number): string {
+  const value = parts[index];
+  if (value === undefined || value === "") throw notFound();
+  return value;
+}
+
+export async function handleRequest(
+  request: Request,
+  env: Env,
+  deps?: RouterDeps,
+): Promise<Response> {
   const requestId = crypto.randomUUID();
   try {
     const ctx = await buildContext(env, deps);
@@ -96,22 +123,36 @@ async function route(request: Request, ctx: AppContext, requestId: string): Prom
   if (parts[0] === "mcp") {
     // MCP transport is Phase 3 (TECHNICAL.md §15).
     return Response.json(
-      { error: { code: "not_implemented", message: "MCP endpoint is not implemented yet (Phase 3)", request_id: requestId } },
+      {
+        error: {
+          code: "not_implemented",
+          message: "MCP endpoint is not implemented yet (Phase 3)",
+          request_id: requestId,
+        },
+      },
       { status: 501 },
     );
   }
 
   // --- Signed transfer routes (no bearer token) -------------------------
   if (parts[0] === "transfer" && parts[1] === "uploads" && parts.length === 4 && method === "PUT") {
-    const uploadId = parts[2];
+    const uploadId = pathParam(parts, 2);
     const partNumber = Number(parts[3]);
     if (!Number.isSafeInteger(partNumber) || partNumber < 0) {
       throw badRequest("Invalid part number");
     }
     const token = url.searchParams.get("token") ?? "";
     const capability = await verifyCapability(token, ctx.signingSecret);
-    if (capability.scope !== UPLOAD_SCOPE || capability.sub !== uploadId || !capability.methods.includes("PUT")) {
-      throw new HttpError(401, "invalid_capability", "Capability does not authorize this upload part");
+    if (
+      capability.scope !== UPLOAD_SCOPE ||
+      capability.sub !== uploadId ||
+      !capability.methods.includes("PUT")
+    ) {
+      throw new HttpError(
+        401,
+        "invalid_capability",
+        "Capability does not authorize this upload part",
+      );
     }
     const maxPart = capability.max_part_size ?? ctx.config.chunkSize;
     const bytes = await readBoundedBody(request, maxPart);
@@ -125,11 +166,20 @@ async function route(request: Request, ctx: AppContext, requestId: string): Prom
     });
   }
 
-  if (parts[0] === "transfer" && parts[1] === "downloads" && parts.length === 3 && (method === "GET" || method === "HEAD")) {
-    const fileId = parts[2];
+  if (
+    parts[0] === "transfer" &&
+    parts[1] === "downloads" &&
+    parts.length === 3 &&
+    (method === "GET" || method === "HEAD")
+  ) {
+    const fileId = pathParam(parts, 2);
     const token = url.searchParams.get("token") ?? "";
     const capability = await verifyCapability(token, ctx.signingSecret);
-    if (capability.scope !== DOWNLOAD_SCOPE || capability.sub !== fileId || !capability.methods.includes(method)) {
+    if (
+      capability.scope !== DOWNLOAD_SCOPE ||
+      capability.sub !== fileId ||
+      !capability.methods.includes(method)
+    ) {
       throw new HttpError(401, "invalid_capability", "Capability does not authorize this download");
     }
     return serveDownload(ctx, fileId, request.headers.get("Range"), method);
@@ -175,7 +225,7 @@ async function route(request: Request, ctx: AppContext, requestId: string): Prom
   }
   if (parts[1] === "uploads" && parts.length === 3 && method === "GET") {
     await auth("uploads:read");
-    const info = await getUploadStatus(ctx, parts[2]);
+    const info = await getUploadStatus(ctx, pathParam(parts, 2));
     return jsonResponse({
       ...info,
       upload_url: absoluteUrl(
@@ -184,15 +234,21 @@ async function route(request: Request, ctx: AppContext, requestId: string): Prom
       ),
     });
   }
-  if (parts[1] === "uploads" && parts.length === 4 && parts[3] === "complete" && method === "POST") {
+  if (
+    parts[1] === "uploads" &&
+    parts.length === 4 &&
+    parts[3] === "complete" &&
+    method === "POST"
+  ) {
     await auth("uploads:complete");
-    const file = await completeUpload(ctx, parts[2]);
+    const file = await completeUpload(ctx, pathParam(parts, 2));
     return jsonResponse(file);
   }
   if (parts[1] === "uploads" && parts.length === 3 && method === "DELETE") {
     await auth("uploads:cancel");
-    await cancelUpload(ctx, parts[2]);
-    return jsonResponse({ upload_id: parts[2], status: "cancelled" });
+    const uploadId = pathParam(parts, 2);
+    await cancelUpload(ctx, uploadId);
+    return jsonResponse({ upload_id: uploadId, status: "cancelled" });
   }
 
   // Files
@@ -207,15 +263,25 @@ async function route(request: Request, ctx: AppContext, requestId: string): Prom
   }
   if (parts[1] === "files" && parts.length === 3 && method === "GET") {
     await auth("files:read");
-    return jsonResponse(await getFileInfo(ctx, parts[2]));
+    return jsonResponse(await getFileInfo(ctx, pathParam(parts, 2)));
   }
-  if (parts[1] === "files" && parts.length === 4 && parts[3] === "content" && (method === "GET" || method === "HEAD")) {
+  if (
+    parts[1] === "files" &&
+    parts.length === 4 &&
+    parts[3] === "content" &&
+    (method === "GET" || method === "HEAD")
+  ) {
     await auth("files:read");
-    return serveDownload(ctx, parts[2], request.headers.get("Range"), method);
+    return serveDownload(ctx, pathParam(parts, 2), request.headers.get("Range"), method);
   }
-  if (parts[1] === "files" && parts.length === 4 && parts[3] === "download-url" && method === "POST") {
+  if (
+    parts[1] === "files" &&
+    parts.length === 4 &&
+    parts[3] === "download-url" &&
+    method === "POST"
+  ) {
     await auth("files:download");
-    const { download_url, expires_at } = await createDownloadUrl(ctx, parts[2]);
+    const { download_url, expires_at } = await createDownloadUrl(ctx, pathParam(parts, 2));
     return jsonResponse({
       download_url: absoluteUrl(request, download_url),
       expires_at,
@@ -223,14 +289,14 @@ async function route(request: Request, ctx: AppContext, requestId: string): Prom
   }
   if (parts[1] === "files" && parts.length === 3 && method === "DELETE") {
     await auth("files:delete");
-    const result = await deleteFile(ctx, parts[2]);
+    const result = await deleteFile(ctx, pathParam(parts, 2));
     return jsonResponse(result, 202);
   }
 
   // Cleanup jobs
   if (parts[1] === "cleanup-jobs" && parts.length === 3 && method === "GET") {
     await auth("files:read");
-    return jsonResponse(await getCleanupJobStatus(ctx, parts[2]));
+    return jsonResponse(await getCleanupJobStatus(ctx, pathParam(parts, 2)));
   }
 
   // Stats
@@ -258,13 +324,13 @@ async function route(request: Request, ctx: AppContext, requestId: string): Prom
   }
   if (parts[1] === "channels" && parts.length === 3 && method === "GET") {
     await auth("channels:read");
-    return jsonResponse(await getChannel(ctx, parts[2]));
+    return jsonResponse(await getChannel(ctx, pathParam(parts, 2)));
   }
   if (parts[1] === "channels" && parts.length === 3 && method === "PATCH") {
     await auth("channels:write");
     const body = await readJsonBody(request);
     return jsonResponse(
-      await updateChannel(ctx, parts[2], {
+      await updateChannel(ctx, pathParam(parts, 2), {
         priority: body.priority as number | undefined,
         enabled: body.enabled as boolean | undefined,
       }),
@@ -272,15 +338,20 @@ async function route(request: Request, ctx: AppContext, requestId: string): Prom
   }
   if (parts[1] === "channels" && parts.length === 3 && method === "DELETE") {
     await auth("channels:delete");
-    return jsonResponse(await disableChannel(ctx, parts[2]));
+    return jsonResponse(await disableChannel(ctx, pathParam(parts, 2)));
   }
-  if (parts[1] === "channels" && parts.length === 4 && parts[3] === "credentials" && method === "POST") {
+  if (
+    parts[1] === "channels" &&
+    parts.length === 4 &&
+    parts[3] === "credentials" &&
+    method === "POST"
+  ) {
     await auth("credentials:write");
     const body = await readJsonBody(request);
     if (typeof body.bot_token !== "string" || !body.bot_token) {
       throw badRequest("bot_token is required");
     }
-    const credential = await rotateCredential(ctx, parts[2], body.bot_token);
+    const credential = await rotateCredential(ctx, pathParam(parts, 2), body.bot_token);
     return jsonResponse(
       {
         credential_id: credential.id,
@@ -300,8 +371,9 @@ async function route(request: Request, ctx: AppContext, requestId: string): Prom
     method === "POST"
   ) {
     await auth("credentials:write");
-    await retireCredential(ctx, parts[4]);
-    return jsonResponse({ credential_id: parts[4], status: "retired" });
+    const credentialId = pathParam(parts, 4);
+    await retireCredential(ctx, credentialId);
+    return jsonResponse({ credential_id: credentialId, status: "retired" });
   }
 
   throw notFound();

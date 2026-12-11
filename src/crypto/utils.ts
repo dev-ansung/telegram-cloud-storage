@@ -72,7 +72,12 @@ export function base64Decode(value: string): Uint8Array {
 export function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  for (let i = 0; i < a.length; i++) {
+    const av = a[i];
+    const bv = b[i];
+    if (av === undefined || bv === undefined) return false;
+    diff |= av ^ bv;
+  }
   return diff === 0;
 }
 

@@ -26,8 +26,7 @@ export const forbidden = (message = "Insufficient scope for this operation") =>
   new HttpError(403, "forbidden", message);
 export const notFound = (message = "Resource not found or not visible") =>
   new HttpError(404, "not_found", message);
-export const conflict = (message: string, code = "conflict") =>
-  new HttpError(409, code, message);
+export const conflict = (message: string, code = "conflict") => new HttpError(409, code, message);
 export const unprocessable = (message: string, code = "unprocessable") =>
   new HttpError(422, code, message);
 export const tooLarge = (message: string) => new HttpError(413, "too_large", message);
@@ -40,7 +39,12 @@ export const unavailable = (message = "Temporary service failure") =>
 export const internalError = (message = "Unexpected internal error") =>
   new HttpError(500, "internal_error", message);
 
-export function errorResponse(status: number, code: string, message: string, requestId: string): Response {
+export function errorResponse(
+  status: number,
+  code: string,
+  message: string,
+  requestId: string,
+): Response {
   const body: ErrorEnvelope = { error: { code, message, request_id: requestId } };
   return Response.json(body, { status });
 }
@@ -54,17 +58,18 @@ export function errorResponseFor(error: unknown, requestId: string): Response {
 }
 
 export function notImplementedResponse(requestId: string): Response {
-  return errorResponse(
-    501,
-    "not_implemented",
-    "This endpoint is not implemented yet.",
-    requestId,
-  );
+  return errorResponse(501, "not_implemented", "This endpoint is not implemented yet.", requestId);
 }
 
 /** Strip CR/LF and non-printable characters from a header value. */
 export function sanitizeHeaderValue(value: string): string {
-  return value.replace(/[\r\n\x00-\x1f\x7f]/g, "").trim();
+  // No regex control-character classes: drop code points < 0x20 and DEL.
+  let out = "";
+  for (const ch of value) {
+    const code = ch.codePointAt(0);
+    if (code !== undefined && code >= 0x20 && code !== 0x7f) out += ch;
+  }
+  return out.trim();
 }
 
 /**

@@ -66,7 +66,10 @@ export function chunkRangeForPart(
 }
 
 /** Parts touched by a range, inclusive. */
-export function partsForRange(range: ByteRange, chunkSize: number): { first: number; last: number } {
+export function partsForRange(
+  range: ByteRange,
+  chunkSize: number,
+): { first: number; last: number } {
   return {
     first: Math.floor(range.start / chunkSize),
     last: Math.floor(range.end / chunkSize),

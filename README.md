@@ -464,6 +464,21 @@ Exact package scripts and Wrangler commands must match the checked-in
 implementation. Do not deploy this architecture document as if it were a
 completed application.
 
+### Development conventions
+
+-   **Lint + format:** [Biome](https://biomejs.dev/) 1.9.4 (`biome.json`).
+    `npm run lint` checks, `npm run format` fixes.
+-   **Gate before every push:** `npm run check` — Biome lint, then
+    `tsc --noEmit`, then the Vitest suite. CI runs the same command on
+    every push and pull request to `main` (`.github/workflows/ci.yml`).
+-   **Strict TypeScript** (`tsconfig.json`): `strict`,
+    `noUncheckedIndexedAccess`, `noUnusedLocals`, `noUnusedParameters`,
+    `noImplicitOverride`, `noFallthroughCasesInSwitch`,
+    `verbatimModuleSyntax`. Do not weaken a flag to silence an error;
+    guard possibly-undefined values instead.
+-   **Formatting:** 2-space indent, double quotes, semicolons, line
+    width 100 (enforced by Biome; see `.editorconfig`).
+
 ## Security model
 
 -   Management APIs require scoped bearer authentication.

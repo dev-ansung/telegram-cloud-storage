@@ -6,12 +6,13 @@
 // A token that resolves to a different bot identity is a different bot:
 // it is never attached to old chunk origins.
 
-import { HttpError } from "../http/errors";
-import { sha256Hex } from "../crypto/utils";
-import { buildAad, decryptCredential, encryptCredential } from "../crypto/envelope";
 import type { AppContext } from "../context";
 import { newId, nowIso } from "../context";
+import { buildAad, decryptCredential, encryptCredential } from "../crypto/envelope";
+import { sha256Hex } from "../crypto/utils";
 import {
+  type BotCredentialRow,
+  type StorageChannelRow,
   countCredentialReferences,
   findBotIdentityById,
   findChannelById,
@@ -20,9 +21,8 @@ import {
   maxCredentialVersion,
   setCredentialStatus,
   updateChannelSettings,
-  type BotCredentialRow,
-  type StorageChannelRow,
 } from "../db/repositories";
+import { HttpError } from "../http/errors";
 
 export interface DecryptedCredential {
   row: BotCredentialRow;
@@ -54,7 +54,10 @@ export async function encryptAndStoreCredential(
   return row;
 }
 
-export async function decryptCredentialRow(ctx: AppContext, row: BotCredentialRow): Promise<string> {
+export async function decryptCredentialRow(
+  ctx: AppContext,
+  row: BotCredentialRow,
+): Promise<string> {
   const aad = buildAad(row.id, row.bot_identity_id, row.version);
   return decryptCredential(
     { ciphertext: row.token_ciphertext, nonce: row.token_nonce, keyVersion: row.key_version },
@@ -63,7 +66,10 @@ export async function decryptCredentialRow(ctx: AppContext, row: BotCredentialRo
   );
 }
 
-export async function decryptCredentialById(ctx: AppContext, credentialId: string): Promise<DecryptedCredential> {
+export async function decryptCredentialById(
+  ctx: AppContext,
+  credentialId: string,
+): Promise<DecryptedCredential> {
   const row = await findCredentialById(ctx.db, credentialId);
   if (!row) throw new HttpError(404, "not_found", "Credential version not found");
   return { row, token: await decryptCredentialRow(ctx, row) };

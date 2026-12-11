@@ -36,7 +36,10 @@ async function hmacKey(secret: string): Promise<CryptoKey> {
   );
 }
 
-export async function signCapability(capability: SignedCapability, secret: string): Promise<string> {
+export async function signCapability(
+  capability: SignedCapability,
+  secret: string,
+): Promise<string> {
   if (capability.v !== 1) throw new Error("capability version must be 1");
   if (!capability.sub) throw new Error("capability subject is required");
   if (!Number.isSafeInteger(capability.exp) || capability.exp <= 0) {
@@ -49,10 +52,12 @@ export async function signCapability(capability: SignedCapability, secret: strin
 }
 
 export async function verifyCapability(token: string, secret: string): Promise<SignedCapability> {
-  const fail = () => new HttpError(401, "invalid_capability", "Invalid or expired transfer capability");
+  const fail = () =>
+    new HttpError(401, "invalid_capability", "Invalid or expired transfer capability");
   const parts = token.split(".");
   if (parts.length !== 2) throw fail();
   const [payload, macB64] = parts;
+  if (payload === undefined || macB64 === undefined) throw fail();
   let macBytes: Uint8Array;
   let payloadBytes: Uint8Array;
   try {
@@ -62,9 +67,7 @@ export async function verifyCapability(token: string, secret: string): Promise<S
     throw fail();
   }
   const key = await hmacKey(secret);
-  const expected = new Uint8Array(
-    await crypto.subtle.sign("HMAC", key, utf8Bytes(payload)),
-  );
+  const expected = new Uint8Array(await crypto.subtle.sign("HMAC", key, utf8Bytes(payload)));
   if (!timingSafeEqual(macBytes, expected)) throw fail();
   let capability: SignedCapability;
   try {

@@ -3,10 +3,10 @@
 // the plaintext is shown exactly once, at creation. Verification uses a
 // constant-time hash comparison.
 
-import { base64UrlEncode, randomBytes, sha256Hex, timingSafeEqual, utf8Bytes } from "../crypto/utils";
-import { HttpError } from "../http/errors";
+import { base64UrlEncode, randomBytes, sha256Hex, timingSafeEqual } from "../crypto/utils";
 import { insertApiToken, revokeApiToken, updateTokenLastUsed } from "../db/repositories";
 import type { ApiTokenRow } from "../db/repositories";
+import { HttpError } from "../http/errors";
 
 /** Minimum scopes (TECHNICAL.md §12.2). */
 export const SCOPES = [
@@ -39,7 +39,8 @@ export function parseScopes(value: unknown): Scope[] {
     }
     if (!scopes.includes(entry)) scopes.push(entry);
   }
-  if (scopes.length === 0) throw new HttpError(400, "invalid_request", "at least one scope is required");
+  if (scopes.length === 0)
+    throw new HttpError(400, "invalid_request", "at least one scope is required");
   return scopes;
 }
 
@@ -106,7 +107,11 @@ export async function createApiToken(
   };
 }
 
-export async function verifyApiToken(token: string, db: D1Database, now: string): Promise<ApiToken | null> {
+export async function verifyApiToken(
+  token: string,
+  db: D1Database,
+  now: string,
+): Promise<ApiToken | null> {
   const hash = await hashApiToken(token);
   const row = await findTokenByHash(db, hash);
   if (!row) return null;

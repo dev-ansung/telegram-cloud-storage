@@ -3,7 +3,14 @@
 // encryption, AAD binds ciphertext to `credential_id|bot_identity_id|version`.
 // Ciphertext and nonce are stored base64 in D1 (token_ciphertext, token_nonce).
 
-import { base64Decode, base64Encode, randomBytes, toArrayBuffer, utf8Bytes, utf8String } from "./utils";
+import {
+  base64Decode,
+  base64Encode,
+  randomBytes,
+  toArrayBuffer,
+  utf8Bytes,
+  utf8String,
+} from "./utils";
 
 export interface EncryptedCredential {
   ciphertext: string;
