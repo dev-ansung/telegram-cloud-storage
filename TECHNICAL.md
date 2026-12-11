@@ -1,0 +1,1275 @@
+# Technical Architecture --- Telegram Cloud Storage
+
+> **Status:** Normative implementation contract for the proposed system.
+> This document describes intended behavior; it does not assert that the
+> implementation already exists or has passed production validation.
+
+This document is the source of truth for developers and coding agents
+implementing Telegram Cloud Storage. When the README and this document
+differ, this document governs implementation details.
+
+## 1. Product scope
+
+### 1.1 Goals
+
+-   Use the Telegram Bot API as the only file-content storage backend.
+-   Run the API and MCP transport on Cloudflare Workers.
+-   Use Cloudflare D1 for metadata, sessions, immutable chunk
+    provenance, credentials, API-token hashes, and durable background
+    jobs.
+-   Support multiple Telegram bot identities and private channels in a
+    configurable storage pool.
+-   Route new uploads using consistent hashing, support explicit
+    destination selection, and persist session-level failover decisions.
+-   Track the exact destination and credential version for every stored
+    chunk.
+-   Support chunked, resumable, idempotent uploads.
+-   Stream downloads and support a single HTTP byte range across chunk
+    boundaries.
+-   Expose file, transfer, and administrative operations through REST
+    and MCP.
+-   Support runtime add, rotate, disable, and retire operations for bot
+    credentials without redeploying Worker secrets.
+-   Make logical deletion immediate and physical Telegram cleanup
+    asynchronous and retryable.
+
+### 1.2 Non-goals
+
+-   MTProto, Telegram user accounts, user sessions, or unofficial
+    Telegram clients.
+-   R2, S3, local disk, Discord, or another content-storage backend.
+-   Media conversion, image galleries, previews, indexing, or a web
+    administration UI.
+-   Anonymous public file access.
+-   Sending file bytes through MCP tool arguments or results.
+-   Claiming Telegram provides durability, availability, access
+    controls, or semantics equivalent to dedicated object storage.
+
+## 2. Architectural invariants
+
+These rules are mandatory:
+
+1.  **D1 is the metadata source of truth.** Telegram stores chunk bytes;
+    D1 stores their references and lifecycle state.
+2.  **REST and MCP share services.** Transport handlers perform
+    validation/authentication and call application services. They do not
+    duplicate business logic.
+3.  **A chunk's origin is immutable.** Once accepted and recorded, a
+    chunk retains its bot identity, channel, and credential version.
+4.  **An upload's route is persisted.** Pool changes affect new
+    sessions, not the routing snapshot of existing sessions.
+5.  **Retries are idempotent.** A repeated chunk with identical content
+    must not create a second logical part. A different payload for the
+    same part conflicts.
+6.  **External side effects are not transactional with D1.** Every
+    Telegram write must have a recoverable operation state and
+    reconciliation path.
+7.  **No whole-file buffering.** Memory use is bounded by configured
+    chunk size and concurrency.
+8.  **Logical deletion precedes physical cleanup.** Deleted files are
+    unavailable immediately, even if Telegram cleanup is pending or
+    impossible.
+9.  **Credentials are versioned.** Rotation must not silently replace
+    the identity required to access historical messages.
+10. **No secret crosses the trust boundary.** Bot tokens, Telegram file
+    URLs, raw API tokens, and signed capabilities are never exposed in
+    ordinary API/MCP output or logs.
+
+## 3. System components and boundaries
+
+``` text
+HTTP clients / MCP clients
+          |
+          v
+Worker entry point
+  |             |
+  |             +-- MCP Streamable HTTP adapter
+  +-- REST router
+          |
+          v
+Application services
+  |       |        |         |
+Upload  Download  File    Pool/Credential
+  |       |        |         |
+  +-------+--------+---------+
+                  |
+                  v
+             D1 repositories
+                  |
+                  v
+           Telegram adapter
+                  |
+           Telegram Bot API
+
+Cron Trigger --> durable cleanup/reconciliation service
+```
+
+### 3.1 Suggested source layout
+
+  -----------------------------------------------------------------------
+  Path                                Responsibility
+  ----------------------------------- -----------------------------------
+  `src/index.ts`                      Worker entry point and request
+                                      dispatch
+
+  `src/config.ts`                     Runtime configuration parsing and
+                                      validation
+
+  `src/http/router.ts`                REST route registration
+
+  `src/http/errors.ts`                Stable error mapping and response
+                                      envelope
+
+  `src/auth/middleware.ts`            Bearer authentication and scope
+                                      enforcement
+
+  `src/auth/api-tokens.ts`            API-token generation, hashing,
+                                      verification, revocation
+
+  `src/auth/signing.ts`               Signed transfer capability creation
+                                      and verification
+
+  `src/crypto/envelope.ts`            AES-GCM encryption/decryption and
+                                      key-version handling
+
+  `src/pool/router.ts`                Consistent-hash ring and candidate
+                                      ordering
+
+  `src/pool/service.ts`               Destination CRUD, health,
+                                      enable/disable
+
+  `src/pool/credentials.ts`           Immutable credential versions and
+                                      rotation lifecycle
+
+  `src/telegram/client.ts`            Typed Bot API client, retries,
+                                      error classification
+
+  `src/telegram/upload.ts`            Document upload to a specific
+                                      bot/channel
+
+  `src/telegram/download.ts`          `getFile` and server-side file
+                                      retrieval
+
+  `src/telegram/delete.ts`            Message deletion
+
+  `src/storage/upload-service.ts`     Session creation, chunk acceptance,
+                                      completion, cancellation
+
+  `src/storage/download-service.ts`   File reconstruction and range reads
+
+  `src/storage/file-service.ts`       Listing, metadata, logical deletion
+
+  `src/storage/cleanup-service.ts`    Durable cleanup and reconciliation
+                                      jobs
+
+  `src/storage/range.ts`              HTTP range parsing and chunk
+                                      intersection
+
+  `src/db/*`                          Parameterized D1 queries and
+                                      transaction helpers
+
+  `src/mcp/server.ts`                 MCP server factory and transport
+                                      adapter
+
+  `src/mcp/tools.ts`                  Zod schemas and tool-to-service
+                                      bindings
+
+  `migrations/`                       Ordered D1 SQL migrations
+
+  `test/`                             Unit, integration, contract, and
+                                      end-to-end tests
+  -----------------------------------------------------------------------
+
+Use package versions and import paths that are verified against the
+installed SDK at implementation time. Do not mix incompatible MCP SDK
+generations or copy obsolete examples without compiling and testing
+them.
+
+## 4. Telegram pool model
+
+### 4.1 Terms
+
+-   **Bot identity:** A Telegram bot account, identified by the stable
+    numeric bot ID returned by `getMe`.
+-   **Credential version:** One encrypted token value used to
+    authenticate as a bot identity. Rotating a token creates a new
+    version; it does not mutate an old version in place.
+-   **Destination/channel:** A private Telegram channel (`chat_id`) to
+    which a particular bot identity has posting access.
+-   **Pool entry:** The routable combination of bot identity and
+    destination channel.
+-   **Chunk origin:** The exact pool entry and credential version that
+    accepted a Telegram message.
+
+A bot may be associated with multiple channels in the data model, even
+if the first release's management workflow creates one channel per bot.
+A pool entry is not synonymous with a credential.
+
+### 4.2 Provisioning and validation
+
+When a destination is created or updated:
+
+1.  Validate the request shape and operator scope.
+2.  Call `getMe` using the supplied token.
+3.  Record the numeric bot identity returned by Telegram.
+4.  Validate the configured `chat_id` with a Bot API operation that
+    proves the bot can access the target channel; do not rely on `getMe`
+    alone.
+5.  Encrypt the token and store it as a new credential version.
+6.  Verify required channel permissions before enabling the pool entry.
+7.  Return safe metadata only.
+
+Never log the submitted token, request body, Telegram request URL, or
+Telegram error payload if it may contain credentials.
+
+### 4.3 Credential rotation and retirement
+
+Credential versions are immutable records. Rotation creates a new
+version and marks it current for new operations only after validation.
+
+-   Existing chunk rows continue to reference the credential version
+    used at upload time.
+-   Reads and deletion use the referenced credential version, not
+    whichever version is currently active.
+-   Retiring a credential version is rejected while it is referenced by
+    retained chunks or active cleanup/reconciliation jobs.
+-   If Telegram token rotation preserves the same bot identity and
+    access, the operator may choose a safe migration strategy, but the
+    system must not assume this.
+-   If a token resolves to a different bot ID, treat it as a different
+    bot identity. Do not attach it to old chunk origins.
+-   If historical credentials are lost or revoked, mark affected content
+    as unavailable; never silently fetch through a different bot.
+
+### 4.4 Destination lifecycle
+
+A destination has `enabled`, `disabled`, or `retired` state. Disabling
+it prevents new placement and failover selection but does not invalidate
+historical chunk references. Retiring/deleting a destination is allowed
+only after its references and outstanding jobs are resolved or an
+explicit administrative force operation records the resulting data-loss
+risk.
+
+## 5. Routing and failover
+
+### 5.1 Consistent hashing
+
+Build a deterministic ring from enabled, eligible pool entries. Use a
+documented hash function and a stable canonical representation of
+destination IDs. Virtual nodes may be used to distribute load.
+`priority` must have one precise meaning: either a weight in
+virtual-node count or a deterministic tie-breaker. Do not ambiguously
+use it for both.
+
+For each new upload:
+
+1.  Generate a cryptographically random `upload_id`.
+2.  Snapshot the eligible pool entry IDs and routing configuration
+    version.
+3.  Compute the primary destination from the ring using `upload_id`.
+4.  Persist the primary and ordered fallback candidates in the upload
+    session.
+5.  If the caller explicitly selects a destination, validate it and make
+    it the preferred first candidate. An explicit selection must not
+    silently route elsewhere unless the API contract explicitly allows
+    failover; the default contract should return a clear failure for an
+    explicitly pinned destination unless the caller opts into failover.
+
+Persist enough information to reproduce the candidate order without
+consulting the current ring. A canonical JSON snapshot or a normalized
+`upload_session_candidates` table is acceptable. The normalized table is
+preferred when operational inspection is important.
+
+### 5.2 Session-level failover
+
+Failover changes the destination for future, not-yet-accepted parts of a
+session.
+
+-   A candidate is marked failed for that session after a classified
+    retryable or destination-specific failure.
+-   The service selects the next persisted eligible candidate.
+-   `active_pool_entry_id` is updated with a
+    compare-and-swap/state-version check to prevent concurrent requests
+    from racing.
+-   Every accepted part records its actual origin.
+-   Already accepted parts are never moved or rewritten.
+-   Failover is bounded by the candidate list; no unbounded retry loop
+    is permitted.
+-   Rate limiting (`retry_after`) should normally delay/retry the same
+    bot rather than immediately declaring the bot unhealthy. Fail over
+    only when policy and retry budget permit it.
+-   Authentication, permission, invalid-channel, and malformed-request
+    errors are not transient network failures. Classify them explicitly.
+
+Concurrent chunk uploads require a session-level coordination strategy.
+The initial implementation should either serialize part acceptance per
+session or use leases/reservations and compare-and-swap updates. It must
+not allow two requests to select different active destinations based on
+stale session state without recording their actual origins.
+
+### 5.3 Pool health
+
+Maintain operational health data separately from the durable destination
+definition. Health checks must be bounded and rate-limited. Do not
+perform `getMe` for every chunk. A transient error should not
+automatically disable a destination globally; use a circuit-breaker or
+rolling failure policy with recovery probes.
+
+## 6. Chunk and file model
+
+### 6.1 Chunk sizing
+
+Default:
+
+``` text
+CHUNK_SIZE = 16,777,216 bytes (16 MiB)
+```
+
+The configured size must be validated against:
+
+-   Telegram `sendDocument` limit for the deployed Bot API.
+-   Telegram `getFile` / file download limit for the deployed Bot API.
+-   Cloudflare Worker request-body and runtime constraints.
+-   Maximum acceptable memory use at configured concurrency.
+-   Any configured application maximum.
+
+Use bytes consistently in APIs and database fields. Do not label MiB
+values as MB.
+
+The hosted Bot API and a self-hosted Local Bot API Server may have
+different capabilities. The implementation must document which endpoint
+is supported and test the configured limit against it. Do not assume a
+Local Bot API Server is available.
+
+### 6.2 Chunk math
+
+For file size `S > 0` and chunk size `C > 0`:
+
+``` text
+total_chunks = ceil(S / C)
+
+expected_size(part) =
+  C                                  when part < total_chunks - 1
+  S - C * (total_chunks - 1)         when part = total_chunks - 1
+```
+
+Reject zero-byte files in the initial protocol unless zero-byte
+semantics are deliberately implemented and tested. Reject negative,
+non-integer, unsafe-integer, or over-limit sizes.
+
+Each chunk stores: - `part_number` - `size_bytes` - `sha256` (hex or
+base64url; choose one canonical encoding) - Telegram `file_id` -
+Telegram `message_id` - `pool_entry_id` - `credential_version_id` -
+`created_at`
+
+### 6.3 Integrity
+
+Calculate SHA-256 for each uploaded chunk. Persist the digest only after
+the Telegram upload is confirmed and the D1 origin record is safely
+committed. On download, verify the retrieved chunk against its stored
+digest before emitting it to the client where practical. Because
+streaming bytes before digest verification would expose unverified
+content, the implementation must either buffer one bounded chunk before
+emission or explicitly document a weaker streaming-integrity mode. The
+default should verify each bounded chunk before writing it downstream.
+
+A full-file digest may be calculated incrementally during upload
+completion only if the protocol provides the necessary ordered data;
+otherwise it is optional and must not be fabricated.
+
+## 7. D1 schema
+
+The following schema is a logical baseline. Implement it through
+versioned migrations, add indexes based on actual query plans, and test
+all foreign-key behavior. Enable and verify foreign-key enforcement for
+every relevant D1 connection/runtime path.
+
+### 7.1 Core schema
+
+``` sql
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE bot_identities (
+  id TEXT PRIMARY KEY,
+  telegram_bot_id TEXT NOT NULL UNIQUE,
+  username TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE bot_credentials (
+  id TEXT PRIMARY KEY,
+  bot_identity_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  token_ciphertext TEXT NOT NULL,
+  token_nonce TEXT NOT NULL,
+  key_version TEXT NOT NULL,
+  token_fingerprint TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('active', 'retired', 'revoked')),
+  created_at TEXT NOT NULL,
+  retired_at TEXT,
+  UNIQUE (bot_identity_id, version),
+  FOREIGN KEY (bot_identity_id) REFERENCES bot_identities(id)
+);
+
+CREATE TABLE storage_channels (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  chat_id TEXT NOT NULL,
+  bot_identity_id TEXT NOT NULL,
+  current_credential_id TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  priority INTEGER NOT NULL DEFAULT 100,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (bot_identity_id) REFERENCES bot_identities(id),
+  FOREIGN KEY (current_credential_id) REFERENCES bot_credentials(id)
+);
+
+CREATE TABLE files (
+  id TEXT PRIMARY KEY,
+  filename TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL CHECK (size_bytes > 0),
+  chunk_size INTEGER NOT NULL CHECK (chunk_size > 0),
+  chunk_count INTEGER NOT NULL CHECK (chunk_count > 0),
+  status TEXT NOT NULL CHECK (status IN ('active', 'deleting', 'deleted')),
+  created_at TEXT NOT NULL,
+  deleted_at TEXT
+);
+
+CREATE TABLE file_chunks (
+  file_id TEXT NOT NULL,
+  part_number INTEGER NOT NULL CHECK (part_number >= 0),
+  storage_channel_id TEXT NOT NULL,
+  credential_version_id TEXT NOT NULL,
+  telegram_file_id TEXT NOT NULL,
+  telegram_message_id INTEGER NOT NULL,
+  size_bytes INTEGER NOT NULL CHECK (size_bytes > 0),
+  sha256 TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (file_id, part_number),
+  FOREIGN KEY (file_id) REFERENCES files(id),
+  FOREIGN KEY (storage_channel_id) REFERENCES storage_channels(id),
+  FOREIGN KEY (credential_version_id) REFERENCES bot_credentials(id)
+);
+
+CREATE TABLE upload_sessions (
+  id TEXT PRIMARY KEY,
+  idempotency_key TEXT,
+  request_fingerprint TEXT NOT NULL,
+  filename TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  expected_size INTEGER NOT NULL CHECK (expected_size > 0),
+  chunk_size INTEGER NOT NULL CHECK (chunk_size > 0),
+  total_chunks INTEGER NOT NULL CHECK (total_chunks > 0),
+  preferred_channel_id TEXT,
+  active_channel_id TEXT NOT NULL,
+  routing_version TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (
+    status IN ('created', 'uploading', 'finalizing', 'completed',
+               'cancelling', 'cancelled', 'expired', 'failed')
+  ),
+  version INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  completed_at TEXT,
+  FOREIGN KEY (preferred_channel_id) REFERENCES storage_channels(id),
+  FOREIGN KEY (active_channel_id) REFERENCES storage_channels(id)
+);
+
+CREATE TABLE upload_session_candidates (
+  upload_id TEXT NOT NULL,
+  ordinal INTEGER NOT NULL,
+  storage_channel_id TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('pending', 'active', 'failed', 'exhausted')),
+  failure_code TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (upload_id, ordinal),
+  UNIQUE (upload_id, storage_channel_id),
+  FOREIGN KEY (upload_id) REFERENCES upload_sessions(id),
+  FOREIGN KEY (storage_channel_id) REFERENCES storage_channels(id)
+);
+
+CREATE TABLE upload_parts (
+  upload_id TEXT NOT NULL,
+  part_number INTEGER NOT NULL CHECK (part_number >= 0),
+  storage_channel_id TEXT NOT NULL,
+  credential_version_id TEXT NOT NULL,
+  telegram_file_id TEXT NOT NULL,
+  telegram_message_id INTEGER NOT NULL,
+  size_bytes INTEGER NOT NULL CHECK (size_bytes > 0),
+  sha256 TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('accepted', 'cleanup_pending')),
+  uploaded_at TEXT NOT NULL,
+  PRIMARY KEY (upload_id, part_number),
+  FOREIGN KEY (upload_id) REFERENCES upload_sessions(id),
+  FOREIGN KEY (storage_channel_id) REFERENCES storage_channels(id),
+  FOREIGN KEY (credential_version_id) REFERENCES bot_credentials(id)
+);
+
+CREATE TABLE api_tokens (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  scopes_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  last_used_at TEXT,
+  expires_at TEXT,
+  revoked_at TEXT
+);
+
+CREATE TABLE idempotency_keys (
+  key TEXT PRIMARY KEY,
+  operation TEXT NOT NULL,
+  request_fingerprint TEXT NOT NULL,
+  resource_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+
+CREATE TABLE cleanup_jobs (
+  id TEXT PRIMARY KEY,
+  file_id TEXT,
+  upload_id TEXT,
+  status TEXT NOT NULL CHECK (
+    status IN ('queued', 'running', 'retry_wait', 'completed', 'partial', 'failed')
+  ),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  available_at TEXT NOT NULL,
+  lease_until TEXT,
+  last_error_code TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (file_id) REFERENCES files(id),
+  FOREIGN KEY (upload_id) REFERENCES upload_sessions(id)
+);
+
+CREATE TABLE cleanup_job_items (
+  id TEXT PRIMARY KEY,
+  job_id TEXT NOT NULL,
+  storage_channel_id TEXT NOT NULL,
+  credential_version_id TEXT NOT NULL,
+  telegram_message_id INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (
+    status IN ('pending', 'deleted', 'unavailable', 'retry_wait', 'failed')
+  ),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  available_at TEXT NOT NULL,
+  last_error_code TEXT,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (job_id) REFERENCES cleanup_jobs(id),
+  FOREIGN KEY (storage_channel_id) REFERENCES storage_channels(id),
+  FOREIGN KEY (credential_version_id) REFERENCES bot_credentials(id)
+);
+```
+
+### 7.2 Indexes
+
+At minimum, add indexes for:
+
+``` sql
+CREATE INDEX idx_channels_enabled_priority
+  ON storage_channels(enabled, priority);
+
+CREATE INDEX idx_files_created
+  ON files(created_at DESC, id DESC);
+
+CREATE INDEX idx_files_status
+  ON files(status);
+
+CREATE INDEX idx_upload_expiry
+  ON upload_sessions(status, expires_at);
+
+CREATE INDEX idx_upload_parts_session
+  ON upload_parts(upload_id, part_number);
+
+CREATE INDEX idx_cleanup_due
+  ON cleanup_jobs(status, available_at);
+
+CREATE INDEX idx_cleanup_items_due
+  ON cleanup_job_items(status, available_at);
+
+CREATE INDEX idx_credentials_identity_status
+  ON bot_credentials(bot_identity_id, status);
+```
+
+### 7.3 Schema rules and lifecycle
+
+-   Do not cascade-delete bot identities, credential versions, or
+    storage channels while chunk or cleanup references exist.
+-   Disable a channel instead of deleting its historical identity.
+-   Keep a credential version until no retained chunk, upload part, or
+    cleanup item references it.
+-   Use D1 batch/transaction semantics for state transitions that must
+    commit together.
+-   Do not hold a D1 transaction open while calling Telegram.
+-   Use bound SQL parameters exclusively.
+-   Store timestamps in UTC ISO-8601 format or integer epoch
+    milliseconds consistently; choose one format for the whole
+    implementation.
+-   Treat JSON columns as untrusted input and validate them when read.
+-   Add migration tests from an empty database and from every previously
+    released schema version.
+
+The schema above is a baseline, not a substitute for reviewing D1's
+exact transaction, foreign-key, and batch behavior in the deployed
+runtime.
+
+## 8. Upload protocol and state machine
+
+### 8.1 Session creation
+
+`POST /api/uploads` requires: - `filename`: non-empty string with a
+documented maximum length. - `mime_type`: valid media type or
+application default. - `size`: positive safe integer within
+`MAX_FILE_SIZE`. - optional `channel`: destination name or ID. -
+optional `Idempotency-Key` header.
+
+Creation algorithm:
+
+1.  Authenticate and authorize `uploads:create`.
+2.  Validate body and configuration.
+3.  Calculate `total_chunks`.
+4.  Create a cryptographically random upload ID.
+5.  Compute a canonical request fingerprint from normalized metadata and
+    requested destination.
+6.  Enforce idempotency: same key + same fingerprint returns the
+    original session; same key + different fingerprint returns `409`.
+7.  Snapshot ordered routing candidates.
+8.  Insert session, candidate rows, and idempotency record.
+9.  Mint a signed upload capability scoped to this upload and operation.
+10. Return upload ID, transfer URL, chunk size, part count, selected
+    destination name, and expiry.
+
+Do not perform a Telegram upload during initialization unless a real
+capability check is required. Avoid creating side effects just to prove
+that a destination exists.
+
+### 8.2 Signed upload capability
+
+The signed capability must bind at least:
+
+``` json
+{
+  "v": 1,
+  "sub": "upload_id",
+  "scope": "upload:part",
+  "exp": 0,
+  "max_part_size": 16777216,
+  "methods": ["PUT"]
+}
+```
+
+Use a canonical serialization and HMAC-SHA-256. Verify the MAC using a
+constant-time comparison. Validate version, expiry, scope, method,
+upload ID, part bounds, and session state against D1. The capability
+must not grant listing, channel administration, file deletion, or access
+to another upload.
+
+Prefer an authorization header for signed capabilities when clients
+support it. If query-string tokens are used for compatibility, redact
+query strings at every proxy, Worker log, trace, and analytics layer.
+
+### 8.3 Chunk acceptance
+
+For `PUT /transfer/uploads/{upload_id}/{part_number}`:
+
+1.  Verify signed capability and upload session.
+2.  Require an allowed session state and unexpired session.
+3.  Validate integer part number in `[0, total_chunks)`.
+4.  Validate exact `Content-Length` when present and enforce streaming
+    byte-count limits even when absent.
+5.  Read at most one configured chunk into bounded memory or stream it
+    through a bounded upload pipeline; never buffer the entire file.
+6.  Compute SHA-256 and verify exact expected length.
+7.  Check for an existing `(upload_id, part_number)`:
+    -   same digest and size: return the existing accepted result;
+    -   different digest or size: return `409 Conflict`.
+8.  Reserve the part using a unique row/lease or a dedicated operation
+    record to prevent concurrent duplicate Telegram sends.
+9.  Upload the chunk as a Telegram document using the active candidate's
+    credential version and channel.
+10. Persist Telegram message metadata and actual origin.
+11. If the D1 write fails after Telegram accepted the message,
+    record/reconcile the uncertain side effect; do not blindly upload
+    the same bytes again.
+12. Return the accepted part number, size, digest, and current session
+    state.
+
+Telegram does not provide a transaction with D1. A robust implementation
+needs an operation state such as
+`reserved -> telegram_accepted -> committed`, or an equivalent
+reconciliation record. If the Worker terminates between Telegram
+acceptance and metadata commit, the next retry or scheduled reconciler
+must identify the uncertain operation and either recover its message
+reference or clean up the orphan. Do not claim exactly-once delivery;
+implement idempotent application semantics around an at-least-once
+external side effect.
+
+### 8.4 Failover policy
+
+-   Fail over only to candidates in the persisted session snapshot.
+-   Record candidate failure code and timestamp.
+-   Preserve every previously accepted part's origin.
+-   Retry transient errors with bounded exponential backoff and jitter.
+-   Respect Telegram `retry_after`; do not hammer a rate-limited bot.
+-   Do not fail over on invalid payload, expired session, or
+    authorization failure.
+-   On explicit pinned-channel uploads, default to no failover. If a
+    caller opts into failover, return and persist that policy.
+-   When candidates are exhausted, mark the session failed and expose a
+    stable error code.
+
+### 8.5 Status and completion
+
+`GET /api/uploads/{upload_id}` returns: - `status` - `total_chunks` -
+sorted `uploaded_chunks` - sorted `missing_chunks` - active
+destination - expiry - optional safe failure information
+
+Completion algorithm:
+
+1.  Authenticate and authorize `uploads:complete`.
+2.  Atomically transition `uploading -> finalizing` using a conditional
+    update/version check.
+3.  Verify all part numbers exist exactly once and are contiguous.
+4.  Verify each part's expected size and total size equals the declared
+    file size.
+5.  Insert the `files` row and copy all `upload_parts` origins into
+    `file_chunks`.
+6.  Mark the session `completed`.
+7.  Remove staging rows only after durable file/chunk rows exist, within
+    a transaction/batch whose atomicity is verified.
+8.  Make completion idempotent: repeated completion returns the same
+    file record.
+
+If validation fails, restore an appropriate upload state or mark the
+session failed with a recoverable reason. Do not leave a session
+permanently in `finalizing` without a reconciler.
+
+### 8.6 Cancellation and expiration
+
+Cancellation and expiration make the session unavailable for further
+part writes and create cleanup work for all accepted and uncertain
+Telegram messages. Do not synchronously delete an unbounded number of
+Telegram messages inside the request handler.
+
+## 9. Download and HTTP Range behavior
+
+### 9.1 Full download
+
+-   Resolve active file metadata and ordered chunk map.
+-   For each chunk, load the exact storage channel and credential
+    version recorded in `file_chunks`.
+-   Decrypt the referenced bot credential.
+-   Call `getFile` using the chunk's Telegram `file_id`.
+-   Fetch the Telegram file URL server-side only.
+-   Verify byte count and SHA-256 before emitting the bounded chunk.
+-   Stream chunks in order through a `ReadableStream`.
+-   Respect downstream cancellation and abort upstream fetches.
+-   Bound concurrent Telegram operations globally/per bot and per
+    request.
+-   Never expose Telegram's internal file URL to the caller.
+
+If a referenced credential or Telegram message is unavailable, fail the
+download with a stable error. Do not substitute another bot or channel.
+
+### 9.2 Range parsing
+
+Support one range only:
+
+-   `bytes=start-end`
+-   `bytes=start-`
+-   `bytes=-suffix_length`
+
+Reject malformed, multiple, or unsatisfiable ranges with `416` and:
+
+``` http
+Content-Range: bytes */<file_size>
+```
+
+For a valid normalized range `[start, end]`:
+
+``` text
+first_part = floor(start / chunk_size)
+last_part  = floor(end / chunk_size)
+```
+
+Fetch only those parts. For each fetched part, calculate the
+intersection between the requested range and that part's absolute byte
+interval, then emit only the intersecting bytes.
+
+Return:
+
+``` http
+HTTP/1.1 206 Partial Content
+Accept-Ranges: bytes
+Content-Range: bytes <start>-<end>/<file_size>
+Content-Length: <end - start + 1>
+```
+
+A request without a Range header returns `200` and the complete
+representation. `HEAD` returns the same representation headers as the
+corresponding `GET` without a response body. Define and test behavior
+for `If-Range`; the initial implementation may ignore it and return the
+full representation, but must do so consistently.
+
+### 9.3 Memory and concurrency
+
+Never use `arrayBuffer()` on the complete file. Buffering one chunk for
+integrity verification is acceptable if chunk size and concurrency are
+bounded. A conservative initial configuration is one or two in-flight
+Telegram downloads per request and a small global/per-bot concurrency
+budget. Measure actual Worker memory and subrequest behavior before
+increasing limits.
+
+## 10. File deletion and background cleanup
+
+### 10.1 Logical deletion
+
+`DELETE /api/files/{file_id}`:
+
+1.  Authenticate and authorize `files:delete`.
+2.  Conditionally transition `active -> deleting`.
+3.  Create a durable cleanup job and one cleanup item per Telegram
+    message.
+4.  Commit the file state and job records together.
+5.  Return `202 Accepted` with `cleanup_job_id` and `status: deleting`.
+
+Normal listing and download endpoints must exclude `deleting` and
+`deleted` files.
+
+### 10.2 Cleanup worker
+
+A scheduled Worker claims due jobs using leases and conditional updates.
+Each item is processed independently:
+
+-   `deleted`: Telegram confirms deletion.
+-   `unavailable`: deletion is no longer possible or the
+    message/credential is permanently inaccessible.
+-   `retry_wait`: transient error; retry after a bounded delay.
+-   `failed`: terminal error requiring operator attention.
+
+Use bounded batches, per-bot rate limiting, retry caps, exponential
+backoff with jitter, and lease expiration. A job may end as `completed`,
+`partial`, or `failed`. Re-running a job must be safe.
+
+Telegram message deletion rules are not a retention guarantee. The exact
+Bot API behavior and channel permissions must be verified against
+current Telegram documentation. Logical deletion is the product-level
+guarantee; physical deletion is best-effort.
+
+### 10.3 Orphan reconciliation
+
+Reconciliation must handle: - Telegram accepted an upload but D1 did not
+commit its chunk reference. - A cleanup worker crashed after deleting a
+Telegram message but before updating D1. - A session expired while parts
+were in flight. - A file was marked deleting while a download or upload
+request was active. - Credential rotation or retirement occurred while
+jobs were queued.
+
+Keep enough operation metadata to reconcile uncertain Telegram side
+effects. Never delete an unknown Telegram message based only on a
+guessed message ID.
+
+## 11. REST API contract
+
+### 11.1 Route matrix
+
+  -------------------------------------------------------------------------------------------------------------------
+  Method            Path                                                      Auth scope            Purpose
+  ----------------- --------------------------------------------------------- --------------------- -----------------
+  `GET`             `/healthz`                                                Public, minimal       Liveness only
+
+  `POST`            `/api/uploads`                                            `uploads:create`      Create upload
+
+  `GET`             `/api/uploads/{id}`                                       `uploads:read`        Status/resume
+
+  `POST`            `/api/uploads/{id}/complete`                              `uploads:complete`    Finalize
+
+  `DELETE`          `/api/uploads/{id}`                                       `uploads:cancel`      Cancel
+
+  `PUT`             `/transfer/uploads/{id}/{part}`                           Signed capability     Upload one part
+
+  `GET`             `/api/files`                                              `files:read`          List files
+
+  `GET`             `/api/files/{id}`                                         `files:read`          File metadata
+
+  `GET`, `HEAD`     `/api/files/{id}/content`                                 `files:read`          Content
+
+  `POST`            `/api/files/{id}/download-url`                            `files:download`      Mint signed
+                                                                                                    download
+
+  `GET`, `HEAD`     `/transfer/downloads/{id}`                                Signed capability     Download content
+
+  `DELETE`          `/api/files/{id}`                                         `files:delete`        Logical delete
+
+  `GET`             `/api/cleanup-jobs/{id}`                                  `files:read`          Cleanup status
+
+  `GET`             `/api/stats`                                              `stats:read`          Usage/health
+                                                                                                    metrics
+
+  `GET`             `/api/channels`                                           `channels:read`       List destinations
+
+  `POST`            `/api/channels`                                           `channels:write`      Create
+                                                                                                    destination
+
+  `PATCH`           `/api/channels/{id}`                                      `channels:write`      Update settings
+
+  `POST`            `/api/channels/{id}/credentials`                          `credentials:write`   Rotate/add
+                                                                                                    credential
+
+  `POST`            `/api/channels/{id}/credentials/{credential_id}/retire`   `credentials:write`   Retire credential
+
+  `DELETE`          `/api/channels/{id}`                                      `channels:delete`     Disable
+                                                                                                    destination
+  -------------------------------------------------------------------------------------------------------------------
+
+### 11.2 Response and error conventions
+
+Use JSON for management endpoints and `application/octet-stream` for
+chunk transfer. Return a stable error envelope:
+
+``` json
+{
+  "error": {
+    "code": "conflict",
+    "message": "This part was already uploaded with different content.",
+    "request_id": "req_..."
+  }
+}
+```
+
+Recommended status mapping:
+
+  Status          Meaning
+  --------------- ------------------------------------------------
+  `400`           Malformed request
+  `401`           Missing/invalid authentication
+  `403`           Authenticated but insufficient scope
+  `404`           Resource not found or not visible
+  `409`           Idempotency/content/state conflict
+  `413`           Request or file too large
+  `416`           Unsatisfiable byte range
+  `422`           Semantically invalid request
+  `429`           Rate limited
+  `500`           Unexpected internal error
+  `502` / `503`   Upstream Telegram or temporary service failure
+
+Do not expose raw Telegram API error bodies. Map them to stable internal
+codes and retain sanitized diagnostic context.
+
+### 11.3 Channel payloads
+
+Create destination:
+
+``` json
+{
+  "name": "archive-primary",
+  "chat_id": "-1001234567890",
+  "bot_token": "REDACTED",
+  "priority": 100,
+  "enabled": true
+}
+```
+
+The service validates the token with `getMe`, validates bot access to
+the channel, creates or resolves the bot identity, stores a new
+encrypted credential version, and returns safe metadata.
+
+Update destination settings without changing credential identity:
+
+``` json
+{
+  "priority": 50,
+  "enabled": true
+}
+```
+
+Credential rotation should use a dedicated endpoint and produce a new
+credential version. Do not overload generic PATCH semantics in a way
+that silently changes the bot identity.
+
+## 12. Authentication and authorization
+
+### 12.1 API tokens
+
+-   Generate high-entropy random bearer tokens.
+-   Show the plaintext token only once at creation.
+-   Store only a one-way cryptographic hash (SHA-256 is acceptable for
+    high-entropy random tokens; use a keyed hash if the threat model
+    requires it).
+-   Compare candidate hashes safely.
+-   Support expiration, revocation, scopes, and last-used metadata.
+-   Never store the raw token in D1 or logs.
+-   Use separate tokens for agents, clients, and administrators.
+
+### 12.2 Scopes
+
+Minimum scopes:
+
+``` text
+uploads:create
+uploads:read
+uploads:complete
+uploads:cancel
+files:read
+files:download
+files:delete
+channels:read
+channels:write
+channels:delete
+credentials:write
+stats:read
+```
+
+MCP tools must enforce the same scopes as their REST equivalents. Tool
+visibility is not authorization.
+
+### 12.3 Signed transfer capabilities
+
+Signed upload/download capabilities: - Use HMAC-SHA-256 with a dedicated
+secret. - Include version, subject/resource ID, operation scope, expiry,
+and method constraints. - Use short configurable TTLs. - Be bound to one
+upload or file. - Be rejected after expiry or resource state
+transition. - Support key rotation with a key identifier and a
+controlled overlap window. - Never be accepted as a management
+credential.
+
+Use canonical encoding and constant-time MAC verification. Prevent
+replay where required by state and idempotency checks; signed URLs alone
+do not make an operation one-time.
+
+## 13. Credential encryption and key management
+
+Use AES-256-GCM through Web Crypto:
+
+-   32-byte master encryption key.
+-   Fresh cryptographically random 12-byte nonce for each encryption.
+-   Store ciphertext, nonce, and key version.
+-   Bind ciphertext to context using additional authenticated data
+    (AAD), for example `credential_id | bot_identity_id | version`.
+-   Reject authentication-tag failures; never fall back to plaintext.
+-   Keep encryption keys in Worker secrets, never in D1 or source
+    control.
+-   Do not reuse a nonce with the same key.
+-   Include a documented key-rotation/re-encryption procedure.
+-   Keep an encrypted backup of the key under the operator's control.
+
+A key identifier/version allows future key rotation. During migration,
+decrypt with the old key and re-encrypt with the new key in bounded
+batches, then verify all rows before retiring the old key. Losing the
+master key makes stored Telegram credentials unrecoverable.
+
+Worker secrets are deployment configuration and cannot be dynamically
+written by application code. Runtime-managed bot credentials therefore
+live encrypted in D1.
+
+## 14. Telegram client and retry policy
+
+Create one typed Telegram client abstraction. It must:
+
+-   Build Bot API requests without exposing token-bearing URLs to logs.
+-   Parse Telegram's `ok`, `result`, `description`, `error_code`, and
+    `parameters.retry_after` responses.
+-   Classify errors into transient, rate-limited, authentication,
+    permission, invalid-resource, and permanent categories.
+-   Respect `retry_after`.
+-   Use bounded exponential backoff with jitter for transient errors.
+-   Apply per-bot concurrency/rate limits.
+-   Set request timeouts and cancellation signals.
+-   Validate Telegram response fields before persistence.
+-   Keep Telegram's internal file URL server-side.
+-   Avoid retrying an upload blindly after an ambiguous timeout;
+    reconcile the uncertain operation first.
+
+Do not hard-code operational assumptions about Telegram limits in
+multiple modules. Centralize them in validated configuration and
+deployment documentation.
+
+## 15. MCP contract
+
+Use the MCP Streamable HTTP transport with a server implementation
+compatible with the selected Cloudflare runtime/SDK versions. Pin
+dependencies and test the protocol against at least two real MCP
+clients.
+
+### 15.1 Tool inventory
+
+File and transfer: - `create_upload` - `get_upload_status` -
+`complete_upload` - `cancel_upload` - `list_files` - `get_file_info` -
+`get_download_url` - `delete_file` - `get_cleanup_status` -
+`get_storage_stats`
+
+Pool and credential administration: - `list_channels` -
+`create_channel` - `update_channel` - `rotate_channel_credential` -
+`retire_channel_credential` - `disable_channel`
+
+### 15.2 Tool rules
+
+-   Define every input with strict Zod validation.
+-   Return structured, bounded metadata only.
+-   Never return binary content or Telegram file URLs.
+-   Return signed transfer URLs only for the exact requested resource
+    and operation.
+-   Enforce scopes inside tool handlers.
+-   Apply the same service-level validation and idempotency rules as
+    REST.
+-   Keep tool descriptions explicit about destructive effects and
+    external network operations.
+-   Require administrative scopes for credential and pool mutation.
+-   Use stateless request handling unless the selected MCP transport
+    implementation requires a documented session strategy.
+-   Test GET/POST/DELETE transport behavior, authentication, concurrent
+    requests, and client disconnects.
+
+## 16. Configuration contract
+
+Required bindings/secrets:
+
+  -------------------------------------------------------------------------
+  Name                      Type                    Description
+  ------------------------- ----------------------- -----------------------
+  `DB`                      D1 binding              Metadata database
+
+  `SIGNING_SECRET`          Worker secret           HMAC signing key or
+                                                    root for versioned
+                                                    signing keys
+
+  `MASTER_ENCRYPTION_KEY`   Worker secret           32-byte AES-GCM master
+                                                    key
+  -------------------------------------------------------------------------
+
+Recommended variables:
+
+  -----------------------------------------------------------------------------------------
+  Variable                                                    Default Meaning
+  -------------------------------------- ---------------------------- ---------------------
+  `CHUNK_SIZE`                                             `16777216` Chunk size in bytes
+
+  `MAX_FILE_SIZE`                                       `10737418240` Maximum file size in
+                                                                      bytes
+
+  `UPLOAD_TTL_SECONDS`                                         `3600` Upload session
+                                                                      lifetime
+
+  `DOWNLOAD_TTL_SECONDS`                                        `900` Signed download
+                                                                      lifetime
+
+  `MAX_CONCURRENT_TELEGRAM_OPERATIONS`                            `2` Initial bounded
+                                                                      concurrency
+
+  `MAX_PART_RETRIES`                                              `3` Bounded retry budget
+
+  `CLEANUP_BATCH_SIZE`                                           `25` Maximum cleanup items
+                                                                      per scheduled run
+  -----------------------------------------------------------------------------------------
+
+Parse and validate all configuration at startup. Reject invalid
+integers, impossible relationships, unsupported chunk sizes, missing
+secrets, malformed key material, and unsafe concurrency settings.
+Defaults are starting points; benchmark and tune them for the target
+plan and workload.
+
+## 17. Observability and operations
+
+Emit structured logs with: - request ID - operation name - resource ID
+(not signed token) - bot identity ID and channel ID - attempt number -
+sanitized error category - duration and byte count
+
+Never log secrets, token-bearing URLs, authorization headers, raw
+request bodies containing credentials, or signed capability query
+strings.
+
+Metrics should include: - upload and download success/failure counts -
+chunk latency and throughput - Telegram API latency by method and bot
+identity - rate-limit events and retry delay - active/failed pool
+entries - upload sessions by state and age - cleanup queue depth and
+oldest job age - orphan/reconciliation counts - D1 latency/errors -
+credential decrypt failures - range response counts and bytes served
+
+Alert on sustained upload/download failures, cleanup backlog growth,
+repeated credential failures, and exhausted pool candidates.
+
+Operational runbooks must cover: - lost/revoked bot token - bot removed
+from a channel - channel deleted or made inaccessible - master
+encryption key rotation/loss - signing key rotation - D1 migration
+rollback/forward-fix - cleanup backlog recovery - orphan message
+reconciliation - Telegram Bot API outage or rate limiting
+
+## 18. Testing strategy and release gates
+
+### 18.1 Unit tests
+
+-   Chunk-count and expected-length math, including final partial chunk.
+-   Range parsing, normalization, suffix ranges, malformed and
+    multi-range rejection.
+-   Consistent-hash stability and candidate ordering.
+-   Routing snapshot behavior after pool changes.
+-   Session failover and compare-and-swap conflict behavior.
+-   SHA-256 verification.
+-   HMAC signing, expiry, scope, method, and tamper rejection.
+-   AES-256-GCM round trips, wrong key, modified ciphertext, nonce
+    generation, and AAD mismatch.
+-   Telegram error classification and retry-after handling.
+-   Filename/header sanitization.
+
+### 18.2 Integration tests
+
+Use a deterministic mock Telegram Bot API to test: - `getMe` identity
+validation and channel permission validation. - Multiple bots and
+channels. - Credential rotation without changing historical chunk
+origin. - Explicit channel selection. - Consistent-hash placement and
+failover. - Concurrent duplicate part uploads. - Telegram accepted / D1
+write failed recovery. - Resume after Worker termination. - Completion
+transaction and repeated completion. - Per-chunk-origin download and
+deletion. - Range reads spanning chunk boundaries. - Logical deletion
+and asynchronous cleanup retries. - MCP scope enforcement and REST/MCP
+service parity.
+
+### 18.3 End-to-end tests
+
+Against a dedicated Telegram test channel and a non-production
+Cloudflare environment:
+
+-   Upload a multi-chunk file.
+-   Interrupt and resume the upload.
+-   Compare downloaded bytes and SHA-256 with the source.
+-   Read a range contained in one chunk and a range spanning multiple
+    chunks.
+-   Trigger destination failover.
+-   Rotate a credential and verify historical reads still use the
+    original credential version.
+-   Delete a file and observe cleanup job completion/partial status.
+-   Verify no secret appears in responses, logs, traces, or MCP output.
+
+### 18.4 Production release gates
+
+Do not call the service production-ready until all of the following are
+true:
+
+-   D1 migrations are reproducible and tested.
+-   Unit, integration, and end-to-end suites pass.
+-   Telegram limits are verified for the exact Bot API endpoint.
+-   Worker request-size, memory, CPU, subrequest, and concurrency
+    constraints are load-tested on the target Cloudflare plan.
+-   Uploads are recoverable after ambiguous Telegram/D1 failures.
+-   Historical credential references survive rotation and channel
+    disablement.
+-   Signed capabilities are scoped, expiring, and redacted from logs.
+-   Cleanup is durable, bounded, and idempotent.
+-   Backup/restore and encryption-key recovery procedures are documented
+    and tested.
+-   Monitoring, alerts, and operational runbooks exist.
+-   License and data-retention policy have been selected by the
+    repository owner.
+
+## 19. References
+
+-   Telegram Bot API: https://core.telegram.org/bots/api
+-   Cloudflare Workers: https://developers.cloudflare.com/workers/
+-   Cloudflare D1: https://developers.cloudflare.com/d1/
+-   Cloudflare Cron Triggers:
+    https://developers.cloudflare.com/workers/configuration/cron-triggers/
+-   Cloudflare Queues: https://developers.cloudflare.com/queues/
+-   Model Context Protocol specification:
+    https://modelcontextprotocol.io/specification

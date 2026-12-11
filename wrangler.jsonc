@@ -1,0 +1,25 @@
+{
+  "name": "telegram-cloud-storage",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-12-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "telegram-cloud-storage",
+      "database_id": "YOUR_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  },
+  "vars": {
+    "CHUNK_SIZE": "16777216",
+    "MAX_FILE_SIZE": "10737418240",
+    "UPLOAD_TTL_SECONDS": "3600",
+    "DOWNLOAD_TTL_SECONDS": "900",
+    "MAX_CONCURRENT_TELEGRAM_OPERATIONS": "2",
+    "MAX_PART_RETRIES": "3",
+    "CLEANUP_BATCH_SIZE": "25"
+  }
+}
