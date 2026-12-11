@@ -29,12 +29,15 @@ export interface DownloadPlan {
   range: ByteRange | null;
   status: 200 | 206;
   contentLength: number;
+  /** True when `?download=1`: force an attachment disposition. */
+  forceDownload: boolean;
 }
 
 export async function planDownload(
   ctx: AppContext,
   fileId: string,
   rangeHeader: string | null,
+  forceDownload = false,
 ): Promise<DownloadPlan> {
   const file = await findFileById(ctx.db, fileId);
   if (!file || file.status !== "active") throw notFound("File not found or not visible");
@@ -62,6 +65,7 @@ export async function planDownload(
     range,
     status,
     contentLength,
+    forceDownload,
   };
 }
 
@@ -143,7 +147,10 @@ export function downloadResponseHeaders(plan: DownloadPlan): Record<string, stri
     "Content-Type": plan.mimeType,
     "Content-Length": String(plan.contentLength),
     "Accept-Ranges": "bytes",
-    "Content-Disposition": contentDisposition(plan.filename),
+    "Content-Disposition": contentDisposition(plan.filename, {
+      mimeType: plan.mimeType,
+      download: plan.forceDownload,
+    }),
   };
   if (plan.range) {
     headers["Content-Range"] = `bytes ${plan.range.start}-${plan.range.end}/${plan.fileSize}`;
@@ -157,10 +164,11 @@ export async function serveDownload(
   fileId: string,
   rangeHeader: string | null,
   method: string,
+  forceDownload = false,
 ): Promise<Response> {
   let plan: DownloadPlan;
   try {
-    plan = await planDownload(ctx, fileId, rangeHeader);
+    plan = await planDownload(ctx, fileId, rangeHeader, forceDownload);
   } catch (error) {
     if (error instanceof HttpError && error.status === 416) {
       // Unsatisfiable range: 416 with Content-Range: bytes */{file_size} (§9.2).

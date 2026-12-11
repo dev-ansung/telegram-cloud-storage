@@ -137,9 +137,26 @@ export function sanitizeFilename(filename: string): string {
   return trimmed.length > 0 ? trimmed : "file";
 }
 
-/** Content-Disposition for a file download, with a sanitized filename. */
-export function contentDisposition(filename: string): string {
+/**
+ * Content-Disposition for a file download, with a sanitized filename.
+ * Browser-playable types (video, audio, image, PDF, text) are served
+ * `inline` so a signed link pasted in a browser tab plays instead of
+ * downloading; everything else is `attachment`. `download: true` forces
+ * `attachment` for any type (the Download button's `?download=1`).
+ */
+export function contentDisposition(
+  filename: string,
+  options: { mimeType?: string; download?: boolean } = {},
+): string {
   const safe = sanitizeFilename(filename).replace(/["\\]/g, "_");
   const encoded = encodeURIComponent(safe);
-  return `attachment; filename="${safe}"; filename*=UTF-8''${encoded}`;
+  const mime = (options.mimeType ?? "").toLowerCase();
+  const playable =
+    mime.startsWith("video/") ||
+    mime.startsWith("audio/") ||
+    mime.startsWith("image/") ||
+    mime === "application/pdf" ||
+    mime.startsWith("text/");
+  const disposition = !options.download && playable ? "inline" : "attachment";
+  return `${disposition}; filename="${safe}"; filename*=UTF-8''${encoded}`;
 }

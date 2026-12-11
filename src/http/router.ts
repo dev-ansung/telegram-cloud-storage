@@ -197,7 +197,10 @@ async function getTransferDownload({ request, ctx, params, url }: HandlerArgs): 
   ) {
     throw new HttpError(401, "invalid_capability", "Capability does not authorize this download");
   }
-  return serveDownload(ctx, fileId, request.headers.get("Range"), request.method);
+  // `?download=1` forces an attachment disposition; the capability token
+  // is the separate `token` param and is verified above, unaffected.
+  const forceDownload = url.searchParams.get("download") === "1";
+  return serveDownload(ctx, fileId, request.headers.get("Range"), request.method, forceDownload);
 }
 
 // --- Management routes (scoped bearer token) ---------------------------

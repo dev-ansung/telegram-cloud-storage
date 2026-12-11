@@ -356,6 +356,50 @@ describe("logical deletion + cleanup (TECHNICAL.md §10)", () => {
   });
 });
 
+describe("download Content-Disposition (inline for playable types)", () => {
+  async function uploadFile(mimeType: string, filename: string) {
+    const { ctx } = await makeTestEnv(16);
+    await makeTestChannel(ctx);
+    const data = utf8("0123456789abcdefghijklmnopqrstuvwxyz0123456789");
+    const info = await createUpload(ctx, { filename, mime_type: mimeType, size: data.length });
+    await uploadBuffer(ctx, info.upload_id, data, 16);
+    const file = await completeUpload(ctx, info.upload_id);
+    return { ctx, file, data };
+  }
+
+  it("serves video inline, octet-stream as attachment", async () => {
+    const video = await uploadFile("video/mp4", "clip.mp4");
+    const videoRes = await serveDownload(video.ctx, video.file.file_id, null, "GET");
+    expect(videoRes.status).toBe(200);
+    expect(videoRes.headers.get("Content-Disposition")).toMatch(/^inline;/);
+    expect(videoRes.headers.get("Content-Disposition")).toContain("clip.mp4");
+
+    const binary = await uploadFile("application/octet-stream", "data.bin");
+    const binRes = await serveDownload(binary.ctx, binary.file.file_id, null, "GET");
+    expect(binRes.headers.get("Content-Disposition")).toMatch(/^attachment;/);
+  });
+
+  it("forces attachment for video with ?download=1", async () => {
+    const video = await uploadFile("video/mp4", "clip.mp4");
+    const res = await serveDownload(video.ctx, video.file.file_id, null, "GET", true);
+    expect(res.headers.get("Content-Disposition")).toMatch(/^attachment;/);
+  });
+
+  it("keeps Range and HEAD working for video, with inline disposition", async () => {
+    const video = await uploadFile("video/mp4", "clip.mp4");
+    const range = await serveDownload(video.ctx, video.file.file_id, "bytes=2-5", "GET");
+    expect(range.status).toBe(206);
+    expect(range.headers.get("Content-Range")).toBe(`bytes 2-5/${video.data.length}`);
+    expect(range.headers.get("Content-Disposition")).toMatch(/^inline;/);
+    expect(Buffer.from(await readResponse(range)).toString()).toBe("2345");
+
+    const head = await serveDownload(video.ctx, video.file.file_id, "bytes=0-9", "HEAD");
+    expect(head.status).toBe(206);
+    expect(head.headers.get("Content-Disposition")).toMatch(/^inline;/);
+    expect(await readResponse(head)).toHaveLength(0);
+  });
+});
+
 describe("sha256 helper", () => {
   it("hashes consistently", async () => {
     expect(await sha256Hex(utf8("abc"))).toBe(

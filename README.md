@@ -282,7 +282,10 @@ accepted parts, missing parts, active destination, and expiration time.
 Downloads support full responses and a single `Range: bytes=...` range.
 A valid partial response returns `206 Partial Content`; an unsatisfiable
 range returns `416 Range Not Satisfiable` and
-`Content-Range: bytes */{file_size}`. Multi-range requests are not
+`Content-Range: bytes */{file_size}`. Playable types (video, audio,
+image, PDF, text) are served `Content-Disposition: inline`, so a signed
+link pasted in a browser plays instead of downloading; `?download=1`
+forces `attachment`. Multi-range requests are not
 supported in the initial API.
 
 Deletion first makes the file unavailable to normal reads and creates a

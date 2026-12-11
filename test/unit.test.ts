@@ -206,4 +206,15 @@ describe("filename/header sanitization", () => {
     expect(header).not.toContain('a"b');
     expect(header).toContain("attachment;");
   });
+  it("serves playable types inline and forces attachment on request", () => {
+    expect(contentDisposition("clip.mp4", { mimeType: "video/mp4" })).toContain("inline;");
+    expect(contentDisposition("song.mp3", { mimeType: "audio/mpeg" })).toContain("inline;");
+    expect(contentDisposition("doc.pdf", { mimeType: "application/pdf" })).toContain("inline;");
+    expect(contentDisposition("clip.mp4", { mimeType: "video/mp4", download: true })).toContain(
+      "attachment;",
+    );
+    expect(contentDisposition("data.bin", { mimeType: "application/octet-stream" })).toContain(
+      "attachment;",
+    );
+  });
 });
