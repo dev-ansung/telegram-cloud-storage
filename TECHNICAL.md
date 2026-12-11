@@ -38,8 +38,11 @@ differ, this document governs implementation details.
 -   MTProto, Telegram user accounts, user sessions, or unofficial
     Telegram clients.
 -   R2, S3, local disk, Discord, or another content-storage backend.
--   Media conversion, image galleries, previews, indexing, or a web
-    administration UI.
+-   Media conversion, image galleries, previews, or indexing.
+    (A web administration UI was originally a non-goal here; the
+    operator overrode that on 2026-12-11 and the Worker now serves the
+    admin dashboard at GET / and GET /admin, built on the management
+    APIs with a token entered in the page — see README.md.)
 -   Anonymous public file access.
 -   Sending file bytes through MCP tool arguments or results.
 -   Claiming Telegram provides durability, availability, access

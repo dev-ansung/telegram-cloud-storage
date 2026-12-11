@@ -2,8 +2,8 @@
 // Management endpoints require a scoped bearer token; transfer endpoints
 // require a signed capability. Handlers contain no storage, routing, or
 // credential logic — they validate, authenticate, and call services.
-// The admin dashboard (Muse Space) is built on exactly these endpoints;
-// no UI code lives in the Worker in Phase 1.
+// The admin dashboard is Worker-served at GET / and GET /admin
+// (src/http/admin-ui.ts) and built on exactly these endpoints.
 //
 // Routing is a table, not a dispatch chain: each entry declares its
 // methods and path pattern (literals or `:param` segments), and the
@@ -15,6 +15,7 @@ import { type AuthContext, authenticate, requireScope } from "../auth/middleware
 import { DOWNLOAD_SCOPE, UPLOAD_SCOPE, verifyCapability } from "../auth/signing";
 import { type AppContext, type Env, buildContext } from "../context";
 import { retireCredential, rotateCredential } from "../pool/credentials";
+import { checkChannelHealth } from "../pool/health";
 import {
   createChannel,
   disableChannel,
@@ -32,6 +33,7 @@ import {
   createUpload,
   getUploadStatus,
 } from "../storage/upload-service";
+import { adminPageResponse } from "./admin-ui";
 import { preflightResponse, withCors } from "./cors";
 import { HttpError, badRequest, errorResponseFor, notFound, tooLarge } from "./errors";
 
@@ -322,6 +324,11 @@ async function getChannelRoute({ request, ctx, params }: HandlerArgs): Promise<R
   return jsonResponse(await getChannel(ctx, routeParam(params, "id")));
 }
 
+async function getChannelHealthRoute({ request, ctx, params }: HandlerArgs): Promise<Response> {
+  await requireAuth(request, ctx, "channels:read");
+  return jsonResponse(await checkChannelHealth(ctx, routeParam(params, "id")));
+}
+
 async function updateChannelRoute({ request, ctx, params }: HandlerArgs): Promise<Response> {
   await requireAuth(request, ctx, "channels:write");
   const body = await readJsonBody(request);
@@ -401,6 +408,11 @@ const ROUTES: RouteEntry[] = [
   { methods: ["GET"], pattern: ["api", "channels"], handler: listChannelsRoute },
   { methods: ["POST"], pattern: ["api", "channels"], handler: createChannelRoute },
   { methods: ["GET"], pattern: ["api", "channels", ":id"], handler: getChannelRoute },
+  {
+    methods: ["GET"],
+    pattern: ["api", "channels", ":id", "health"],
+    handler: getChannelHealthRoute,
+  },
   { methods: ["PATCH"], pattern: ["api", "channels", ":id"], handler: updateChannelRoute },
   { methods: ["DELETE"], pattern: ["api", "channels", ":id"], handler: disableChannelRoute },
   {
@@ -464,6 +476,12 @@ async function route(request: Request, ctx: AppContext, requestId: string): Prom
 
   if (method === "GET" && url.pathname === "/healthz") {
     return jsonResponse({ ok: true });
+  }
+  // Worker-served admin dashboard: the root is the entry point, and
+  // /admin serves the same page. Unauthenticated HTML; the admin token
+  // is entered in the page and kept in the browser only.
+  if (method === "GET" && (url.pathname === "/" || url.pathname === "/admin")) {
+    return adminPageResponse();
   }
   if (parts[0] === "mcp") {
     return mcpNotImplemented(requestId);

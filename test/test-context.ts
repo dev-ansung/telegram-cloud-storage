@@ -20,6 +20,8 @@ export interface TestEnv {
   ctx: AppContext;
   mock: MockTelegramServer;
   db: D1Database;
+  /** Base64 master key the ctx was built from, so router Envs can match it. */
+  masterKeyB64: string;
 }
 
 export async function makeTestEnv(chunkSize = 16): Promise<TestEnv> {
@@ -28,7 +30,8 @@ export async function makeTestEnv(chunkSize = 16): Promise<TestEnv> {
   mock.registerBot(TEST_BOT_TOKEN, { id: TEST_BOT_ID, username: "test_bot" });
   mock.registerBot(TEST_BOT_TOKEN_V2, { id: TEST_BOT_ID, username: "test_bot" });
   mock.registerChannel(TEST_CHAT_ID, TEST_BOT_ID);
-  const masterKey = await importMasterKey(base64Encode(randomBytes(32)));
+  const masterKeyB64 = base64Encode(randomBytes(32));
+  const masterKey = await importMasterKey(masterKeyB64);
   const ctx: AppContext = {
     db,
     config: {
@@ -46,7 +49,7 @@ export async function makeTestEnv(chunkSize = 16): Promise<TestEnv> {
     telegramFactory: (token: string) => mock.clientFor(token),
     now: () => new Date(),
   };
-  return { ctx, mock, db };
+  return { ctx, mock, db, masterKeyB64 };
 }
 
 export async function makeTestChannel(

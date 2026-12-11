@@ -325,6 +325,36 @@ that originally uploaded them. A credential version must not be
 destroyed while any retained chunk or in-progress cleanup operation
 depends on it.
 
+## Admin dashboard
+
+The Worker serves a single-page admin dashboard at `GET /` and
+`GET /admin` (same page on both paths; the root is the entry point).
+It is a self-contained HTML page with no external assets, built on
+exactly the management APIs above, and it is live-only — every number
+and list comes from the Worker, never mock data.
+
+The page itself is unauthenticated HTML. The admin API token is
+entered by the operator in the page, stored only in the browser's
+localStorage on the Worker's origin, and sent only as an
+`Authorization: Bearer` header to same-origin `/api/*` calls.
+Disconnect clears it. No token, bot token, or channel ID is ever
+embedded in the page or in this repository. Pasted tokens are
+normalized before use (whitespace, smart punctuation, fullwidth and
+zero-width characters are stripped) because pasting from chat can
+otherwise make `fetch` reject the header.
+
+The dashboard has six use-case tabs: Overview (live stats),
+Upload (real browser uploader: 16 MiB parts via signed transfer
+URLs), Download (file list, signed links, delete), API (the REST
+contract), MCP (tool inventory — Phase 3, not live yet), and
+Settings (pool/channels, credential rotation, load-balancing
+weights, cleanup-job lookup). Per-bot health is available at
+`GET /api/channels/{channel_id}/health` and as a Check button per
+channel in Settings: it calls Telegram `getMe` (and `getChat` for
+the channel) with the channel's current credential and reports
+whether the bot is reachable right now. Telegram bots have no
+presence, so a successful `getMe` is the health signal.
+
 ## MCP integration
 
 The remote MCP endpoint is:
