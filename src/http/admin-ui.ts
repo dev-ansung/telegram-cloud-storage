@@ -278,6 +278,10 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
     return (n / 1073741824).toFixed(2) + " GiB";
   }
   function fmtTime(s) { try { return new Date(s).toLocaleString(); } catch (e) { return s || "-"; } }
+  // The API returns absolute URLs (https://storage.ansung.dev/transfer/…).
+  // Never prepend the origin to one — that produced
+  // "https://storage.ansung.devhttps://storage.ansung.dev/…" links.
+  function absUrl(u) { return /^https?:\/\//i.test(u) ? u : window.location.origin + u; }
 
   // Token paste robustness: pastes from chat can carry smart punctuation,
   // fullwidth characters, zero-width marks, line wraps, quotes, or a
@@ -687,7 +691,7 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
     if (!playerFile) return;
     try {
       var res = await api("/api/files/" + encodeURIComponent(playerFile.file_id) + "/download-url", { method: "POST", body: {} });
-      var url = window.location.origin + res.download_url;
+      var url = absUrl(res.download_url);
       var media = playerKind === "video" ? el("playerVideo") : el("playerAudio");
       var other = playerKind === "video" ? el("playerAudio") : el("playerVideo");
       other.pause(); other.removeAttribute("src"); other.load(); other.style.display = "none";
@@ -719,7 +723,7 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
   async function copySignedLink(f, btn) {
     try {
       var res = await api("/api/files/" + encodeURIComponent(f.file_id) + "/download-url", { method: "POST", body: {} });
-      var url = window.location.origin + res.download_url;
+      var url = absUrl(res.download_url);
       if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(url); }
       else { window.prompt("Copy the signed link:", url); return; }
       if (btn) { btn.textContent = "Copied"; setTimeout(function () { btn.textContent = "Copy signed link"; }, 1500); }

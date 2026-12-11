@@ -96,6 +96,13 @@ describe("admin dashboard (GET / and /admin)", () => {
       expect(res.text).toContain('id="playerFreshBtn"');
       // The Download button forces an attachment with ?download=1.
       expect(res.text).toContain('"&download=1"');
+      // Signed URLs are absolute (the API returns the full origin), so
+      // the player and Copy-signed-link must use them as-is: prepending
+      // the origin again produced a doubled
+      // "https://storage.ansung.devhttps://storage.ansung.dev/…" URL.
+      expect(res.text).toContain("function absUrl(u)");
+      expect(res.text).toContain("absUrl(res.download_url)");
+      expect(res.text).not.toContain("window.location.origin + res.download_url");
       expect(res.text).not.toContain("mock-bot-token");
     }
   });
