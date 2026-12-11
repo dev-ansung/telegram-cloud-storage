@@ -1,16 +1,31 @@
 // Bearer authentication and scope enforcement (TECHNICAL.md §12).
-// Scaffold stub — see TECHNICAL.md. Not implemented yet; do not
-// treat this as working behaviour.
+// Tool visibility is not authorization: every management handler enforces
+// its scope here, matching its REST equivalent.
+
+import { forbidden, unauthorized } from "../http/errors";
+import { verifyApiToken } from "./api-tokens";
 
 export interface AuthContext {
   tokenId: string;
   scopes: string[];
 }
 
-export async function authenticate(_request: Request, _db: D1Database): Promise<AuthContext> {
-  throw new Error("not implemented: bearer authentication (TECHNICAL.md §12)");
+export async function authenticate(request: Request, db: D1Database, now: string): Promise<AuthContext> {
+  const header = request.headers.get("Authorization");
+  if (!header || !header.startsWith("Bearer ")) {
+    throw unauthorized();
+  }
+  const token = header.slice("Bearer ".length).trim();
+  if (!token) throw unauthorized();
+  const verified = await verifyApiToken(token, db, now);
+  if (!verified) throw unauthorized();
+  return { tokenId: verified.id, scopes: verified.scopes };
 }
 
-export function requireScope(_auth: AuthContext, _scope: string): void {
-  throw new Error("not implemented: scope enforcement (TECHNICAL.md §12.2)");
+export function requireScope(auth: AuthContext, scope: string): void {
+  if (!auth.scopes.includes(scope)) throw forbidden();
+}
+
+export function hasScope(auth: AuthContext, scope: string): boolean {
+  return auth.scopes.includes(scope);
 }

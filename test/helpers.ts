@@ -1,0 +1,104 @@
+// Test-only helpers. No live Cloudflare or Telegram calls are made here.
+//
+// FakeD1 wraps Node's built-in SQLite (node:sqlite) behind the
+// D1Database interface, so the real migration SQL and the real
+// parameterized queries from src/ run against a real SQL engine in
+// tests. It is test-only: production code uses the Workers D1 binding.
+
+import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const { DatabaseSync } = require("node:sqlite") as any;
+
+type SqliteDb = {
+  exec: (sql: string) => void;
+  prepare: (sql: string) => {
+    get: (...params: unknown[]) => Record<string, unknown> | undefined;
+    all: (...params: unknown[]) => Record<string, unknown>[];
+    run: (...params: unknown[]) => { changes: number; lastInsertRowid: number | bigint };
+  };
+};
+
+function plain(row: Record<string, unknown> | undefined): Record<string, unknown> | null {
+  if (!row) return null;
+  return { ...row };
+}
+
+export class FakeD1Statement {
+  readonly #db: SqliteDb;
+  readonly #sql: string;
+  #params: unknown[] = [];
+
+  constructor(db: SqliteDb, sql: string) {
+    this.#db = db;
+    this.#sql = sql;
+  }
+
+  bind(...params: unknown[]): this {
+    this.#params = params;
+    return this;
+  }
+
+  async first<T>(): Promise<T | null> {
+    const row = this.#db.prepare(this.#sql).get(...this.#params);
+    return (plain(row) as T | null) ?? null;
+  }
+
+  async all<T>(): Promise<{ results: T[]; success: boolean; meta: Record<string, unknown> }> {
+    const rows = this.#db.prepare(this.#sql).all(...this.#params);
+    return { results: rows.map((r) => ({ ...r }) as T), success: true, meta: {} };
+  }
+
+  async run(): Promise<{ success: boolean; meta: { changes: number }; results: unknown[] }> {
+    const result = this.#db.prepare(this.#sql).run(...this.#params);
+    return { success: true, meta: { changes: result.changes }, results: [] };
+  }
+}
+
+export class FakeD1 {
+  readonly #db: SqliteDb;
+
+  constructor() {
+    this.#db = new DatabaseSync(":memory:");
+  }
+
+  exec(sql: string): void {
+    this.#db.exec(sql);
+  }
+
+  prepare(sql: string): FakeD1Statement {
+    return new FakeD1Statement(this.#db, sql);
+  }
+
+  async batch(
+    statements: FakeD1Statement[],
+  ): Promise<Array<{ success: boolean; meta: { changes: number }; results: unknown[] }>> {
+    // D1 batch() is atomic: wrap in a transaction.
+    this.#db.exec("BEGIN");
+    try {
+      const results = [];
+      for (const stmt of statements) results.push(await stmt.run());
+      this.#db.exec("COMMIT");
+      return results;
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+}
+
+/** Fresh in-memory D1 with the real 0001 migration applied. */
+export function createTestDb(): D1Database {
+  const fake = new FakeD1();
+  const here = dirname(fileURLToPath(import.meta.url));
+  const migration = readFileSync(join(here, "..", "migrations", "0001_init.sql"), "utf-8");
+  for (const statement of migration.split(";")) {
+    const trimmed = statement.trim();
+    if (trimmed) fake.exec(trimmed);
+  }
+  return fake as unknown as D1Database;
+}

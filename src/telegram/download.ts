@@ -1,7 +1,9 @@
 // getFile and server-side file retrieval (TECHNICAL.md §9.1).
-// Scaffold stub — see TECHNICAL.md. Not implemented yet; do not
-// treat this as working behaviour.
+// The Telegram file URL stays server-side; callers only receive bytes
+// for one bounded chunk.
 
-export async function downloadFile(_client: unknown, _fileId: string): Promise<Uint8Array> {
-  throw new Error("not implemented: Telegram file download (TECHNICAL.md §9.1)");
+import type { TelegramApi } from "./client";
+
+export async function downloadFile(client: TelegramApi, fileId: string): Promise<Uint8Array> {
+  return client.downloadFileBytes(fileId);
 }

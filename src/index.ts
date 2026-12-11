@@ -1,21 +1,29 @@
 // Worker entry point and request dispatch (TECHNICAL.md §3).
-// Scaffold: only GET /healthz is implemented. Every other route returns
-// 501 with the stable error envelope from the README / TECHNICAL.md §11.2.
+// REST handlers and the MCP transport (Phase 3) call the same application
+// services. No UI is served from the Worker in Phase 1: the admin
+// dashboard lives in the Muse Space and is built on the management APIs.
 
-import { notImplementedResponse } from "./http/errors";
+import { handleRequest } from "./http/router";
+import { buildContext, type Env } from "./context";
+import { processDueCleanupJobs } from "./storage/cleanup-service";
+import { reclaimExpiredUploads } from "./storage/upload-service";
 
-export interface Env {
-  DB: D1Database;
-  SIGNING_SECRET: string;
-  MASTER_ENCRYPTION_KEY: string;
-}
+export type { Env };
 
 export default {
-  async fetch(request: Request, _env: Env): Promise<Response> {
-    const url = new URL(request.url);
-    if (request.method === "GET" && url.pathname === "/healthz") {
-      return Response.json({ ok: true });
-    }
-    return notImplementedResponse(crypto.randomUUID());
+  async fetch(request: Request, env: Env): Promise<Response> {
+    return handleRequest(request, env);
+  },
+
+  /** Cron trigger (§10.2, §8.6): dispatch/retire cleanup work and reclaim
+   *  expired upload sessions. Runs every 5 minutes (wrangler.jsonc). */
+  async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
+    const appCtx = await buildContext(env);
+    ctx.waitUntil(
+      (async () => {
+        await processDueCleanupJobs(appCtx);
+        await reclaimExpiredUploads(appCtx);
+      })(),
+    );
   },
 };

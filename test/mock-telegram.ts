@@ -1,0 +1,107 @@
+// Deterministic in-memory mock of the Telegram Bot API (TECHNICAL.md §18.2).
+// Implements the TelegramApi interface used by the services: getMe,
+// getChat, sendDocument, getFile, downloadFileBytes, deleteMessage.
+// No network is used. Tokens, bot ids, and channel ids here are synthetic
+// test fixtures only.
+
+import { TelegramError, type BotChat, type BotFile, type BotMe, type BotMessage, type TelegramApi } from "../src/telegram/client";
+
+export interface MockBot {
+  id: number;
+  username: string;
+}
+
+export interface StoredMessage {
+  message_id: number;
+  chat_id: string;
+  bot_id: number;
+  file_id: string;
+  filename: string;
+  bytes: Uint8Array;
+}
+
+export class MockTelegramServer {
+  readonly #bots = new Map<string, MockBot>();
+  readonly #channels = new Map<string, number>(); // chat_id -> admin bot id
+  readonly #messages = new Map<number, StoredMessage>();
+  readonly #files = new Map<string, StoredMessage>();
+  #nextMessageId = 1;
+  #nextFileId = 1;
+
+  registerBot(token: string, bot: MockBot): void {
+    this.#bots.set(token, bot);
+  }
+
+  registerChannel(chatId: string, botId: number): void {
+    this.#channels.set(chatId, botId);
+  }
+
+  clientFor(token: string): TelegramApi {
+    const server = this;
+    const bot = this.#bots.get(token);
+    return {
+      async getMe(): Promise<BotMe> {
+        if (!bot) throw new TelegramError("authentication", "Unauthorized", 401);
+        return { id: bot.id, is_bot: true, first_name: "Mock Bot", username: bot.username };
+      },
+      async getChat(chatId: string): Promise<BotChat> {
+        if (!bot) throw new TelegramError("authentication", "Unauthorized", 401);
+        const admin = server.#channels.get(chatId);
+        if (admin === undefined) throw new TelegramError("invalid_resource", "Bad Request: chat not found", 400);
+        if (admin !== bot.id) throw new TelegramError("permission", "Forbidden: bot is not a member of the chat", 403);
+        return { id: Number(chatId) || 0, type: "channel", title: "Mock Channel" };
+      },
+      async sendDocument(chatId: string, bytes: Uint8Array, filename: string): Promise<BotMessage> {
+        if (!bot) throw new TelegramError("authentication", "Unauthorized", 401);
+        const admin = server.#channels.get(chatId);
+        if (admin === undefined) throw new TelegramError("invalid_resource", "Bad Request: chat not found", 400);
+        if (admin !== bot.id) throw new TelegramError("permission", "Forbidden: bot is not a member of the chat", 403);
+        const messageId = server.#nextMessageId++;
+        const fileId = `mockfile_${server.#nextFileId++}`;
+        const stored: StoredMessage = {
+          message_id: messageId,
+          chat_id: chatId,
+          bot_id: bot.id,
+          file_id: fileId,
+          filename,
+          bytes: new Uint8Array(bytes),
+        };
+        server.#messages.set(messageId, stored);
+        server.#files.set(fileId, stored);
+        return {
+          message_id: messageId,
+          document: { file_id: fileId, file_unique_id: `unique_${fileId}`, file_name: filename, file_size: bytes.length },
+        };
+      },
+      async getFile(fileId: string): Promise<BotFile> {
+        const stored = server.#files.get(fileId);
+        if (!stored) throw new TelegramError("invalid_resource", "Bad Request: file not found", 400);
+        return { file_id: fileId, file_unique_id: `unique_${fileId}`, file_path: `mock/${fileId}`, file_size: stored.bytes.length };
+      },
+      async downloadFileBytes(fileId: string): Promise<Uint8Array> {
+        const stored = server.#files.get(fileId);
+        if (!stored) throw new TelegramError("invalid_resource", "Bad Request: file not found", 400);
+        return new Uint8Array(stored.bytes);
+      },
+      async deleteMessage(chatId: string, messageId: number): Promise<boolean> {
+        const stored = server.#messages.get(messageId);
+        if (!stored || stored.chat_id !== chatId) return false;
+        server.#messages.delete(messageId);
+        server.#files.delete(stored.file_id);
+        return true;
+      },
+    };
+  }
+
+  messageCount(chatId?: string): number {
+    let count = 0;
+    for (const m of this.#messages.values()) if (chatId === undefined || m.chat_id === chatId) count++;
+    return count;
+  }
+
+  /** Corrupt stored bytes for one file (integrity-verification tests). */
+  tamperFile(fileId: string): void {
+    const stored = this.#files.get(fileId);
+    if (stored && stored.bytes.length > 0) stored.bytes[0] ^= 0xff;
+  }
+}

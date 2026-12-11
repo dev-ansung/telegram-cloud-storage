@@ -1,7 +1,276 @@
 // Durable cleanup and reconciliation jobs (TECHNICAL.md §10).
-// Scaffold stub — see TECHNICAL.md. Not implemented yet; do not
-// treat this as working behaviour.
+// Logical deletion is immediate; Telegram message deletion is a
+// retryable background job. Jobs are claimed with leases, processed in
+// bounded batches, and re-running a job is safe (idempotent). Per-item
+// outcomes: deleted, unavailable, retry_wait, failed.
 
-export async function processDueCleanupJobs(_db: D1Database): Promise<void> {
-  throw new Error("not implemented: cleanup worker (TECHNICAL.md §10.2)");
+import { HttpError, notFound } from "../http/errors";
+import type { AppContext } from "../context";
+import { newId, nowIso } from "../context";
+import { decryptCredentialById } from "../pool/credentials";
+import { deleteMessage } from "../telegram/delete";
+import { TelegramError } from "../telegram/client";
+import {
+  claimCleanupJob,
+  deleteUploadCandidates,
+  deleteUploadParts,
+  findChannelById,
+  findCleanupJob,
+  insertCleanupJob,
+  insertCleanupJobItems,
+  listCleanupJobItems,
+  listDueCleanupJobs,
+  setFileStatus,
+  updateCleanupJob,
+  updateCleanupJobItem,
+  type CleanupJobItemRow,
+  type CleanupJobRow,
+} from "../db/repositories";
+
+export interface CleanupPartRef {
+  storage_channel_id: string;
+  credential_version_id: string;
+  telegram_message_id: number;
+}
+
+export interface CleanupJobInfo {
+  job_id: string;
+  file_id: string | null;
+  upload_id: string | null;
+  status: string;
+  attempts: number;
+  items: Array<{
+    id: string;
+    storage_channel_id: string;
+    telegram_message_id: number;
+    status: string;
+    attempts: number;
+    last_error_code: string | null;
+  }>;
+  created_at: string;
+  updated_at: string;
+}
+
+const MAX_ITEM_ATTEMPTS = 10;
+const LEASE_SECONDS = 60;
+
+/** Create a durable cleanup job with one item per Telegram message. */
+export async function createCleanupJobForParts(
+  ctx: AppContext,
+  fileId: string | null,
+  uploadId: string | null,
+  parts: CleanupPartRef[],
+): Promise<string> {
+  const now = nowIso(ctx);
+  const jobId = newId("job_");
+  await insertCleanupJob(ctx.db, {
+    id: jobId,
+    file_id: fileId,
+    upload_id: uploadId,
+    status: "queued",
+    attempts: 0,
+    available_at: now,
+    lease_until: null,
+    last_error_code: null,
+    created_at: now,
+    updated_at: now,
+  });
+  if (parts.length > 0) {
+    await insertCleanupJobItems(
+      ctx.db,
+      parts.map((p) => ({
+        id: newId("itm_"),
+        job_id: jobId,
+        storage_channel_id: p.storage_channel_id,
+        credential_version_id: p.credential_version_id,
+        telegram_message_id: p.telegram_message_id,
+        status: "pending" as const,
+        attempts: 0,
+        available_at: now,
+        last_error_code: null,
+        updated_at: now,
+      })),
+    );
+  }
+  return jobId;
+}
+
+export async function getCleanupJobStatus(ctx: AppContext, jobId: string): Promise<CleanupJobInfo> {
+  const job = await findCleanupJob(ctx.db, jobId);
+  if (!job) throw notFound("Cleanup job not found");
+  const items = await listCleanupJobItems(ctx.db, jobId);
+  return {
+    job_id: job.id,
+    file_id: job.file_id,
+    upload_id: job.upload_id,
+    status: job.status,
+    attempts: job.attempts,
+    items: items.map((i) => ({
+      id: i.id,
+      storage_channel_id: i.storage_channel_id,
+      telegram_message_id: i.telegram_message_id,
+      status: i.status,
+      attempts: i.attempts,
+      last_error_code: i.last_error_code,
+    })),
+    created_at: job.created_at,
+    updated_at: job.updated_at,
+  };
+}
+
+function retryDelayMs(attempts: number): number {
+  // Bounded exponential backoff with a 5-minute cap (§10.2).
+  return Math.min(5_000 * 2 ** attempts, 300_000);
+}
+
+/** Process one cleanup item. Returns the terminal/transient outcome. */
+async function processItem(
+  ctx: AppContext,
+  item: CleanupJobItemRow,
+): Promise<{ status: CleanupJobItemRow["status"]; errorCode: string | null }> {
+  const now = nowIso(ctx);
+  const channel = await findChannelById(ctx.db, item.storage_channel_id);
+  if (!channel) return { status: "unavailable", errorCode: "channel_missing" };
+  let client;
+  try {
+    const { token } = await decryptCredentialById(ctx, item.credential_version_id);
+    client = ctx.telegramFactory(token, ctx.config.maxConcurrentTelegramOperations);
+  } catch {
+    return { status: "unavailable", errorCode: "credential_unavailable" };
+  }
+  try {
+    await deleteMessage(client, channel.chat_id, item.telegram_message_id);
+    // deleteMessage returns false when Telegram says the message is
+    // already gone: the goal (message absent) is achieved either way.
+    return { status: "deleted", errorCode: null };
+  } catch (error) {
+    if (error instanceof TelegramError) {
+      if (error.kind === "authentication" || error.kind === "permission" || error.kind === "invalid_resource") {
+        // "message to delete not found" arrives as invalid_resource from
+        // some clients; treat a missing message as already deleted.
+        if (error.kind === "invalid_resource") return { status: "deleted", errorCode: null };
+        return { status: "unavailable", errorCode: error.kind };
+      }
+      return { status: "retry_wait", errorCode: error.kind };
+    }
+    return { status: "retry_wait", errorCode: "transient" };
+  } finally {
+    void now;
+  }
+}
+
+/**
+ * Claim due jobs with leases and process them in bounded batches (§10.2).
+ * Safe to run more than once; a crashed run's lease expires and the job
+ * is claimed again.
+ */
+export async function processDueCleanupJobs(ctx: AppContext): Promise<{
+  jobsProcessed: number;
+  itemsDeleted: number;
+  itemsFailed: number;
+}> {
+  const now = ctx.now();
+  const nowStr = nowIso(ctx);
+  const due = await listDueCleanupJobs(ctx.db, nowStr, ctx.config.cleanupBatchSize);
+  let jobsProcessed = 0;
+  let itemsDeleted = 0;
+  let itemsFailed = 0;
+
+  for (const job of due) {
+    const leaseUntil = new Date(now.getTime() + LEASE_SECONDS * 1000).toISOString();
+    const claimed = await claimCleanupJob(ctx.db, job.id, nowStr, leaseUntil);
+    if (!claimed) continue; // another worker claimed it
+    jobsProcessed++;
+    const items = await listCleanupJobItems(ctx.db, job.id);
+    const actionable = items.filter(
+      (i) =>
+        (i.status === "pending" || i.status === "retry_wait") && i.available_at <= nowStr,
+    );
+    let hasRetry = false;
+    let hasFailed = false;
+    let lastError: string | null = null;
+    for (const item of actionable) {
+      const outcome = await processItem(ctx, item);
+      const attempts = item.attempts + 1;
+      if (outcome.status === "deleted") {
+        itemsDeleted++;
+        await updateCleanupJobItem(ctx.db, item.id, {
+          status: "deleted",
+          attempts,
+          last_error_code: null,
+          updated_at: nowIso(ctx),
+        });
+      } else if (outcome.status === "unavailable") {
+        // Unavailable items do not block the job: the message cannot be
+        // removed, but logical deletion already holds (§10.2).
+        await updateCleanupJobItem(ctx.db, item.id, {
+          status: "unavailable",
+          attempts,
+          last_error_code: outcome.errorCode,
+          updated_at: nowIso(ctx),
+        });
+      } else if (outcome.status === "retry_wait") {
+        hasRetry = true;
+        lastError = outcome.errorCode;
+        if (attempts >= MAX_ITEM_ATTEMPTS) {
+          hasFailed = true;
+          itemsFailed++;
+          await updateCleanupJobItem(ctx.db, item.id, {
+            status: "failed",
+            attempts,
+            last_error_code: outcome.errorCode,
+            updated_at: nowIso(ctx),
+          });
+        } else {
+          await updateCleanupJobItem(ctx.db, item.id, {
+            status: "retry_wait",
+            attempts,
+            available_at: new Date(ctx.now().getTime() + retryDelayMs(attempts)).toISOString(),
+            last_error_code: outcome.errorCode,
+            updated_at: nowIso(ctx),
+          });
+        }
+      }
+    }
+    const refreshed = await listCleanupJobItems(ctx.db, job.id);
+    const anyFailed = refreshed.some((i) => i.status === "failed");
+    const anyRetry = refreshed.some((i) => i.status === "retry_wait" || i.status === "pending");
+    const anyUnavailable = refreshed.some((i) => i.status === "unavailable");
+    let jobStatus: CleanupJobRow["status"];
+    if (anyFailed) jobStatus = "failed";
+    else if (anyRetry) jobStatus = "retry_wait";
+    else if (anyUnavailable) jobStatus = "partial";
+    else jobStatus = "completed";
+    await updateCleanupJob(ctx.db, job.id, {
+      status: jobStatus,
+      attempts: job.attempts + 1,
+      available_at:
+        jobStatus === "retry_wait"
+          ? new Date(ctx.now().getTime() + retryDelayMs(job.attempts + 1)).toISOString()
+          : nowStr,
+      last_error_code: lastError,
+      updated_at: nowIso(ctx),
+    });
+    void hasRetry;
+    void hasFailed;
+    // Terminal job outcomes release what they were cleaning up (§10.1):
+    // a file whose messages are deleted (or provably unremovable) moves
+    // deleting -> deleted; a cancelled/expired upload's staging rows go
+    // once its messages are gone.
+    if ((jobStatus === "completed" || jobStatus === "partial") && job.file_id) {
+      await setFileStatus(ctx.db, job.file_id, "deleted", nowIso(ctx));
+    }
+    if (jobStatus === "completed" && job.upload_id) {
+      await deleteUploadParts(ctx.db, job.upload_id);
+      await deleteUploadCandidates(ctx.db, job.upload_id);
+    }
+  }
+  return { jobsProcessed, itemsDeleted, itemsFailed };
+}
+
+/** Backwards-compatible name from the scaffold. */
+export const processCleanupJobs = processDueCleanupJobs;
+
+export function jobNotFound(): HttpError {
+  return notFound("Cleanup job not found");
 }

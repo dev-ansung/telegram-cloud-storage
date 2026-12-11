@@ -1,6 +1,6 @@
 // Document upload to a specific bot/channel (TECHNICAL.md §8.3).
-// Scaffold stub — see TECHNICAL.md. Not implemented yet; do not
-// treat this as working behaviour.
+
+import type { TelegramApi } from "./client";
 
 export interface UploadedDocument {
   fileId: string;
@@ -8,10 +8,14 @@ export interface UploadedDocument {
 }
 
 export async function uploadDocument(
-  _client: unknown,
-  _chatId: string,
-  _bytes: Uint8Array,
-  _filename: string,
+  client: TelegramApi,
+  chatId: string,
+  bytes: Uint8Array,
+  filename: string,
 ): Promise<UploadedDocument> {
-  throw new Error("not implemented: Telegram document upload (TECHNICAL.md §8.3)");
+  const message = await client.sendDocument(chatId, bytes, filename);
+  if (!message.document?.file_id) {
+    throw new Error("Telegram sendDocument returned no document file_id");
+  }
+  return { fileId: message.document.file_id, messageId: message.message_id };
 }

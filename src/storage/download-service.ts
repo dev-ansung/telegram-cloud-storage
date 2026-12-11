@@ -1,7 +1,194 @@
 // File reconstruction and range reads (TECHNICAL.md §9).
-// Scaffold stub — see TECHNICAL.md. Not implemented yet; do not
-// treat this as working behaviour.
+// The server rebuilds the file from its Telegram chunks and streams it
+// through a ReadableStream in chunk order. Each bounded chunk is verified
+// (byte count + SHA-256) before it is emitted downstream. The whole file
+// is never buffered. Telegram's internal file URL stays server-side; the
+// client receives one continuous stream and never sees chunk boundaries.
 
-export async function downloadFileContent(_db: D1Database, _fileId: string): Promise<ReadableStream<Uint8Array>> {
-  throw new Error("not implemented: file reconstruction (TECHNICAL.md §9.1)");
+import { sha256Hex } from "../crypto/utils";
+import { HttpError, contentDisposition, notFound, upstreamError } from "../http/errors";
+import { mintDownloadCapability } from "../auth/signing";
+import type { AppContext } from "../context";
+import { decryptCredentialById } from "../pool/credentials";
+import { downloadFile } from "../telegram/download";
+import { TelegramError } from "../telegram/client";
+import { findChannelById, findFileById, listFileChunks, type FileChunkRow } from "../db/repositories";
+import { chunkRangeForPart, parseRange, partsForRange, type ByteRange } from "./range";
+
+export interface DownloadPlan {
+  fileId: string;
+  filename: string;
+  mimeType: string;
+  fileSize: number;
+  chunkSize: number;
+  range: ByteRange | null;
+  status: 200 | 206;
+  contentLength: number;
+}
+
+export async function planDownload(
+  ctx: AppContext,
+  fileId: string,
+  rangeHeader: string | null,
+): Promise<DownloadPlan> {
+  const file = await findFileById(ctx.db, fileId);
+  if (!file || file.status !== "active") throw notFound("File not found or not visible");
+  let range: ByteRange | null = null;
+  let status: 200 | 206 = 200;
+  let contentLength = file.size_bytes;
+  if (rangeHeader !== null) {
+    range = parseRange(rangeHeader, file.size_bytes);
+    if (!range) {
+      throw new HttpError(416, "range_not_satisfiable", "The requested byte range is not satisfiable");
+    }
+    status = 206;
+    contentLength = range.end - range.start + 1;
+  }
+  return {
+    fileId: file.id,
+    filename: file.filename,
+    mimeType: file.mime_type,
+    fileSize: file.size_bytes,
+    chunkSize: file.chunk_size,
+    range,
+    status,
+    contentLength,
+  };
+}
+
+async function fetchAndVerifyChunk(
+  ctx: AppContext,
+  chunk: FileChunkRow,
+): Promise<Uint8Array> {
+  const channel = await findChannelById(ctx.db, chunk.storage_channel_id);
+  if (!channel) throw upstreamError("Chunk origin channel is unavailable");
+  let token: string;
+  try {
+    ({ token } = await decryptCredentialById(ctx, chunk.credential_version_id));
+  } catch {
+    throw upstreamError("Chunk credential is unavailable");
+  }
+  const client = ctx.telegramFactory(token, ctx.config.maxConcurrentTelegramOperations);
+  let bytes: Uint8Array;
+  try {
+    bytes = await downloadFile(client, chunk.telegram_file_id);
+  } catch (error) {
+    if (error instanceof TelegramError) {
+      throw upstreamError(`Telegram download failed (${error.kind})`);
+    }
+    throw error;
+  }
+  if (bytes.length !== chunk.size_bytes) {
+    throw upstreamError("Downloaded chunk has an unexpected size");
+  }
+  const digest = await sha256Hex(bytes);
+  if (digest !== chunk.sha256) {
+    throw upstreamError("Downloaded chunk failed integrity verification");
+  }
+  return bytes;
+}
+
+/**
+ * Stream a file (or one range of it) in chunk order. Chunks are fetched
+ * sequentially inside pull() — bounded concurrency of one in-flight
+ * Telegram download per stream (§9.3 conservative default) — and each
+ * chunk is verified before emission.
+ */
+export function streamFileContent(ctx: AppContext, plan: DownloadPlan, chunks: FileChunkRow[]): ReadableStream<Uint8Array> {
+  const { first, last } = plan.range
+    ? partsForRange(plan.range, plan.chunkSize)
+    : { first: 0, last: chunks.length - 1 };
+  const needed = chunks.filter((c) => c.part_number >= first && c.part_number <= last);
+  let index = 0;
+  let cancelled = false;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (cancelled) return;
+      if (index >= needed.length) {
+        controller.close();
+        return;
+      }
+      const chunk = needed[index++];
+      const bytes = await fetchAndVerifyChunk(ctx, chunk);
+      let slice = bytes;
+      if (plan.range) {
+        const local = chunkRangeForPart(plan.range, chunk.part_number, plan.chunkSize);
+        if (!local) return; // should not happen for needed parts
+        slice = bytes.slice(local.start, local.end + 1);
+      }
+      controller.enqueue(slice);
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+}
+
+export function downloadResponseHeaders(plan: DownloadPlan): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Content-Type": plan.mimeType,
+    "Content-Length": String(plan.contentLength),
+    "Accept-Ranges": "bytes",
+    "Content-Disposition": contentDisposition(plan.filename),
+  };
+  if (plan.range) {
+    headers["Content-Range"] = `bytes ${plan.range.start}-${plan.range.end}/${plan.fileSize}`;
+  }
+  return headers;
+}
+
+/** Build the full/range download Response (HEAD returns headers only). */
+export async function serveDownload(
+  ctx: AppContext,
+  fileId: string,
+  rangeHeader: string | null,
+  method: string,
+): Promise<Response> {
+  let plan: DownloadPlan;
+  try {
+    plan = await planDownload(ctx, fileId, rangeHeader);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 416) {
+      // Unsatisfiable range: 416 with Content-Range: bytes */{file_size} (§9.2).
+      const file = await findFileById(ctx.db, fileId);
+      const size = file?.size_bytes ?? 0;
+      return new Response(
+        JSON.stringify({
+          error: { code: "range_not_satisfiable", message: error.message, request_id: crypto.randomUUID() },
+        }),
+        {
+          status: 416,
+          headers: { "Content-Type": "application/json", "Content-Range": `bytes */${size}` },
+        },
+      );
+    }
+    throw error;
+  }
+  const chunks = await listFileChunks(ctx.db, fileId);
+  if (chunks.length !== Math.ceil(plan.fileSize / plan.chunkSize)) {
+    throw upstreamError("File chunk map is incomplete");
+  }
+  const headers = downloadResponseHeaders(plan);
+  if (method === "HEAD") {
+    return new Response(null, { status: plan.status, headers });
+  }
+  return new Response(streamFileContent(ctx, plan, chunks), { status: plan.status, headers });
+}
+
+export async function createDownloadUrl(ctx: AppContext, fileId: string): Promise<{ download_url: string; expires_at: string; token: string }> {
+  const file = await findFileById(ctx.db, fileId);
+  if (!file || file.status !== "active") throw notFound("File not found or not visible");
+  const token = await mintDownloadCapability(fileId, ctx.config.downloadTtlSeconds, ctx.signingSecret);
+  const expiresAt = new Date(ctx.now().getTime() + ctx.config.downloadTtlSeconds * 1000).toISOString();
+  return { download_url: `/transfer/downloads/${fileId}?token=${token}`, expires_at: expiresAt, token };
+}
+
+/** Backwards-compatible name from the scaffold. */
+export async function downloadFileContent(
+  ctx: AppContext,
+  fileId: string,
+): Promise<ReadableStream<Uint8Array>> {
+  const plan = await planDownload(ctx, fileId, null);
+  const chunks = await listFileChunks(ctx.db, fileId);
+  return streamFileContent(ctx, plan, chunks);
 }

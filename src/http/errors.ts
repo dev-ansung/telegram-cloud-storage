@@ -1,24 +1,93 @@
 // Stable error mapping and response envelope (TECHNICAL.md §11.2).
+// Internal details and upstream (Telegram) error bodies are never leaked:
+// unknown failures map to a generic 500; known HttpErrors pass through.
 
 export interface ErrorEnvelope {
   error: { code: string; message: string; request_id: string };
 }
 
-export function errorResponse(
-  status: number,
-  code: string,
-  message: string,
-  requestId: string,
-): Response {
+export class HttpError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = "HttpError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export const badRequest = (message: string, code = "invalid_request") =>
+  new HttpError(400, code, message);
+export const unauthorized = (message = "Missing or invalid authentication") =>
+  new HttpError(401, "unauthorized", message);
+export const forbidden = (message = "Insufficient scope for this operation") =>
+  new HttpError(403, "forbidden", message);
+export const notFound = (message = "Resource not found or not visible") =>
+  new HttpError(404, "not_found", message);
+export const conflict = (message: string, code = "conflict") =>
+  new HttpError(409, code, message);
+export const unprocessable = (message: string, code = "unprocessable") =>
+  new HttpError(422, code, message);
+export const tooLarge = (message: string) => new HttpError(413, "too_large", message);
+export const rateLimited = (message = "Rate limited") =>
+  new HttpError(429, "rate_limited", message);
+export const upstreamError = (message = "Upstream Telegram service failure") =>
+  new HttpError(502, "upstream_error", message);
+export const unavailable = (message = "Temporary service failure") =>
+  new HttpError(503, "unavailable", message);
+export const internalError = (message = "Unexpected internal error") =>
+  new HttpError(500, "internal_error", message);
+
+export function errorResponse(status: number, code: string, message: string, requestId: string): Response {
   const body: ErrorEnvelope = { error: { code, message, request_id: requestId } };
   return Response.json(body, { status });
+}
+
+export function errorResponseFor(error: unknown, requestId: string): Response {
+  if (error instanceof HttpError) {
+    return errorResponse(error.status, error.code, error.message, requestId);
+  }
+  // Never leak internal or upstream details.
+  return errorResponse(500, "internal_error", "Unexpected internal error", requestId);
 }
 
 export function notImplementedResponse(requestId: string): Response {
   return errorResponse(
     501,
     "not_implemented",
-    "This endpoint is part of the scaffold only and is not implemented yet.",
+    "This endpoint is not implemented yet.",
     requestId,
   );
+}
+
+/** Strip CR/LF and non-printable characters from a header value. */
+export function sanitizeHeaderValue(value: string): string {
+  return value.replace(/[\r\n\x00-\x1f\x7f]/g, "").trim();
+}
+
+/**
+ * Sanitize a user-supplied filename for use in metadata and response
+ * headers (TECHNICAL.md §17). Filenames are metadata only: path
+ * separators, traversal segments, and control characters are removed,
+ * the result is capped at 255 characters, and an empty result falls back
+ * to "file".
+ */
+export function sanitizeFilename(filename: string): string {
+  const base = filename.split(/[\\/]/).pop() ?? "";
+  const cleaned = base
+    .replace(/\.{2,}/g, ".")
+    .replace(/[^\p{L}\p{N}._\- ]/gu, "_")
+    .replace(/^\.+/, "")
+    .trim();
+  const trimmed = cleaned.slice(0, 255);
+  return trimmed.length > 0 ? trimmed : "file";
+}
+
+/** Content-Disposition for a file download, with a sanitized filename. */
+export function contentDisposition(filename: string): string {
+  const safe = sanitizeFilename(filename).replace(/["\\]/g, "_");
+  const encoded = encodeURIComponent(safe);
+  return `attachment; filename="${safe}"; filename*=UTF-8''${encoded}`;
 }

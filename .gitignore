@@ -6,3 +6,5 @@ dist/
 *.log
 coverage/
 .DS_Store
+# Local-only deploy config (real D1 database_id) — never commit or push.
+wrangler.deploy.jsonc

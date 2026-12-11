@@ -1,7 +1,13 @@
 // Message deletion (TECHNICAL.md §10.2).
-// Scaffold stub — see TECHNICAL.md. Not implemented yet; do not
-// treat this as working behaviour.
+// Returns true when Telegram confirms deletion, false when the message
+// was already gone. Permanent failures throw a classified TelegramError.
 
-export async function deleteMessage(_client: unknown, _chatId: string, _messageId: number): Promise<boolean> {
-  throw new Error("not implemented: Telegram message deletion (TECHNICAL.md §10.2)");
+import type { TelegramApi } from "./client";
+
+export async function deleteMessage(
+  client: TelegramApi,
+  chatId: string,
+  messageId: number,
+): Promise<boolean> {
+  return client.deleteMessage(chatId, messageId);
 }

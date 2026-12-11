@@ -1,6 +1,47 @@
 // API-token generation, hashing, verification, revocation (TECHNICAL.md §12.1).
-// Scaffold stub — see TECHNICAL.md. Not implemented yet; do not
-// treat this as working behaviour.
+// High-entropy random bearer tokens. Only a SHA-256 hash is stored in D1;
+// the plaintext is shown exactly once, at creation. Verification uses a
+// constant-time hash comparison.
+
+import { base64UrlEncode, randomBytes, sha256Hex, timingSafeEqual, utf8Bytes } from "../crypto/utils";
+import { HttpError } from "../http/errors";
+import { insertApiToken, revokeApiToken, updateTokenLastUsed } from "../db/repositories";
+import type { ApiTokenRow } from "../db/repositories";
+
+/** Minimum scopes (TECHNICAL.md §12.2). */
+export const SCOPES = [
+  "uploads:create",
+  "uploads:read",
+  "uploads:complete",
+  "uploads:cancel",
+  "files:read",
+  "files:download",
+  "files:delete",
+  "channels:read",
+  "channels:write",
+  "channels:delete",
+  "credentials:write",
+  "stats:read",
+] as const;
+
+export type Scope = (typeof SCOPES)[number];
+
+export function isValidScope(scope: string): scope is Scope {
+  return (SCOPES as readonly string[]).includes(scope);
+}
+
+export function parseScopes(value: unknown): Scope[] {
+  if (!Array.isArray(value)) throw new HttpError(400, "invalid_request", "scopes must be an array");
+  const scopes: Scope[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string" || !isValidScope(entry)) {
+      throw new HttpError(400, "invalid_request", `unknown scope: ${String(entry)}`);
+    }
+    if (!scopes.includes(entry)) scopes.push(entry);
+  }
+  if (scopes.length === 0) throw new HttpError(400, "invalid_request", "at least one scope is required");
+  return scopes;
+}
 
 export interface ApiToken {
   id: string;
@@ -10,14 +51,85 @@ export interface ApiToken {
   expiresAt: string | null;
 }
 
+export interface CreatedApiToken {
+  token: ApiToken;
+  /** Plaintext bearer token — shown once, never stored. */
+  plaintext: string;
+}
+
 export function generateApiToken(): string {
-  throw new Error("not implemented: API-token generation (TECHNICAL.md §12.1)");
+  return `tcs_${base64UrlEncode(randomBytes(32))}`;
 }
 
-export async function hashApiToken(_token: string): Promise<string> {
-  throw new Error("not implemented: API-token hashing (TECHNICAL.md §12.1)");
+export async function hashApiToken(token: string): Promise<string> {
+  return sha256Hex(token);
 }
 
-export async function verifyApiToken(_token: string, _db: D1Database): Promise<ApiToken | null> {
-  throw new Error("not implemented: API-token verification (TECHNICAL.md §12.1)");
+export function tokenRowToApiToken(row: ApiTokenRow): ApiToken {
+  return {
+    id: row.id,
+    name: row.name,
+    scopes: JSON.parse(row.scopes_json) as string[],
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+  };
+}
+
+/**
+ * Create a token and store only its hash. Returns the plaintext once.
+ * This is an administrative operation; the caller must already be
+ * authorized (bootstrap procedure / admin token management, §11.1).
+ */
+export async function createApiToken(
+  db: D1Database,
+  name: string,
+  scopes: Scope[],
+  expiresAt: string | null,
+  now: string,
+): Promise<CreatedApiToken> {
+  if (!name || name.length > 128) {
+    throw new HttpError(400, "invalid_request", "token name must be 1-128 characters");
+  }
+  const plaintext = generateApiToken();
+  const id = `tok_${crypto.randomUUID()}`;
+  await insertApiToken(db, {
+    id,
+    name,
+    token_hash: await hashApiToken(plaintext),
+    scopes_json: JSON.stringify(scopes),
+    created_at: now,
+    expires_at: expiresAt,
+  });
+  return {
+    token: { id, name, scopes: [...scopes], createdAt: now, expiresAt },
+    plaintext,
+  };
+}
+
+export async function verifyApiToken(token: string, db: D1Database, now: string): Promise<ApiToken | null> {
+  const hash = await hashApiToken(token);
+  const row = await findTokenByHash(db, hash);
+  if (!row) return null;
+  if (row.revoked_at) return null;
+  if (row.expires_at && row.expires_at <= now) return null;
+  // Constant-time compare against the stored hash (hash is looked up by
+  // value, so compare the recomputed hash to the stored one).
+  const stored = new TextEncoder().encode(row.token_hash);
+  const candidate = new TextEncoder().encode(hash);
+  if (!timingSafeEqual(stored, candidate)) return null;
+  await updateTokenLastUsed(db, row.id, now);
+  return tokenRowToApiToken(row);
+}
+
+export async function revokeToken(db: D1Database, tokenId: string, now: string): Promise<void> {
+  const changed = await revokeApiToken(db, tokenId, now);
+  if (!changed) throw new HttpError(404, "not_found", "API token not found");
+}
+
+async function findTokenByHash(db: D1Database, hash: string): Promise<ApiTokenRow | null> {
+  const row = await db
+    .prepare("SELECT * FROM api_tokens WHERE token_hash = ?")
+    .bind(hash)
+    .first<ApiTokenRow>();
+  return row ?? null;
 }

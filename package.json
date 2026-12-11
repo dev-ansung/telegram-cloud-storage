@@ -1,12 +1,14 @@
 {
   "name": "telegram-cloud-storage",
   "version": "0.1.0",
-  "description": "Telegram-backed file storage on Cloudflare Workers + D1 (scaffold: architecture and API contract only, not production-ready)",
+  "description": "Telegram-backed file storage on Cloudflare Workers + D1 (Phase 1 core implemented; MCP is Phase 3; not production-ready until the TECHNICAL.md §18.4 gates are met)",
   "license": "MIT",
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:unit": "vitest run test/unit.test.ts test/chunk-math.test.ts",
+    "test:integration": "vitest run test/integration.test.ts test/router.test.ts",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy"
   },
