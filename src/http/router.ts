@@ -32,6 +32,7 @@ import {
   createUpload,
   getUploadStatus,
 } from "../storage/upload-service";
+import { preflightResponse, withCors } from "./cors";
 import { HttpError, badRequest, errorResponseFor, notFound, tooLarge } from "./errors";
 
 export interface RouterDeps {
@@ -441,9 +442,9 @@ export async function handleRequest(
   const requestId = crypto.randomUUID();
   try {
     const ctx = await buildContext(env, deps);
-    return await route(request, ctx, requestId);
+    return withCors(await route(request, ctx, requestId));
   } catch (error) {
-    return errorResponseFor(error, requestId);
+    return withCors(errorResponseFor(error, requestId));
   }
 }
 
@@ -451,6 +452,15 @@ async function route(request: Request, ctx: AppContext, requestId: string): Prom
   const url = new URL(request.url);
   const parts = url.pathname.split("/").filter((p) => p.length > 0);
   const method = request.method;
+
+  // Browser preflight: no auth, 204 + CORS headers. Only API, transfer,
+  // and health paths answer; anything else falls through to a 404.
+  if (method === "OPTIONS") {
+    if (parts[0] === "api" || parts[0] === "transfer" || url.pathname === "/healthz") {
+      return preflightResponse();
+    }
+    throw notFound();
+  }
 
   if (method === "GET" && url.pathname === "/healthz") {
     return jsonResponse({ ok: true });
