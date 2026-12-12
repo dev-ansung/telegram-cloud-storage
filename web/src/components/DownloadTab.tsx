@@ -1,4 +1,5 @@
 import { FileTypeIcon } from "@/components/FileTypeIcon";
+import { SortHead, type SortState } from "@/components/SortHead";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,17 +17,10 @@ import { fileKind } from "@/lib/file-kind";
 import { fmtBytes, fmtDate } from "@/lib/format";
 import { absUrl } from "@/lib/tokens";
 import type { FileInfo } from "@/lib/types";
-import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
 type SortKey = "name" | "size" | "uploaded";
-type SortDir = "asc" | "desc";
-
-interface SortState {
-  key: SortKey;
-  dir: SortDir;
-}
 
 interface DownloadTabProps {
   token: string;
@@ -36,39 +30,6 @@ interface DownloadTabProps {
   onRefresh: () => void;
   onNextPage: () => void;
   onFilesChanged: () => Promise<void>;
-}
-
-function SortHead({
-  label,
-  sortKey,
-  sort,
-  onSort,
-  align = "left",
-  className,
-}: {
-  label: string;
-  sortKey: SortKey;
-  sort: SortState;
-  onSort: (key: SortKey) => void;
-  align?: "left" | "right";
-  className?: string;
-}) {
-  const active = sort.key === sortKey;
-  const Icon = active ? (sort.dir === "asc" ? ArrowUp : ArrowDown) : ArrowUpDown;
-  return (
-    <TableHead className={className}>
-      <Button
-        variant="ghost"
-        size="sm"
-        className={align === "right" ? "-mr-2 h-8 px-2 font-medium" : "-ml-2 h-8 px-2 font-medium"}
-        aria-label={`Sort by ${label.toLowerCase()}`}
-        onClick={() => onSort(sortKey)}
-      >
-        {label}
-        <Icon className="size-3.5 text-muted-foreground" aria-hidden="true" />
-      </Button>
-    </TableHead>
-  );
 }
 
 export function DownloadTab({
@@ -83,7 +44,7 @@ export function DownloadTab({
   const [query, setQuery] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [sort, setSort] = useState<SortState>({ key: "uploaded", dir: "desc" });
+  const [sort, setSort] = useState<SortState<SortKey>>({ key: "uploaded", dir: "desc" });
 
   // Client-side sort over the files already loaded. The API is
   // cursor-paginated, so this never claims to sort unloaded pages.
