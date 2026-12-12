@@ -136,7 +136,11 @@ export function TelemetryTab({ token, connected, channels }: TelemetryTabProps) 
             <ToggleGroup
               type="single"
               value={outcome}
-              onValueChange={(v) => v && setOutcome(v)}
+              onValueChange={(v) => {
+                if (!v) return;
+                setOutcome(v);
+                void load(day, 0, { outcome: v });
+              }}
               aria-label="Outcome"
             >
               <ToggleGroupItem value="all">All outcomes</ToggleGroupItem>
@@ -149,7 +153,10 @@ export function TelemetryTab({ token, connected, channels }: TelemetryTabProps) 
             <select
               id="telemetry-bot"
               value={botId}
-              onChange={(e) => setBotId(e.target.value)}
+              onChange={(e) => {
+                setBotId(e.target.value);
+                void load(day, 0, { botId: e.target.value });
+              }}
               className="h-9 rounded-md border bg-background px-2 text-sm"
             >
               <option value="all">All bots</option>
@@ -194,7 +201,14 @@ export function TelemetryTab({ token, connected, channels }: TelemetryTabProps) 
             onRequest={(requestId) => {
               setSearch(requestId);
               setCategory("all");
-              void load(day, 0, { category: "all", search: requestId });
+              setOutcome("all");
+              setBotId("all");
+              void load(day, 0, {
+                category: "all",
+                outcome: "all",
+                botId: "all",
+                search: requestId,
+              });
             }}
           />
 

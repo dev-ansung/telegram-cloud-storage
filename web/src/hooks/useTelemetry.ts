@@ -46,7 +46,11 @@ export function useTelemetry(token: string, connected: boolean, channels: Channe
   const booted = useRef(false);
 
   const load = useCallback(
-    async (nextDay: string, offset = 0, overrides?: { category?: string; search?: string }) => {
+    async (
+      nextDay: string,
+      offset = 0,
+      overrides?: { category?: string; outcome?: string; botId?: string; search?: string },
+    ) => {
       if (!token) return;
       setLoading(true);
       setError(null);
@@ -54,8 +58,8 @@ export function useTelemetry(token: string, connected: boolean, channels: Channe
         nextDay,
         offset,
         overrides?.category ?? category,
-        outcome,
-        botId,
+        overrides?.outcome ?? outcome,
+        overrides?.botId ?? botId,
         overrides?.search ?? search,
       );
       try {
