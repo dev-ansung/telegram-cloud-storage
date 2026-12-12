@@ -5,15 +5,38 @@
 // Retries are bounded exponential backoff with jitter; `retry_after` is
 // always respected. Per-bot concurrency is bounded by a semaphore.
 
+import { TelegramError, classifyTelegramError, sanitizeTelegramDescription } from "./errors";
 import { Semaphore } from "./semaphore";
+import type {
+  BotChat,
+  BotFile,
+  BotMe,
+  BotMessage,
+  TelegramApi,
+  TelegramAttemptEvent,
+  TelegramAttemptObserver,
+  TelegramFactoryOptions,
+} from "./types";
 
-export type TelegramErrorKind =
-  | "transient"
-  | "rate_limited"
-  | "authentication"
-  | "permission"
-  | "invalid_resource"
-  | "permanent";
+export type {
+  BotChat,
+  BotDocument,
+  BotFile,
+  BotMe,
+  BotMessage,
+  TelegramApi,
+  TelegramAttemptEvent,
+  TelegramAttemptObserver,
+  TelegramClientFactory,
+  TelegramFactoryOptions,
+} from "./types";
+
+export {
+  TelegramError,
+  classifyTelegramError,
+  sanitizeTelegramDescription,
+} from "./errors";
+export type { TelegramErrorKind } from "./errors";
 
 export interface TelegramApiResponse<T> {
   ok: boolean;
@@ -21,58 +44,6 @@ export interface TelegramApiResponse<T> {
   description?: string;
   error_code?: number;
   parameters?: { retry_after?: number };
-}
-
-export class TelegramError extends Error {
-  readonly kind: TelegramErrorKind;
-  readonly errorCode: number | undefined;
-  readonly retryAfterSeconds: number | undefined;
-
-  constructor(
-    kind: TelegramErrorKind,
-    message: string,
-    errorCode?: number,
-    retryAfterSeconds?: number,
-  ) {
-    super(message);
-    this.name = "TelegramError";
-    this.kind = kind;
-    this.errorCode = errorCode;
-    this.retryAfterSeconds = retryAfterSeconds;
-  }
-
-  get isRetryable(): boolean {
-    return this.kind === "transient" || this.kind === "rate_limited";
-  }
-}
-
-/**
- * Classify a Bot API failure. `retry_after` (429) is rate-limited;
- * 401 is authentication; 403 is permission; 400/404 resource errors are
- * invalid_resource; 5xx and network failures are transient; everything
- * else is permanent and must not be retried blindly.
- * The description is accepted for call-site compatibility but plays no
- * part in classification — only the code and retry_after do.
- */
-export function classifyTelegramError(
-  errorCode: number | undefined,
-  _description: string | undefined,
-  retryAfter?: number,
-): TelegramErrorKind {
-  if (errorCode === 429 || retryAfter !== undefined) return "rate_limited";
-  if (errorCode === 401) return "authentication";
-  if (errorCode === 403) return "permission";
-  if (errorCode === 404) return "invalid_resource";
-  if (errorCode === 400) return "invalid_resource";
-  if (errorCode !== undefined && errorCode >= 500) return "transient";
-  if (errorCode === undefined) return "transient";
-  return "permanent";
-}
-
-export function sanitizeTelegramDescription(description: string | undefined): string {
-  if (!description) return "Telegram request failed";
-  // Keep only the short description; strip any token-like material.
-  return description.replace(/[\r\n]+/g, " ").slice(0, 200);
 }
 
 function sleep(ms: number): Promise<void> {
@@ -88,61 +59,13 @@ function backoffDelayMs(attempt: number, retryAfterSeconds?: number): number {
   return Math.min(base + jitter, 10_000);
 }
 
-export interface BotMe {
-  id: number;
-  is_bot: boolean;
-  first_name: string;
-  username?: string;
-}
-
-export interface BotChat {
-  id: number;
-  type: string;
-  title?: string;
-}
-
-export interface BotDocument {
-  file_id: string;
-  file_unique_id: string;
-  file_name?: string;
-  file_size?: number;
-}
-
-export interface BotMessage {
-  message_id: number;
-  document?: BotDocument;
-}
-
-export interface BotFile {
-  file_id: string;
-  file_unique_id: string;
-  file_path?: string;
-  file_size?: number;
-}
-
-/** The Telegram surface the application needs. Implementations: the real
- *  client below, and a deterministic in-memory fake in tests. */
-export interface TelegramApi {
-  getMe(): Promise<BotMe>;
-  getChat(chatId: string): Promise<BotChat>;
-  sendDocument(chatId: string, bytes: Uint8Array, filename: string): Promise<BotMessage>;
-  getFile(fileId: string): Promise<BotFile>;
-  /** Server-side file bytes for one chunk (bounded by the chunk size). */
-  downloadFileBytes(fileId: string): Promise<Uint8Array>;
-  /** Forward a channel message; the returned Message's document
-   *  file_id is valid for THIS bot (§9.4 sibling retrieval). */
-  forwardMessage(chatId: string, fromChatId: string, messageId: number): Promise<BotMessage>;
-  /** True when Telegram confirms deletion; false when already gone. */
-  deleteMessage(chatId: string, messageId: number): Promise<boolean>;
-}
-
-export type TelegramClientFactory = (token: string, maxConcurrent?: number) => TelegramApi;
-
 export interface TelegramClientOptions {
   maxRetries?: number;
   maxConcurrent?: number;
   requestTimeoutMs?: number;
   apiBase?: string;
+  observer?: TelegramAttemptObserver;
+  channelId?: string | null;
 }
 
 export class TelegramClient implements TelegramApi {
@@ -151,6 +74,8 @@ export class TelegramClient implements TelegramApi {
   readonly #timeoutMs: number;
   readonly #semaphore: Semaphore;
   readonly #apiBase: string;
+  readonly #observer: TelegramAttemptObserver | undefined;
+  readonly #channelId: string | null;
 
   constructor(token: string, options: TelegramClientOptions = {}) {
     // The token is held only for building Bot API requests server-side.
@@ -160,6 +85,38 @@ export class TelegramClient implements TelegramApi {
     this.#timeoutMs = options.requestTimeoutMs ?? 30_000;
     this.#semaphore = new Semaphore(options.maxConcurrent ?? 2);
     this.#apiBase = options.apiBase ?? "https://api.telegram.org";
+    this.#observer = options.observer;
+    this.#channelId = options.channelId ?? null;
+  }
+
+  #attempt(
+    method: string,
+    attempt: number,
+    started: number,
+    outcome: "ok" | "error",
+    errorKind: string | null = null,
+    errorCode: number | null = null,
+    retryAfterSeconds: number | null = null,
+    bytes: number | null = null,
+  ): void {
+    this.#observe({
+      method,
+      attempt,
+      durationMs: Date.now() - started,
+      outcome,
+      errorKind,
+      errorCode,
+      retryAfterSeconds,
+      bytes,
+    });
+  }
+
+  #observe(event: Omit<TelegramAttemptEvent, "channelId">): void {
+    try {
+      this.#observer?.({ ...event, channelId: this.#channelId });
+    } catch {
+      // Telemetry must never fail a Telegram call.
+    }
   }
 
   /**
@@ -171,7 +128,10 @@ export class TelegramClient implements TelegramApi {
     method: string,
     params: Record<string, unknown> | FormData,
     isMultipart = false,
+    attempt = 0,
+    bytes: number | null = null,
   ): Promise<T> {
+    const started = Date.now();
     const url = `${this.#apiBase}/bot${this.#token}/${method}`;
     let response: Response;
     try {
@@ -182,20 +142,23 @@ export class TelegramClient implements TelegramApi {
         signal: AbortSignal.timeout(this.#timeoutMs),
       });
     } catch {
-      // Network / timeout failures are transient.
+      this.#attempt(method, attempt, started, "error", "transient", null, null, bytes);
       throw new TelegramError("transient", "Telegram request failed");
     }
     const parsed = (await response.json().catch(() => null)) as TelegramApiResponse<T> | null;
     if (!response.ok || !parsed || parsed.ok !== true) {
       const errorCode = parsed?.error_code ?? response.status;
       const retryAfter = parsed?.parameters?.retry_after;
+      const kind = classifyTelegramError(errorCode, parsed?.description, retryAfter);
+      this.#attempt(method, attempt, started, "error", kind, errorCode, retryAfter ?? null, bytes);
       throw new TelegramError(
-        classifyTelegramError(errorCode, parsed?.description, retryAfter),
+        kind,
         sanitizeTelegramDescription(parsed?.description),
         errorCode,
         retryAfter,
       );
     }
+    this.#attempt(method, attempt, started, "ok", null, null, null, bytes);
     return parsed.result as T;
   }
 
@@ -203,13 +166,14 @@ export class TelegramClient implements TelegramApi {
     method: string,
     params: Record<string, unknown> | FormData,
     isMultipart = false,
+    bytes: number | null = null,
   ): Promise<T> {
     const release = await this.#semaphore.acquire();
     try {
       let lastError: TelegramError | undefined;
       for (let attempt = 0; attempt <= this.#maxRetries; attempt++) {
         try {
-          return await this.#attemptCall<T>(method, params, isMultipart);
+          return await this.#attemptCall<T>(method, params, isMultipart, attempt, bytes);
         } catch (error) {
           if (!(error instanceof TelegramError)) throw error;
           lastError = error;
@@ -244,7 +208,7 @@ export class TelegramClient implements TelegramApi {
       }),
       filename,
     );
-    return this.#call<BotMessage>("sendDocument", form, true);
+    return this.#call<BotMessage>("sendDocument", form, true, bytes.length);
   }
 
   async getFile(fileId: string): Promise<BotFile> {
@@ -253,16 +217,27 @@ export class TelegramClient implements TelegramApi {
 
   async downloadFileBytes(fileId: string): Promise<Uint8Array> {
     const file = await this.getFile(fileId);
+    const started = Date.now();
     if (!file.file_path) {
+      this.#attempt("downloadFileBytes", 0, started, "error", "invalid_resource");
       throw new TelegramError("invalid_resource", "Telegram file has no downloadable path");
     }
     // The file URL contains the bot token and stays server-side (§2 rule 10).
     const url = `${this.#apiBase}/file/bot${this.#token}/${file.file_path}`;
-    const response = await fetch(url, { signal: AbortSignal.timeout(this.#timeoutMs) });
+    let response: Response;
+    try {
+      response = await fetch(url, { signal: AbortSignal.timeout(this.#timeoutMs) });
+    } catch {
+      this.#attempt("downloadFileBytes", 0, started, "error", "transient");
+      throw new TelegramError("transient", "Telegram file download failed");
+    }
     if (!response.ok) {
+      this.#attempt("downloadFileBytes", 0, started, "error", "transient", response.status);
       throw new TelegramError("transient", "Telegram file download failed", response.status);
     }
-    return new Uint8Array(await response.arrayBuffer());
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    this.#attempt("downloadFileBytes", 0, started, "ok", null, null, null, bytes.length);
+    return bytes;
   }
 
   async forwardMessage(chatId: string, fromChatId: string, messageId: number): Promise<BotMessage> {
@@ -287,6 +262,10 @@ export class TelegramClient implements TelegramApi {
   }
 }
 
-export function createTelegramClient(token: string, maxConcurrent = 2): TelegramApi {
-  return new TelegramClient(token, { maxConcurrent });
+export function createTelegramClient(
+  token: string,
+  maxConcurrent = 2,
+  options: TelegramFactoryOptions = {},
+): TelegramApi {
+  return new TelegramClient(token, { maxConcurrent, ...options });
 }

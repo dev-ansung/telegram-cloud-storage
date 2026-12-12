@@ -58,7 +58,7 @@ async function call(
 }
 
 describe("admin dashboard (GET / and /admin)", () => {
-  it("serves the same React app at / and /admin, with all six tabs", async () => {
+  it("serves the same React app at / and /admin, with all seven tabs", async () => {
     const env = await makeTestEnv(16);
     const routerEnv = routerEnvFor(env);
     const factory: Factory = (token: string) => env.mock.clientFor(token);
@@ -69,7 +69,7 @@ describe("admin dashboard (GET / and /admin)", () => {
       // The page is a React root plus one inlined bundle; tab labels and
       // UI copy live in that bundle as string literals.
       expect(res.text).toContain('<div id="root">');
-      for (const tab of ["Overview", "Upload", "Download", "API", "MCP", "Settings"]) {
+      for (const tab of ["Overview", "Telemetry", "Upload", "Download", "API", "MCP", "Settings"]) {
         expect(res.text).toContain(tab);
       }
       expect(res.text).toContain("Admin API token");

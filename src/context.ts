@@ -1,19 +1,31 @@
 // Application context shared by all services (TECHNICAL.md §3).
-// Built once per request from the Worker Env: validated config, the
-// imported master encryption key, the signing secret, the D1 binding, and
-// a Telegram client factory (real by default; injectable in tests).
+// Built once per request/cron run from the Worker Env: validated
+// config, master key material, signing secret, wrapped D1 binding
+// (every DB call is telemetry-logged), raw D1 binding (telemetry sink
+// and archive manifest), telemetry buffer, and a Telegram client
+// factory that reports every Bot API attempt to the buffer.
 
-import { type AppConfig, importMasterKey, parseConfig, requireSigningSecret } from "./config";
+import {
+  type AppConfig,
+  importMasterKeyMaterial,
+  parseConfig,
+  requireSigningSecret,
+} from "./config";
 import type { TelegramClientFactory } from "./telegram/client";
 import { createTelegramClient } from "./telegram/client";
+import { wrapDb } from "./telemetry/db";
+import { TelemetryBuffer } from "./telemetry/events";
 
 export interface AppContext {
   db: D1Database;
+  rawDb: D1Database;
   config: AppConfig;
   signingSecret: string;
   masterKey: CryptoKey;
+  masterKeyBytes: Uint8Array;
   masterKeyVersion: string;
   telegramFactory: TelegramClientFactory;
+  telemetry: TelemetryBuffer;
   /** Clock, injectable in tests; defaults to the real current time. */
   now: () => Date;
 }
@@ -31,10 +43,13 @@ export interface Env {
   CLEANUP_BATCH_SIZE?: string;
 }
 
-export async function buildContext(
-  env: Env,
-  overrides?: Partial<Pick<AppContext, "telegramFactory" | "now">>,
-): Promise<AppContext> {
+export interface ContextOverrides {
+  telegramFactory?: TelegramClientFactory;
+  now?: () => Date;
+  requestId?: string;
+}
+
+export async function buildContext(env: Env, overrides?: ContextOverrides): Promise<AppContext> {
   const config = parseConfig({
     CHUNK_SIZE: env.CHUNK_SIZE,
     MAX_FILE_SIZE: env.MAX_FILE_SIZE,
@@ -44,15 +59,42 @@ export async function buildContext(
     MAX_PART_RETRIES: env.MAX_PART_RETRIES,
     CLEANUP_BATCH_SIZE: env.CLEANUP_BATCH_SIZE,
   });
-  const masterKey = await importMasterKey(env.MASTER_ENCRYPTION_KEY);
+  const master = await importMasterKeyMaterial(env.MASTER_ENCRYPTION_KEY);
+  const now = overrides?.now ?? (() => new Date());
+  const telemetry = new TelemetryBuffer(overrides?.requestId ?? crypto.randomUUID(), now);
+  const baseFactory = overrides?.telegramFactory ?? createTelegramClient;
+  const telegramFactory: TelegramClientFactory = (token, maxConcurrent, options) =>
+    baseFactory(token, maxConcurrent, {
+      channelId: options?.channelId ?? null,
+      observer: (event) => {
+        telemetry.record({
+          category: "telegram",
+          name: event.method,
+          outcome: event.outcome,
+          durationMs: event.durationMs,
+          statusCode: event.errorCode,
+          errorCode: event.errorKind,
+          channelId: event.channelId,
+          bytes: event.bytes,
+          detail: {
+            attempt: event.attempt,
+            retry_after_seconds: event.retryAfterSeconds,
+          },
+        });
+        options?.observer?.(event);
+      },
+    });
   return {
-    db: env.DB,
+    db: wrapDb(env.DB, telemetry),
+    rawDb: env.DB,
     config,
     signingSecret: requireSigningSecret(env.SIGNING_SECRET),
-    masterKey,
+    masterKey: master.key,
+    masterKeyBytes: master.bytes,
     masterKeyVersion: "1",
-    telegramFactory: overrides?.telegramFactory ?? createTelegramClient,
-    now: overrides?.now ?? (() => new Date()),
+    telegramFactory,
+    telemetry,
+    now,
   };
 }
 

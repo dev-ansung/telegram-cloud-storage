@@ -4,10 +4,12 @@
 // default is 16 MiB and is covered by the chunk-math tests.
 
 import { createApiToken } from "../src/auth/api-tokens";
-import { importMasterKey } from "../src/config";
+import { importMasterKeyMaterial } from "../src/config";
 import type { AppContext } from "../src/context";
 import { base64Encode, randomBytes } from "../src/crypto/utils";
 import { createChannel } from "../src/pool/service";
+import { wrapDb } from "../src/telemetry/db";
+import { TelemetryBuffer } from "../src/telemetry/events";
 import { createTestDb } from "./helpers";
 import { MockTelegramServer } from "./mock-telegram";
 
@@ -31,9 +33,11 @@ export async function makeTestEnv(chunkSize = 16): Promise<TestEnv> {
   mock.registerBot(TEST_BOT_TOKEN_V2, { id: TEST_BOT_ID, username: "test_bot" });
   mock.registerChannel(TEST_CHAT_ID, TEST_BOT_ID);
   const masterKeyB64 = base64Encode(randomBytes(32));
-  const masterKey = await importMasterKey(masterKeyB64);
+  const master = await importMasterKeyMaterial(masterKeyB64);
+  const telemetry = new TelemetryBuffer(crypto.randomUUID());
   const ctx: AppContext = {
-    db,
+    db: wrapDb(db, telemetry),
+    rawDb: db,
     config: {
       chunkSize,
       maxFileSize: 1024 * 1024,
@@ -44,9 +48,12 @@ export async function makeTestEnv(chunkSize = 16): Promise<TestEnv> {
       cleanupBatchSize: 25,
     },
     signingSecret: "test-signing-secret",
-    masterKey,
+    masterKey: master.key,
+    masterKeyBytes: master.bytes,
     masterKeyVersion: "1",
-    telegramFactory: (token: string) => mock.clientFor(token),
+    telemetry,
+    telegramFactory: (token, _maxConcurrent, options) =>
+      mock.clientFor(token, options?.observer, options?.channelId ?? null),
     now: () => new Date(),
   };
   return { ctx, mock, db, masterKeyB64 };

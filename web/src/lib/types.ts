@@ -92,3 +92,44 @@ export interface CompleteUploadResponse {
 }
 
 export type HealthMap = Record<string, ChannelHealth>;
+
+export interface TelemetryEvent {
+  id: string;
+  created_at: string;
+  day: string;
+  request_id: string;
+  seq: number;
+  category: "http" | "telegram" | "db" | "system";
+  name: string;
+  outcome: "ok" | "error" | "disconnected";
+  duration_ms: number;
+  status_code: number | null;
+  error_code: string | null;
+  actor_token_id: string | null;
+  channel_id: string | null;
+  resource_id: string | null;
+  bytes: number | null;
+  detail: Record<string, string | number | boolean | null>;
+}
+
+export interface TelemetryEventsPage {
+  day: string;
+  total: number;
+  limit: number;
+  offset: number;
+  events: TelemetryEvent[];
+}
+
+export interface TelemetrySummary {
+  day: string;
+  total: number;
+  by_category: Record<string, number>;
+  by_outcome: Record<string, number>;
+  http_status_classes: Record<string, number>;
+  telegram_errors: number;
+  db_calls: number;
+  audit_events: number;
+  bytes: number;
+  duration_ms_total: number;
+  duration_ms_max: number;
+}

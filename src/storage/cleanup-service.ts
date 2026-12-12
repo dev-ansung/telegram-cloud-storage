@@ -135,7 +135,9 @@ async function processItem(
   let client: TelegramApi;
   try {
     const { token } = await decryptCredentialById(ctx, item.credential_version_id);
-    client = ctx.telegramFactory(token, ctx.config.maxConcurrentTelegramOperations);
+    client = ctx.telegramFactory(token, ctx.config.maxConcurrentTelegramOperations, {
+      channelId: item.storage_channel_id,
+    });
   } catch {
     return { status: "unavailable", errorCode: "credential_unavailable" };
   }

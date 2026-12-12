@@ -33,6 +33,13 @@ import {
   createUpload,
   getUploadStatus,
 } from "../storage/upload-service";
+import { type WaitUntil, withHttpTelemetry } from "../telemetry/http";
+import {
+  telemetryArchiveDownloadRoute,
+  telemetryArchivesRoute,
+  telemetryEventsRoute,
+  telemetrySummaryRoute,
+} from "../telemetry/routes";
 import { adminPageResponse } from "./admin-ui";
 import { preflightResponse, withCors } from "./cors";
 import { HttpError, badRequest, errorResponseFor, notFound, tooLarge } from "./errors";
@@ -40,6 +47,7 @@ import { HttpError, badRequest, errorResponseFor, notFound, tooLarge } from "./e
 export interface RouterDeps {
   telegramFactory?: AppContext["telegramFactory"];
   now?: () => Date;
+  waitUntil?: WaitUntil;
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -118,6 +126,9 @@ function routeParam(params: Record<string, string>, name: string): string {
 /** Authenticate the bearer token and require one scope. */
 async function requireAuth(request: Request, ctx: AppContext, scope: string): Promise<AuthContext> {
   const context = await authenticate(request, ctx.db, ctx.now().toISOString());
+  ctx.telemetry.actorTokenId = context.tokenId;
+  ctx.telemetry.authType = "bearer";
+  ctx.telemetry.scope = scope;
   requireScope(context, scope);
   return context;
 }
@@ -156,6 +167,7 @@ function mcpNotImplemented(requestId: string): Response {
 // --- Signed transfer routes (no bearer token) -------------------------
 
 async function putUploadPart({ request, ctx, params, url }: HandlerArgs): Promise<Response> {
+  ctx.telemetry.authType = "signed";
   const uploadId = routeParam(params, "uploadId");
   const partNumber = Number(routeParam(params, "part"));
   if (!Number.isSafeInteger(partNumber) || partNumber < 0) {
@@ -189,6 +201,7 @@ async function putUploadPart({ request, ctx, params, url }: HandlerArgs): Promis
 }
 
 async function getTransferDownload({ request, ctx, params, url }: HandlerArgs): Promise<Response> {
+  ctx.telemetry.authType = "signed";
   const fileId = routeParam(params, "fileId");
   const token = url.searchParams.get("token") ?? "";
   const capability = await verifyCapability(token, ctx.signingSecret);
@@ -413,6 +426,14 @@ const ROUTES: RouteEntry[] = [
   { methods: ["DELETE"], pattern: ["api", "files", ":id"], handler: deleteFileRoute },
   { methods: ["GET"], pattern: ["api", "cleanup-jobs", ":id"], handler: getCleanupJobRoute },
   { methods: ["GET"], pattern: ["api", "stats"], handler: getStatsRoute },
+  { methods: ["GET"], pattern: ["api", "telemetry", "events"], handler: telemetryEventsRoute },
+  { methods: ["GET"], pattern: ["api", "telemetry", "summary"], handler: telemetrySummaryRoute },
+  { methods: ["GET"], pattern: ["api", "telemetry", "archives"], handler: telemetryArchivesRoute },
+  {
+    methods: ["GET"],
+    pattern: ["api", "telemetry", "archives", ":day", "download"],
+    handler: telemetryArchiveDownloadRoute,
+  },
   { methods: ["GET"], pattern: ["api", "channels"], handler: listChannelsRoute },
   { methods: ["POST"], pattern: ["api", "channels"], handler: createChannelRoute },
   { methods: ["GET"], pattern: ["api", "channels", ":id"], handler: getChannelRoute },
@@ -460,12 +481,50 @@ export async function handleRequest(
   deps?: RouterDeps,
 ): Promise<Response> {
   const requestId = crypto.randomUUID();
+  let ctx: AppContext;
   try {
-    const ctx = await buildContext(env, deps);
-    return withCors(await route(request, ctx, requestId));
+    ctx = await buildContext(env, { ...deps, requestId });
   } catch (error) {
     return withCors(errorResponseFor(error, requestId));
   }
+  const response = await withHttpTelemetry(
+    ctx,
+    request,
+    requestId,
+    () => route(request, ctx, requestId),
+    deps?.waitUntil,
+  );
+  return withCors(response);
+}
+
+function publicRoute(
+  request: Request,
+  ctx: AppContext,
+  requestId: string,
+  parts: string[],
+  url: URL,
+): Response | null {
+  const method = request.method;
+  if (method === "OPTIONS") {
+    ctx.telemetry.routeName = `OPTIONS /${parts[0] ?? ""}`;
+    if (parts[0] === "api" || parts[0] === "transfer" || url.pathname === "/healthz") {
+      return preflightResponse();
+    }
+    throw notFound();
+  }
+  if (method === "GET" && url.pathname === "/healthz") {
+    ctx.telemetry.routeName = "GET /healthz";
+    return jsonResponse({ ok: true });
+  }
+  if (method === "GET" && (url.pathname === "/" || url.pathname === "/admin")) {
+    ctx.telemetry.routeName = `GET ${url.pathname}`;
+    return adminPageResponse();
+  }
+  if (parts[0] === "mcp") {
+    ctx.telemetry.routeName = `${method} /mcp`;
+    return mcpNotImplemented(requestId);
+  }
+  return null;
 }
 
 async function route(request: Request, ctx: AppContext, requestId: string): Promise<Response> {
@@ -473,31 +532,14 @@ async function route(request: Request, ctx: AppContext, requestId: string): Prom
   const parts = url.pathname.split("/").filter((p) => p.length > 0);
   const method = request.method;
 
-  // Browser preflight: no auth, 204 + CORS headers. Only API, transfer,
-  // and health paths answer; anything else falls through to a 404.
-  if (method === "OPTIONS") {
-    if (parts[0] === "api" || parts[0] === "transfer" || url.pathname === "/healthz") {
-      return preflightResponse();
-    }
-    throw notFound();
-  }
-
-  if (method === "GET" && url.pathname === "/healthz") {
-    return jsonResponse({ ok: true });
-  }
-  // Worker-served admin dashboard: the root is the entry point, and
-  // /admin serves the same page. Unauthenticated HTML; the admin token
-  // is entered in the page and kept in the browser only.
-  if (method === "GET" && (url.pathname === "/" || url.pathname === "/admin")) {
-    return adminPageResponse();
-  }
-  if (parts[0] === "mcp") {
-    return mcpNotImplemented(requestId);
-  }
+  const publicResponse = publicRoute(request, ctx, requestId, parts, url);
+  if (publicResponse) return publicResponse;
   for (const entry of ROUTES) {
     if (!entry.methods.includes(method)) continue;
     const params = matchPattern(entry.pattern, parts);
     if (!params) continue;
+    ctx.telemetry.routeName = `${method} /${entry.pattern.join("/")}`;
+    ctx.telemetry.resourceId = params.id ?? params.uploadId ?? params.fileId ?? params.day ?? null;
     return entry.handler({ request, ctx, requestId, url, params });
   }
   throw notFound();

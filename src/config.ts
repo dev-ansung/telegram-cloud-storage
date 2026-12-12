@@ -97,7 +97,14 @@ export function parseConfig(vars: Record<string, string | undefined>): AppConfig
  * Import the 32-byte master encryption key (TECHNICAL.md §13).
  * MASTER_ENCRYPTION_KEY must be base64 of exactly 32 random bytes.
  */
-export async function importMasterKey(encoded: string | undefined): Promise<CryptoKey> {
+export interface MasterKeyMaterial {
+  key: CryptoKey;
+  bytes: Uint8Array;
+}
+
+export async function importMasterKeyMaterial(
+  encoded: string | undefined,
+): Promise<MasterKeyMaterial> {
   if (!encoded) {
     throw new Error("Invalid configuration: MASTER_ENCRYPTION_KEY is required");
   }
@@ -110,10 +117,15 @@ export async function importMasterKey(encoded: string | undefined): Promise<Cryp
   if (bytes.length !== 32) {
     throw new Error("Invalid configuration: MASTER_ENCRYPTION_KEY must decode to 32 bytes");
   }
-  return crypto.subtle.importKey("raw", bytes as BufferSource, "AES-GCM", false, [
+  const key = await crypto.subtle.importKey("raw", bytes as BufferSource, "AES-GCM", false, [
     "encrypt",
     "decrypt",
   ]);
+  return { key, bytes };
+}
+
+export async function importMasterKey(encoded: string | undefined): Promise<CryptoKey> {
+  return (await importMasterKeyMaterial(encoded)).key;
 }
 
 export function requireSigningSecret(secret: string | undefined): string {

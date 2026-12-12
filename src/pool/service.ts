@@ -145,7 +145,9 @@ export async function buildChannelClient(ctx: AppContext, channelId: string) {
   const row = await findChannelById(ctx.db, channelId);
   if (!row) throw notFound("Channel not found");
   const { row: credential, token } = await decryptChannelCredential(ctx, row);
-  const client = ctx.telegramFactory(token, ctx.config.maxConcurrentTelegramOperations);
+  const client = ctx.telegramFactory(token, ctx.config.maxConcurrentTelegramOperations, {
+    channelId,
+  });
   return { channel: row, credential, client };
 }
 

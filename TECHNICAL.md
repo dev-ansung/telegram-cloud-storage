@@ -1046,6 +1046,18 @@ guessed message ID.
   `GET`             `/api/stats`                                              `stats:read`          Usage/health
                                                                                                     metrics
 
+  `GET`             `/api/telemetry/events`                                   `stats:read`          Telemetry events,
+                                                                                                    one UTC day (§17)
+
+  `GET`             `/api/telemetry/summary`                                  `stats:read`          Telemetry summary,
+                                                                                                    one UTC day (§17)
+
+  `GET`             `/api/telemetry/archives`                                 `stats:read`          Telemetry archive
+                                                                                                    index (§17)
+
+  `GET`             `/api/telemetry/archives/{day}/download`                  `stats:read`          Decrypted telemetry
+                                                                                                    JSONL (§17)
+
   `GET`             `/api/channels`                                           `channels:read`       List destinations
 
   `POST`            `/api/channels`                                           `channels:write`      Create
@@ -1337,29 +1349,95 @@ plan and workload.
 
 ## 17. Observability and operations
 
-Emit structured logs with: - request ID - operation name - resource ID
-(not signed token) - bot identity ID and channel ID - attempt number -
-sanitized error category - duration and byte count
+Implemented: local operational + audit telemetry. No product
+analytics, no phone-home, no aggregation, sampling, rollups, debug
+modes, per-route exclusions, separate audit table, or separate
+retention. One uniform event shape, one code path.
 
-Never log secrets, token-bearing URLs, authorization headers, raw
-request bodies containing credentials, or signed capability query
-strings.
+### 17.1 Event capture
 
-Metrics should include: - upload and download success/failure counts -
-chunk latency and throughput - Telegram API latency by method and bot
-identity - rate-limit events and retry delay - active/failed pool
-entries - upload sessions by state and age - cleanup queue depth and
-oldest job age - orphan/reconciliation counts - D1 latency/errors -
-credential decrypt failures - range response counts and bytes served
+- One `telemetry_events` table (migration `0003_telemetry.sql`) and
+  one in-memory buffer per HTTP request or cron run, flushed once,
+  best-effort, via `waitUntil`/batch. A telemetry failure never
+  fails a storage operation; events buffered in a Worker that dies
+  before flush (or before a response stream ends) are lost.
+- Every HTTP request is logged: method + route template (never the
+  raw path or query string), status, duration, response bytes,
+  request byte count, range presence, auth type/scope, actor token
+  ID, and resource ID. The HTTP event finalizes when the response
+  stream completes, disconnects, or errors.
+- Every Telegram Bot API attempt is logged, including each retry
+  and the file-bytes download: method, attempt number, outcome,
+  sanitized error kind/code, `retry_after`, byte count, and bot
+  (channel) ID.
+- Every database call through the app context is logged: operation,
+  SQL verb/table, a short SQL fingerprint, parameter count (never
+  parameter values), duration, outcome, and row counts. The
+  telemetry sink itself uses the raw binding so logging cannot
+  recursively log itself.
+- Events in one request share a `request_id` and carry a sequence
+  number, so the dashboard can show the chronological request
+  timeline across API, DB, and Telegram events.
+- Audit is a filter, not separate emission: authenticated mutating
+  HTTP events (actor token ID + POST/PUT/PATCH/DELETE + route +
+  status). Signed transfer requests and unauthenticated requests
+  are not audit events.
+- Cron runs log a system event for the run outcome.
 
-Alert on sustained upload/download failures, cleanup backlog growth,
-repeated credential failures, and exhausted pool candidates.
+Redaction is one rule, applied everywhere: never store secrets,
+authorization headers, query strings or capability tokens,
+request/response bodies, database parameter values, filenames,
+chat IDs, signed URLs, Telegram file IDs/paths, raw Telegram
+bodies/descriptions, IP addresses, or user agents. Templates,
+names, SQL fingerprints, IDs, counts, durations, and outcomes only.
 
-Operational runbooks must cover: - lost/revoked bot token - bot removed
-from a channel - channel deleted or made inaccessible - master
-encryption key rotation/loss - signing key rotation - D1 migration
-rollback/forward-fix - cleanup backlog recovery - orphan message
-reconciliation - Telegram Bot API outage or rate limiting
+### 17.2 Retention and cold archive
+
+- Hot retention is two UTC days in D1: today and yesterday, kept
+  for overlap.
+- The five-minute cron archives yesterday after close (and backfills
+  the oldest unarchived complete day, one bounded day per run) to
+  an encrypted regular file `telemetry-YYYY-MM-DD.jsonl.gz.enc`
+  uploaded through the existing storage path. Yesterday stays hot
+  one extra day; hot rows are deleted only after the archive
+  manifest is confirmed complete. If archiving fails or cron is
+  down, rows remain until archived. An empty day archives as a
+  complete manifest with no file.
+- Archive format: JSONL events, gzip, then AES-256-GCM with a
+  domain-separated subkey derived from `MASTER_ENCRYPTION_KEY`
+  (HKDF, info `telemetry-archive-v1`), a random nonce per archive,
+  and AAD bound to the day and schema version. The
+  `telemetry_archives` manifest records day, file ID, status,
+  row count, plaintext/ciphertext bytes, plaintext and ciphertext
+  SHA-256, schema version, key version, and nonce. Archiving a day
+  with a complete manifest is idempotent.
+- The archive file is a regular visible, counted file. A normal
+  download or signed link exposes ciphertext only. Deleting the
+  archive file, losing `MASTER_ENCRYPTION_KEY`, or losing every
+  bot that can read the channel makes that day's logs unreadable;
+  the manifest remains.
+- Older days load on demand: the dashboard Telemetry tab picks a
+  UTC day and the Worker serves today/yesterday from D1 and older
+  days by decrypting/decompressing the archive. Archival is
+  transparent in the UI (no hot/cold badge or archive controls).
+  There is no decrypted cache and no signed URL for decrypted
+  logs; the decrypted JSONL download endpoint requires
+  `stats:read`, as do the events/summary/archives endpoints. The
+  same event shape and filters (category, name, outcome,
+  request ID, bot, audit preset) apply to hot and cold days.
+- Viewing telemetry creates telemetry; the dashboard does not poll.
+
+### 17.3 Still missing
+
+Alerting and operational runbooks are not implemented. Runbooks
+must still cover: lost/revoked bot token, bot removed from a
+channel, channel deleted or inaccessible, master encryption key
+rotation/loss (including telemetry archive readability), signing
+key rotation, D1 migration rollback/forward-fix, cleanup backlog
+recovery, orphan message reconciliation, and Telegram Bot API
+outage or rate limiting. Alert on sustained upload/download
+failures, cleanup backlog growth, repeated credential failures,
+and exhausted pool candidates once an alerting channel exists.
 
 ## 18. Testing strategy and release gates
 

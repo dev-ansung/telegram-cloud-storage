@@ -1,0 +1,155 @@
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import type { TelemetryEvent } from "@/lib/types";
+import { Fragment } from "react";
+import { toast } from "sonner";
+
+function categoryLabel(category: TelemetryEvent["category"]): string {
+  return category === "http" ? "API" : category === "db" ? "DB" : category;
+}
+
+interface TelemetryEventTableProps {
+  events: TelemetryEvent[];
+  loading: boolean;
+  expanded: string | null;
+  onToggle: (id: string | null) => void;
+  botName: (channelId: string | null) => string;
+  onRequest: (requestId: string) => void;
+}
+
+export function TelemetryEventTable({
+  events: shown,
+  loading,
+  expanded,
+  onToggle,
+  botName,
+  onRequest,
+}: TelemetryEventTableProps) {
+  return (
+    <div className="overflow-x-auto rounded-md border">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Time</TableHead>
+            <TableHead className="hidden sm:table-cell">Category</TableHead>
+            <TableHead>Name</TableHead>
+            <TableHead>Outcome</TableHead>
+            <TableHead>Duration</TableHead>
+            <TableHead className="hidden md:table-cell">Actor / bot / resource</TableHead>
+            <TableHead className="hidden lg:table-cell">Request</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {shown.map((event) => (
+            <Fragment key={event.id}>
+              <TableRow
+                onClick={() => onToggle(expanded === event.id ? null : event.id)}
+                className="cursor-pointer"
+              >
+                <TableCell className="whitespace-nowrap text-xs">
+                  {new Date(event.created_at).toLocaleTimeString()}
+                </TableCell>
+                <TableCell className="hidden sm:table-cell">
+                  <Badge variant="secondary">{categoryLabel(event.category)}</Badge>
+                </TableCell>
+                <TableCell className="font-mono text-xs break-all">
+                  {event.name}
+                  {event.category === "db" && typeof event.detail.fingerprint === "string"
+                    ? ` · ${event.detail.fingerprint}`
+                    : ""}
+                  <span className="block text-muted-foreground sm:hidden">
+                    {categoryLabel(event.category)}
+                  </span>
+                </TableCell>
+                <TableCell>
+                  <Badge variant={event.outcome === "ok" ? "outline" : "destructive"}>
+                    {event.status_code ?? event.outcome}
+                  </Badge>
+                </TableCell>
+                <TableCell className="whitespace-nowrap text-xs">{event.duration_ms} ms</TableCell>
+                <TableCell className="hidden max-w-48 truncate text-xs md:table-cell">
+                  {event.channel_id
+                    ? botName(event.channel_id)
+                    : (event.actor_token_id ?? event.resource_id ?? "—")}
+                </TableCell>
+                <TableCell className="hidden lg:table-cell">
+                  <button
+                    type="button"
+                    className="font-mono text-xs underline"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRequest(event.request_id);
+                    }}
+                  >
+                    {event.request_id.slice(0, 8)}
+                  </button>
+                </TableCell>
+              </TableRow>
+              {expanded === event.id ? (
+                <TableRow>
+                  <TableCell colSpan={7} className="bg-muted/50 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono break-all">
+                        Request {event.request_id} · #{event.seq}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(event.request_id);
+                          toast.success("Request ID copied");
+                        }}
+                      >
+                        Copy request ID
+                      </Button>
+                    </div>
+                    <Collapsible open>
+                      <CollapsibleContent>
+                        <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-all">
+                          {JSON.stringify(event, null, 2)}
+                        </pre>
+                      </CollapsibleContent>
+                    </Collapsible>
+                  </TableCell>
+                </TableRow>
+              ) : null}
+            </Fragment>
+          ))}
+          {shown.length === 0 ? (
+            <TableRow>
+              <TableCell colSpan={7} className="text-sm text-muted-foreground">
+                {loading ? "Loading logs…" : "No events match this day and filters."}
+              </TableCell>
+            </TableRow>
+          ) : null}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
+export function TelemetrySummaryCards({ cards }: { cards: Array<[string, number]> }) {
+  return (
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      {cards.map(([label, value]) => (
+        <div key={label} className="rounded-lg bg-muted p-3">
+          <div
+            className={`text-xl font-bold ${label === "Errors" && value > 0 ? "text-destructive" : ""}`}
+          >
+            {value}
+          </div>
+          <div className="text-sm text-muted-foreground">{label}</div>
+        </div>
+      ))}
+    </div>
+  );
+}

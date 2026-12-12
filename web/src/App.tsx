@@ -3,6 +3,7 @@ import { DownloadTab } from "@/components/DownloadTab";
 import { McpTab } from "@/components/McpTab";
 import { OverviewTab } from "@/components/OverviewTab";
 import { SettingsTab } from "@/components/SettingsTab";
+import { TelemetryTab } from "@/components/TelemetryTab";
 import { TokenBar } from "@/components/TokenBar";
 import { UploadTab } from "@/components/UploadTab";
 import { Toaster } from "@/components/ui/sonner";
@@ -11,7 +12,7 @@ import { useDashboard } from "@/hooks/useDashboard";
 import { useEffect, useState } from "react";
 
 const TAB_KEY = "tcs_admin_tab";
-const TABS = ["overview", "upload", "download", "api", "mcp", "settings"] as const;
+const TABS = ["overview", "telemetry", "upload", "download", "api", "mcp", "settings"] as const;
 type TabName = (typeof TABS)[number];
 
 function savedTab(): TabName {
@@ -60,6 +61,7 @@ export default function App() {
         <Tabs value={tab} onValueChange={(v) => setTab(v as TabName)}>
           <TabsList className="sticky top-0 z-10 flex w-full justify-start overflow-x-auto">
             <TabsTrigger value="overview">Overview</TabsTrigger>
+            <TabsTrigger value="telemetry">Telemetry</TabsTrigger>
             <TabsTrigger value="upload">Upload</TabsTrigger>
             <TabsTrigger value="download">Download</TabsTrigger>
             <TabsTrigger value="api">API</TabsTrigger>
@@ -73,6 +75,9 @@ export default function App() {
               connected={dash.connected}
               onRefresh={() => void dash.refreshAll()}
             />
+          </TabsContent>
+          <TabsContent value="telemetry">
+            <TelemetryTab token={dash.token} connected={dash.connected} channels={dash.channels} />
           </TabsContent>
           <TabsContent value="upload">
             <UploadTab

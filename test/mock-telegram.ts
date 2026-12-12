@@ -6,14 +6,9 @@
 // No network is used. Tokens, bot ids, and channel ids here are synthetic
 // test fixtures only.
 
-import {
-  type BotChat,
-  type BotFile,
-  type BotMe,
-  type BotMessage,
-  type TelegramApi,
-  TelegramError,
-} from "../src/telegram/client";
+import type { TelegramAttemptObserver } from "../src/telegram/client";
+import { TelegramError } from "../src/telegram/errors";
+import type { BotChat, BotFile, BotMe, BotMessage, TelegramApi } from "../src/telegram/types";
 
 export interface MockBot {
   id: number;
@@ -81,10 +76,46 @@ export class MockTelegramServer {
     this.#deleteFailures.set(botId, { kind, remaining: times });
   }
 
-  clientFor(token: string): TelegramApi {
+  clientFor(
+    token: string,
+    observer?: TelegramAttemptObserver,
+    channelId: string | null = null,
+  ): TelegramApi {
     const server = this;
     const bot = this.#bots.get(token);
-    return {
+    const observe = (
+      method: string,
+      outcome: "ok" | "error",
+      error?: TelegramError,
+      bytes: number | null = null,
+    ) => {
+      observer?.({
+        method,
+        attempt: 0,
+        durationMs: 0,
+        outcome,
+        errorKind: error?.kind ?? null,
+        errorCode: error?.errorCode ?? null,
+        retryAfterSeconds: error?.retryAfterSeconds ?? null,
+        bytes,
+        channelId,
+      });
+    };
+    const wrap = async <T>(
+      method: string,
+      run: () => Promise<T>,
+      bytesOf?: (result: T) => number | null,
+    ): Promise<T> => {
+      try {
+        const result = await run();
+        observe(method, "ok", undefined, bytesOf?.(result) ?? null);
+        return result;
+      } catch (error) {
+        observe(method, "error", error instanceof TelegramError ? error : undefined);
+        throw error;
+      }
+    };
+    const api: TelegramApi = {
       async getMe(): Promise<BotMe> {
         if (!bot) throw new TelegramError("authentication", "Unauthorized", 401);
         return { id: bot.id, is_bot: true, first_name: "Mock Bot", username: bot.username };
@@ -229,6 +260,27 @@ export class MockTelegramServer {
         server.#files.delete(stored.file_id);
         return true;
       },
+    };
+    return {
+      getMe: () => wrap("getMe", () => api.getMe()),
+      getChat: (chatId) => wrap("getChat", () => api.getChat(chatId)),
+      sendDocument: (chatId, bytes, filename) =>
+        wrap(
+          "sendDocument",
+          () => api.sendDocument(chatId, bytes, filename),
+          () => bytes.length,
+        ),
+      getFile: (fileId) => wrap("getFile", () => api.getFile(fileId)),
+      downloadFileBytes: (fileId) =>
+        wrap(
+          "downloadFileBytes",
+          () => api.downloadFileBytes(fileId),
+          (b) => b.length,
+        ),
+      forwardMessage: (chatId, fromChatId, messageId) =>
+        wrap("forwardMessage", () => api.forwardMessage(chatId, fromChatId, messageId)),
+      deleteMessage: (chatId, messageId) =>
+        wrap("deleteMessage", () => api.deleteMessage(chatId, messageId)),
     };
   }
 

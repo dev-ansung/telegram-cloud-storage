@@ -93,7 +93,9 @@ export async function rotateCredential(
   const identity = await findBotIdentityById(ctx.db, channel.bot_identity_id);
   if (!identity) throw new HttpError(404, "not_found", "Bot identity not found");
   // Validate the new token and confirm it is the SAME bot identity.
-  const client = ctx.telegramFactory(newToken, ctx.config.maxConcurrentTelegramOperations);
+  const client = ctx.telegramFactory(newToken, ctx.config.maxConcurrentTelegramOperations, {
+    channelId,
+  });
   const me = await client.getMe();
   if (String(me.id) !== identity.telegram_bot_id) {
     throw new HttpError(

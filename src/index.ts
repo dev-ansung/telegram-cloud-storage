@@ -7,22 +7,45 @@ import { type Env, buildContext } from "./context";
 import { handleRequest } from "./http/router";
 import { processDueCleanupJobs } from "./storage/cleanup-service";
 import { reclaimExpiredUploads } from "./storage/upload-service";
+import { archiveAndPruneTelemetry } from "./telemetry/archive-service";
+import { flushTelemetry } from "./telemetry/db";
 
 export type { Env };
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    return handleRequest(request, env);
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    return handleRequest(request, env, { waitUntil: (p) => ctx.waitUntil(p) });
   },
 
-  /** Cron trigger (§10.2, §8.6): dispatch/retire cleanup work and reclaim
-   *  expired upload sessions. Runs every 5 minutes (wrangler.jsonc). */
+  /** Cron trigger (§10.2, §8.6, §17): cleanup work, expired upload
+   *  reclaim, and telemetry cold archive/prune. Every 5 minutes. */
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
     const appCtx = await buildContext(env);
     ctx.waitUntil(
       (async () => {
-        await processDueCleanupJobs(appCtx);
-        await reclaimExpiredUploads(appCtx);
+        const started = Date.now();
+        try {
+          await processDueCleanupJobs(appCtx);
+          await reclaimExpiredUploads(appCtx);
+          await archiveAndPruneTelemetry(appCtx);
+          appCtx.telemetry.record({
+            category: "system",
+            name: "cron",
+            outcome: "ok",
+            durationMs: Date.now() - started,
+          });
+        } catch (error) {
+          appCtx.telemetry.record({
+            category: "system",
+            name: "cron",
+            outcome: "error",
+            durationMs: Date.now() - started,
+            errorCode: error instanceof Error ? error.name : "cron_failed",
+          });
+          throw error;
+        } finally {
+          await flushTelemetry(appCtx.rawDb, appCtx.telemetry);
+        }
       })(),
     );
   },

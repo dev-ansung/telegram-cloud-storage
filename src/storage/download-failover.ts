@@ -62,7 +62,9 @@ async function fetchViaOwnBot(ctx: AppContext, chunk: FileChunkRow): Promise<Uin
   } catch {
     throw new TelegramError("invalid_resource", "Chunk credential is unavailable");
   }
-  const client = ctx.telegramFactory(token, ctx.config.maxConcurrentTelegramOperations);
+  const client = ctx.telegramFactory(token, ctx.config.maxConcurrentTelegramOperations, {
+    channelId: chunk.storage_channel_id,
+  });
   let transientRetries = 0;
   for (;;) {
     try {

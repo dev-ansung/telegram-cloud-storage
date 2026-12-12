@@ -201,6 +201,7 @@ Disconnect or on a 401. No token is embedded in the page.
 | Tab | What it does |
 |---|---|
 | Overview | Live stats: files, bytes, bots, cleanup queue |
+| Telemetry | Local operational + audit logs by UTC day: summary, filters, request timeline |
 | Upload | Browser uploader; resumable if interrupted |
 | Download | File list with search/sort, Open / Download / Copy signed link / Delete |
 | API | The REST contract, in-page |
@@ -247,14 +248,18 @@ Other endpoints:
 | `DELETE` | `/api/files/{id}` | Logical delete + cleanup job |
 | `GET` | `/api/cleanup-jobs/{id}` | Cleanup status |
 | `GET` | `/api/stats` | File/bot/cleanup statistics |
-| `GET` | `/api/channels` | List bots (destinations) |
+| `GET` | `/api/telemetry/events?day=YYYY-MM-DD` | Telemetry events for one UTC day (`stats:read`) |
+| `GET` | `/api/telemetry/summary?day=YYYY-MM-DD` | Telemetry summary for one UTC day (`stats:read`) |
+| `GET` | `/api/telemetry/archives` | Telemetry archive index (`stats:read`) |
+| `GET` | `/api/telemetry/archives/{day}/download` | Decrypted telemetry log, JSONL (`stats:read`) |
+| `GET` | `/api/channels` | List bots |
 | `POST` | `/api/channels` | Add a bot + channel (name optional) |
-| `GET` | `/api/channels/{id}` | One destination |
+| `GET` | `/api/channels/{id}` | One bot |
 | `GET` | `/api/channels/{id}/health` | Is the bot reachable right now? |
 | `PATCH` | `/api/channels/{id}` | Rename, change chat ID, priority, enabled |
 | `POST` | `/api/channels/{id}/credentials` | Rotate bot token (new credential version) |
 | `POST` | `/api/channels/{id}/credentials/{credential_id}/retire` | Retire an old credential version |
-| `DELETE` | `/api/channels/{id}` | Disable a destination (history preserved) |
+| `DELETE` | `/api/channels/{id}` | Disable a bot (history preserved) |
 
 Download notes: playable types (video, audio, image, PDF, text)
 are served inline so a signed link plays in the browser;
@@ -266,6 +271,31 @@ best-effort, reported per chunk by the cleanup job.
 Never put bot tokens, bearer tokens, signed URLs, or Telegram file
 URLs in logs or public messages. Signed URLs are bearer
 credentials with a short lifetime.
+
+## Telemetry
+
+Local operational + audit telemetry only — no product analytics, no
+phone-home. Every HTTP request, every Telegram Bot API attempt
+(including retries and file downloads), and every database call is
+recorded as one uniform event (route template / method / SQL
+fingerprint, outcome, duration, actor/bot/resource IDs, byte counts).
+Secrets, authorization headers, query strings, bodies, database
+parameter values, filenames, chat IDs, signed URLs, and Telegram
+file IDs are never stored. Audit is a filter over authenticated
+mutating API events, not a separate log.
+
+Today and yesterday (UTC) stay hot in D1. Older days are archived by
+cron to an encrypted regular file
+(`telemetry-YYYY-MM-DD.jsonl.gz.enc`, AES-256-GCM with a
+domain-separated subkey of `MASTER_ENCRYPTION_KEY`) stored through
+the normal upload path — visible and counted like any file, but a
+normal download only ever exposes ciphertext. Picking an older day
+in the Telemetry tab loads and decrypts it in the Worker on demand;
+there is no decrypted cache and no signed URL for decrypted logs.
+Hot rows are deleted only after the archive manifest is confirmed,
+so an archive failure keeps the rows. Losing
+`MASTER_ENCRYPTION_KEY`, deleting an archive file, or losing every
+bot makes that day's logs unreadable. Full design: TECHNICAL.md §17.
 
 ## MCP (Phase 3, not live)
 
@@ -295,8 +325,8 @@ Optional vars, with defaults: `CHUNK_SIZE` (16777216),
 `MAX_FILE_SIZE` (10737418240, 10 GiB), `UPLOAD_TTL_SECONDS` (3600),
 `DOWNLOAD_TTL_SECONDS` (900), `MAX_CONCURRENT_TELEGRAM_OPERATIONS`
 (2), `MAX_PART_RETRIES` (3), `CLEANUP_BATCH_SIZE` (25). A cron
-trigger (`*/5 * * * *`) reclaims expired sessions and runs cleanup
-(TECHNICAL.md §16).
+trigger (`*/5 * * * *`) reclaims expired sessions, runs cleanup,
+and archives/prunes telemetry (TECHNICAL.md §16–§17).
 
 Chunk size caution: 16 MiB fits the hosted Bot API's upload and
 download limits with headroom. Do not raise it based on the upload
@@ -334,7 +364,8 @@ npm run check            # the gate: Biome lint + typecheck + web freshness + te
   and durability. This is not a substitute for real object storage
   or backups.
 - **Not production-ready.** No load testing, no operational
-  runbooks, no monitoring/alerting story yet (TECHNICAL.md §18.4).
+  runbooks, and no alerting yet (TECHNICAL.md §18.4). Local
+  telemetry exists (§17) but nothing pages you.
 - **MCP not implemented** (Phase 3); use REST or the dashboard.
 
 ## Documentation
