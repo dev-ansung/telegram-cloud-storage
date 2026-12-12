@@ -26,7 +26,6 @@ export function AddBotDialog({ open, onOpenChange, token, onSaved }: AddBotDialo
   const [name, setName] = useState("");
   const [chatId, setChatId] = useState("");
   const [botToken, setBotToken] = useState("");
-  const [priority, setPriority] = useState("100");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -34,7 +33,6 @@ export function AddBotDialog({ open, onOpenChange, token, onSaved }: AddBotDialo
     setName("");
     setChatId("");
     setBotToken("");
-    setPriority("100");
     setError(null);
   };
 
@@ -54,17 +52,16 @@ export function AddBotDialog({ open, onOpenChange, token, onSaved }: AddBotDialo
       );
       return;
     }
-    const pri = Number.parseInt(priority, 10);
-    const finalPriority = !pri || pri < 1 || pri > 1000 ? 100 : pri;
     setSaving(true);
     try {
+      // No priority sent: the server defaults a new bot to 100. Priority
+      // is edited inline in the Load balancing legend instead.
       await api(token, "/api/channels", {
         method: "POST",
         body: {
           name: name.trim() || undefined,
           chat_id: cleanChatId,
           bot_token: cleanTokenValue,
-          priority: finalPriority,
         },
       });
       toast.success("Bot added");
@@ -131,16 +128,6 @@ export function AddBotDialog({ open, onOpenChange, token, onSaved }: AddBotDialo
               spellCheck={false}
               value={botToken}
               onChange={(e) => setBotToken(e.target.value)}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="chPriority">Priority (1–1000, default 100)</Label>
-            <Input
-              id="chPriority"
-              inputMode="numeric"
-              autoComplete="off"
-              value={priority}
-              onChange={(e) => setPriority(e.target.value)}
             />
           </div>
           {error ? (

@@ -25,9 +25,8 @@ interface EditBotDialogProps {
 }
 
 /** Validate the edit form; returns an error message or null when valid. */
-function validateEdit(name: string, chatId: string, priority: number): string | null {
+function validateEdit(name: string, chatId: string): string | null {
   if (!name || !chatId) return "Name and channel chat ID are required.";
-  if (!priority || priority < 1 || priority > 1000) return "Priority must be 1-1000.";
   if (looksLikeInternalId(chatId)) {
     return "That looks like an internal ID (ch_…), not a Telegram channel ID. Use the Telegram channel ID (e.g. -100…).";
   }
@@ -37,7 +36,6 @@ function validateEdit(name: string, chatId: string, priority: number): string | 
 export function EditBotDialog({ channel, onOpenChange, token, onSaved }: EditBotDialogProps) {
   const [name, setName] = useState("");
   const [chatId, setChatId] = useState("");
-  const [priority, setPriority] = useState("100");
   const [enabled, setEnabled] = useState(true);
   const [newToken, setNewToken] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +46,6 @@ export function EditBotDialog({ channel, onOpenChange, token, onSaved }: EditBot
     if (channel) {
       setName(channel.name ?? "");
       setChatId(channel.chat_id ?? "");
-      setPriority(String(channel.priority || 100));
       setEnabled(Boolean(channel.enabled));
       setNewToken("");
       setError(null);
@@ -60,18 +57,18 @@ export function EditBotDialog({ channel, onOpenChange, token, onSaved }: EditBot
     setError(null);
     const cleanName = name.trim();
     const cleanChatId = chatId.trim();
-    const pri = Number.parseInt(priority, 10);
     const cleanNewToken = cleanBotToken(newToken);
-    const validationError = validateEdit(cleanName, cleanChatId, pri);
+    const validationError = validateEdit(cleanName, cleanChatId);
     if (validationError) {
       setError(validationError);
       return;
     }
     setSaving(true);
     try {
+      // No priority sent: it is edited inline in the Load balancing legend.
       await api(token, `/api/channels/${encodeURIComponent(channel.id)}`, {
         method: "PATCH",
-        body: { name: cleanName, chat_id: cleanChatId, priority: pri, enabled },
+        body: { name: cleanName, chat_id: cleanChatId, enabled },
       });
       if (cleanNewToken) {
         await api(token, `/api/channels/${encodeURIComponent(channel.id)}/credentials`, {
@@ -119,16 +116,6 @@ export function EditBotDialog({ channel, onOpenChange, token, onSaved }: EditBot
             <p className="text-sm text-muted-foreground">
               The ch_… value in the list is the Worker&apos;s internal ID, not the channel ID.
             </p>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="edPriority">Priority (1–1000)</Label>
-            <Input
-              id="edPriority"
-              inputMode="numeric"
-              autoComplete="off"
-              value={priority}
-              onChange={(e) => setPriority(e.target.value)}
-            />
           </div>
           <div className="flex items-center gap-2">
             <Checkbox

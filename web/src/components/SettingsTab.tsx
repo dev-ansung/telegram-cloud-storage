@@ -49,8 +49,6 @@ export function SettingsTab({
   const [jobOut, setJobOut] = useState<string | null>(null);
   const [jobError, setJobError] = useState<string | null>(null);
 
-  const totalPriority = channels.reduce((sum, c) => sum + (c.priority || 0), 0);
-
   const lookupJob = async () => {
     setJobError(null);
     const id = jobId.trim();
@@ -183,7 +181,7 @@ export function SettingsTab({
           {channels.length === 0 ? (
             <p className="text-sm text-muted-foreground">No channels yet.</p>
           ) : (
-            <LoadBalancingChart channels={channels} totalPriority={totalPriority} />
+            <LoadBalancingChart channels={channels} token={token} onPrioritySaved={onPoolChanged} />
           )}
           <p className="text-sm text-muted-foreground">
             Per-bot files / chunks / bytes are not exposed by the API, so the actual stored
