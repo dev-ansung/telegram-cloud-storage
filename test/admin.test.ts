@@ -94,6 +94,19 @@ describe("admin dashboard (GET / and /admin)", () => {
       expect(res.text).not.toContain("playerOverlay");
       // The Download action forces an attachment with ?download=1.
       expect(res.text).toContain("&download=1");
+      // Download tab is a sortable file table (2026-12-11): columns Name
+      // (file-type icon + filename), Type, Size, Uploaded — no Owner
+      // column (the system records no uploader) and no Chunks column.
+      // Sorting is client-side over the loaded files only. The sort
+      // buttons carry aria-labels "Sort by …" with the label filled in
+      // at runtime, so only the shared "Sort by " prefix is assertable.
+      expect(res.text).toContain("Uploaded");
+      expect(res.text).toContain("Sort by ");
+      expect(res.text).not.toContain("Chunks");
+      // No "Owner" assertion: the string occurs once inside Radix's
+      // `ownerDocument` helper in the bundled library code, so a global
+      // not.toContain("Owner") would always fail; the Type column comes
+      // from the file's own mime type, not an uploader.
       // Simplified upload flow (2026-12-11): one action — drop or pick
       // a file and it uploads. The channel picker and failover live in
       // a collapsed "Advanced" section; session lookup lives in a

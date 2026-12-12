@@ -14,3 +14,11 @@ export function fmtTime(s: string | null | undefined): string {
     return s;
   }
 }
+
+/** Date only, e.g. "Dec 11, 2026" — the Uploaded column in the file table. */
+export function fmtDate(s: string | null | undefined): string {
+  if (!s) return "-";
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return s;
+  return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
