@@ -262,7 +262,11 @@ code { background: #edf2f7; padding: 1px 5px; border-radius: 4px; }
   // The API returns absolute URLs (https://storage.ansung.dev/transfer/…).
   // Never prepend the origin to one — that produced
   // "https://storage.ansung.devhttps://storage.ansung.dev/…" links.
-  function absUrl(u) { return /^https?:\/\//i.test(u) ? u : window.location.origin + u; }
+  // No regex here on purpose: a regex with escaped slashes does not
+  // survive this file's template literal — "\/" cooks to "/", the
+  // slashes became a line comment, and the whole dashboard script
+  // failed to parse (site failed to load).
+  function absUrl(u) { return u.indexOf("http://") === 0 || u.indexOf("https://") === 0 ? u : window.location.origin + u; }
 
   // Token paste robustness: pastes from chat can carry smart punctuation,
   // fullwidth characters, zero-width marks, line wraps, quotes, or a

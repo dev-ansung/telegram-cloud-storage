@@ -1,3 +1,4 @@
+import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 import type { Env } from "../src/context";
 import { insertBotIdentity, insertStorageChannel } from "../src/db/repositories";
@@ -97,6 +98,16 @@ describe("admin dashboard (GET / and /admin)", () => {
       expect(res.text).not.toContain('id="playerVideo"');
       // The Download button forces an attachment with ?download=1.
       expect(res.text).toContain('"&download=1"');
+      // Regression test for the 2026-12-11 site outage: the dashboard's
+      // inline script must actually parse. Biome only lints the TS
+      // template literal as a string, so a broken regex escape inside it
+      // ("/^https?:\\/\\//i" cooked to "/^https?:///i", whose "//"
+      // commented out the rest of the line and left the IIFE unclosed)
+      // passed `npm run check` and shipped a dead page. Parsing the
+      // rendered script here makes that impossible to miss again.
+      const script = res.text.match(/<script>([\s\S]*?)<\/script>/);
+      expect(script).not.toBeNull();
+      expect(() => new vm.Script(script?.[1] ?? "")).not.toThrow();
       // Signed URLs are absolute (the API returns the full origin), so
       // the player and Copy-signed-link must use them as-is: prepending
       // the origin again produced a doubled
