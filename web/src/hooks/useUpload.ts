@@ -7,7 +7,7 @@ export const CHUNK_SIZE = 16_777_216;
 export interface UploadState {
   running: boolean;
   progress: number;
-  status: string;
+  done: boolean;
   error: string | null;
 }
 
@@ -15,10 +15,15 @@ interface Runner {
   state: UploadState;
   start: (file: File, channel: string | undefined, allowFailover: boolean) => Promise<void>;
   cancel: () => void;
+  reset: () => void;
 }
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+function freshState(): UploadState {
+  return { running: false, progress: 0, done: false, error: null };
 }
 
 /** PUT every 16 MiB part in order, reporting progress as it goes. */
@@ -54,14 +59,13 @@ async function uploadParts(
 
 /** Chunked browser upload: 16 MiB parts via signed transfer URLs. */
 export function useUpload(token: string, onComplete: () => Promise<void>): Runner {
-  const [state, setState] = useState<UploadState>({
-    running: false,
-    progress: 0,
-    status: "",
-    error: null,
-  });
+  const [state, setState] = useState<UploadState>(freshState);
   const abortRef = useRef<AbortController | null>(null);
   const uploadIdRef = useRef<string | null>(null);
+
+  const reset = useCallback(() => {
+    setState(freshState());
+  }, []);
 
   const cancel = useCallback(() => {
     abortRef.current?.abort();
@@ -73,18 +77,18 @@ export function useUpload(token: string, onComplete: () => Promise<void>): Runne
         // Best effort: the session expires on its own.
       });
     }
-    setState((prev) => ({ ...prev, status: "Upload cancelled." }));
+    setState(freshState());
   }, [token]);
 
   const start = useCallback(
     async (file: File, channel: string | undefined, allowFailover: boolean) => {
       if (!token) {
-        setState({ running: false, progress: 0, status: "", error: "Connect above first." });
+        setState({ ...freshState(), error: "Connect above first." });
         return;
       }
       const abort = new AbortController();
       abortRef.current = abort;
-      setState({ running: true, progress: 0, status: "", error: null });
+      setState({ ...freshState(), running: true });
       try {
         const created = await api<CreateUploadResponse>(token, "/api/uploads", {
           method: "POST",
@@ -102,25 +106,18 @@ export function useUpload(token: string, onComplete: () => Promise<void>): Runne
         if (!cap) throw new Error("Upload session did not return a transfer capability.");
         await uploadParts(file, created, cap, abort, (donePart, total) => {
           const pct = Math.round((donePart / total) * 100);
-          setState((prev) => ({
-            ...prev,
-            progress: pct,
-            status: `Part ${donePart} of ${total} uploaded (${pct}%).`,
-          }));
+          setState((prev) => ({ ...prev, progress: pct }));
         });
-        const done = await api<CompleteUploadResponse>(
+        await api<CompleteUploadResponse>(
           token,
           `/api/uploads/${encodeURIComponent(created.upload_id)}/complete`,
           { method: "POST", body: {} },
         );
-        setState((prev) => ({
-          ...prev,
-          status: `Upload complete. File ID: ${done.file_id} (${done.size_bytes} bytes, ${done.chunk_count} chunks).`,
-        }));
+        setState((prev) => ({ ...prev, done: true, progress: 100 }));
         await onComplete();
       } catch (e) {
         if (abort.signal.aborted) {
-          setState((prev) => ({ ...prev, status: "Upload cancelled." }));
+          setState(freshState());
         } else {
           setState((prev) => ({ ...prev, error: errorText(e) }));
         }
@@ -131,5 +128,5 @@ export function useUpload(token: string, onComplete: () => Promise<void>): Runne
     [token, onComplete],
   );
 
-  return { state, start, cancel };
+  return { state, start, cancel, reset };
 }

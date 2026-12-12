@@ -84,6 +84,7 @@ export default function App() {
                 await dash.loadFiles();
                 await dash.loadStats();
               }}
+              onViewDownload={() => setTab("download")}
             />
           </TabsContent>
           <TabsContent value="download">

@@ -94,6 +94,22 @@ describe("admin dashboard (GET / and /admin)", () => {
       expect(res.text).not.toContain("playerOverlay");
       // The Download action forces an attachment with ?download=1.
       expect(res.text).toContain("&download=1");
+      // Simplified upload flow (2026-12-11): one action — drop or pick
+      // a file and it uploads. The channel picker and failover live in
+      // a collapsed "Advanced" section; session lookup lives in a
+      // collapsed "Interrupted uploads" section. Both are native
+      // <details> elements with no open attribute, so browsers render
+      // them collapsed; the served-HTML test can only assert the
+      // sections exist and the old prominent copy is gone.
+      expect(res.text).toContain("Drop a file here, or click to pick one");
+      expect(res.text).toContain("Interrupted uploads");
+      expect(res.text).toContain("Advanced");
+      expect(res.text).toContain("View in Download");
+      // The old prominent lookup card and main-flow internals are gone:
+      // no upload IDs or part numbers in the happy path.
+      expect(res.text).not.toContain("Look up an upload session");
+      expect(res.text).not.toContain("File ID:");
+      expect(res.text).not.toContain(" uploaded (");
       // Regression test for the 2026-12-11 site outage: the served
       // inline script must actually parse. The old dashboard embedded
       // its JS in a TS template literal, which Biome only lints as a
