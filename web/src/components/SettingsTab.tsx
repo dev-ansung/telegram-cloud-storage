@@ -1,5 +1,6 @@
 import { AddBotDialog } from "@/components/AddBotDialog";
 import { EditBotDialog } from "@/components/EditBotDialog";
+import { LoadBalancingChart } from "@/components/LoadBalancingChart";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -176,44 +177,19 @@ export function SettingsTab({
         </CardHeader>
         <CardContent className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            Placement weights come from bot priority: weight = priority ÷ total priority. Per-bot
-            files / chunks / bytes, hash candidate order, and failover events are not exposed by the
-            API, so they are shown as not available instead of invented.
+            New uploads are placed by bot priority — each slice is that bot&apos;s share of new
+            uploads.
           </p>
           {channels.length === 0 ? (
             <p className="text-sm text-muted-foreground">No channels yet.</p>
           ) : (
-            <div className="overflow-x-auto rounded-md border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Bot</TableHead>
-                    <TableHead>Priority</TableHead>
-                    <TableHead>Weight</TableHead>
-                    <TableHead>Files / chunks / bytes</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {channels.map((c) => (
-                    <TableRow key={c.id}>
-                      <TableCell>
-                        {c.name} (@{c.bot_username ?? "?"})
-                      </TableCell>
-                      <TableCell>{c.priority}</TableCell>
-                      <TableCell>
-                        {totalPriority
-                          ? `${Math.round(((c.priority || 0) / totalPriority) * 100)}%`
-                          : "0%"}
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="secondary">Not available</Badge>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+            <LoadBalancingChart channels={channels} totalPriority={totalPriority} />
           )}
+          <p className="text-sm text-muted-foreground">
+            Per-bot files / chunks / bytes are not exposed by the API, so the actual stored
+            distribution is not available — this chart shows placement weight, not where files ended
+            up.
+          </p>
         </CardContent>
       </Card>
 

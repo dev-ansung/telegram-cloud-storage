@@ -103,6 +103,20 @@ describe("admin dashboard (GET / and /admin)", () => {
       expect(res.text).toContain("Uploaded");
       expect(res.text).toContain("Sort by ");
       expect(res.text).not.toContain("Chunks");
+      // Load balancing is a real shadcn pie chart (2026-12-11): one
+      // slice per bot, sized by placement weight (priority ÷ total
+      // priority), labelled with the bot's share. The old
+      // Bot/Priority/Weight/Files table is gone; priority and share
+      // show in the legend list under the chart, and the note is
+      // explicit that the chart shows placement weight — where the
+      // next upload goes — not the actual stored distribution, which
+      // the API does not expose per bot.
+      expect(res.text).toContain("Load balancing");
+      expect(res.text).toContain("share of new uploads");
+      expect(res.text).toContain("priority ");
+      expect(res.text).toContain("placement weight, not where files");
+      expect(res.text).not.toContain("Files / chunks / bytes");
+      expect(res.text).not.toContain("Not available");
       // No "Owner" assertion: the string occurs once inside Radix's
       // `ownerDocument` helper in the bundled library code, so a global
       // not.toContain("Owner") would always fail; the Type column comes

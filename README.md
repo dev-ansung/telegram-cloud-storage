@@ -354,8 +354,9 @@ time. `npm run check` fails if that committed file is stale relative
 to `web/` (`scripts/check-web-fresh.mjs` rebuilds and compares), so
 always run `npm run build:web` after changing the dashboard and
 commit the regenerated file with the change. The built HTML is about
-436 KB (about 131 KB gzipped); the whole Worker bundle stays well
-under the 1 MB compressed script limit.
+850 KB (about 252 KB gzipped, most of it Recharts for the
+load-balancing pie chart); the whole Worker bundle stays well under
+the 1 MB compressed script limit.
 
 The page itself is unauthenticated HTML. The admin API token is
 entered by the operator in the page, stored only in the browser's
