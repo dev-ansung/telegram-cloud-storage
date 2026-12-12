@@ -1,13 +1,15 @@
 {
   // Template for self-hosting. Replace YOUR_DATABASE_ID with the ID of a
-  // D1 database created for this project (see README.md). The public
-  // repo must never contain a real database ID, secret, or bot token.
+  // D1 database created for this project, and storage.example.com with
+  // your own hostname (or delete the routes block to use the default
+  // *.workers.dev subdomain). See README.md. The public repo must never
+  // contain a real database ID, secret, or bot token.
   "name": "telegram-cloud-storage",
   "main": "src/index.ts",
   "compatibility_date": "2025-12-01",
   "routes": [
     {
-      "pattern": "storage.ansung.dev",
+      "pattern": "storage.example.com",
       "custom_domain": true
     }
   ],

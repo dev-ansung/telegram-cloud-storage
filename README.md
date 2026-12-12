@@ -1,629 +1,352 @@
-> **Implementation status — Phase 1 done:** The core Worker is implemented: config validation, scoped API tokens, HMAC-signed transfer capabilities, AES-256-GCM credential envelope, D1 repositories, chunk striping across the bot pool (weighted round-robin placement, persisted per-part assignment snapshots, transparent mid-upload re-placement on bot failure), credential rotation/retirement, a typed Telegram Bot API client (classified errors, `retry_after`, bounded retries), resumable chunked uploads (idempotent parts, completion, cancel/expire), streaming downloads with single-range support, per-chunk SHA-256 verification, and sibling-bot forward-retrieval failover when a chunk's bot is down, file listing/metadata/logical deletion, and durable cleanup jobs run by the cron trigger — all behind the REST route matrix in TECHNICAL.md §11.1. It is still **not production-ready**: the §18.4 release gates are not all met (live end-to-end verification against a real Telegram channel and Cloudflare deployment is done — real multi-part striped uploads, hash-verified downloads, Range reads, and delete/cleanup — but there is no load testing and no operational runbooks yet), and the MCP endpoint is Phase 3 (`src/mcp/*` are still stubs). License: MIT (see [LICENSE](./LICENSE)).
-
 # Telegram Cloud Storage
 
-A Telegram-backed file storage service for applications and AI agents.
-It runs on **Cloudflare Workers**, stores metadata in **Cloudflare D1**,
-and uses the **Telegram Bot API** as its only file-content backend.
+Self-hosted file storage that uses Telegram as its only file-content
+backend. A **Cloudflare Worker** serves the API and an admin
+dashboard, **Cloudflare D1** stores metadata, and a pool of
+**Telegram bots** stores the file bytes as document messages in a
+private channel. No R2, S3, MTProto, or Telegram user sessions.
 
-It provides a small REST API and a remote **Model Context Protocol
-(MCP)** endpoint over the same application services. Files are split
-into bounded chunks, uploaded to a configurable pool of Telegram bots
-and private channels, and reconstructed on demand. Upload sessions are
-resumable; downloads support streaming and HTTP byte ranges.
+Files are split into 16 MiB chunks and **striped across the bot
+pool**, so upload speed scales with the number of bots. Uploads are
+resumable, downloads stream with HTTP Range support, and a dead bot
+does not block your files while another pool bot survives.
 
-> **Project status:** Architecture and API contract. This repository is
-> not production-ready until the implementation, migrations, tests,
-> deployment checks, and operational procedures described in
-> [`TECHNICAL.md`](./TECHNICAL.md) are complete. Telegram and Cloudflare
-> limits must be verified against the actual deployment before enabling
-> production traffic.
+The full implementation contract is in
+[`TECHNICAL.md`](./TECHNICAL.md). This README is the front door:
+what it is, how to run your own instance, and where details live.
 
-## Highlights
+## Status
 
--   **Telegram-only content storage.** No MTProto, Telegram user
-    sessions, R2, S3, or other object-storage backend.
--   **Multi-bot storage pool.** Each storage destination pairs a
-    Telegram bot identity with a private channel.
--   **Chunk striping.** An upload's chunks are striped across the
-    enabled bots by weighted round-robin (`priority` is the weight),
-    with the per-part assignment persisted as the session's routing
-    snapshot. Clients send one part in flight per bot, so parallelism
-    comes from the pool size — never from concurrent parts to one bot.
-    Callers may explicitly pin a destination instead.
--   **Mid-upload re-placement.** When a bot hard-fails mid-upload, its
-    unlanded chunks are re-placed onto the remaining healthy bots and
-    the part retries inside the same request, without rewriting the
-    origin of chunks already stored.
--   **Immutable chunk provenance.** Every chunk records its destination
-    and credential version, so downloads and cleanup use the original
-    Telegram identity.
--   **Resumable chunk uploads.** Upload status reports accepted and
-    missing parts. Retries are idempotent when the bytes match.
--   **Streaming downloads.** Files are reconstructed from Telegram
-    chunks without buffering the complete file in memory. If a
-    chunk's bot hard-fails at download time, a sibling bot in the
-    same channel retrieves the chunk by forwarding its message
-    (forward-retrieval failover, TECHNICAL.md §9.4), so one dead bot
-    does not block a striped file as long as one sibling survives.
--   **HTTP Range support.** Single byte ranges are served from only the
-    intersecting chunks.
--   **Asynchronous cleanup.** Logical deletion is immediate; Telegram
-    message cleanup is processed as a retryable background job.
--   **REST and MCP.** Both interfaces call the same application services
-    and enforce scoped authorization.
--   **Runtime credential management.** Bot credentials can be added,
-    rotated, disabled, and retired without redeploying Worker secrets.
+- **Phase 1 is implemented and live-verified** end to end against a
+  real Telegram channel and Cloudflare deployment.
+- **Not production-ready.** No load testing, no operational
+  runbooks yet (release gates: TECHNICAL.md §18.4).
+- **MCP is Phase 3 and not live.** `/mcp` returns `501` today
+  (contract: TECHNICAL.md §15). License: MIT.
 
-## Architecture
+## How it works
 
-``` text
-                    Applications / AI agents
-                              |
-                   +----------+----------+
-                   |                     |
-                REST API             MCP endpoint
-                   |                     |
-                   +----------+----------+
-                              |
-                    Shared application layer
-       +----------------------+----------------------+
-       |                      |                      |
-   Upload service        File service          Pool service
-   Download service      Cleanup service       Credential service
-       |                      |                      |
-       +----------------------+----------------------+
-                              |
-                       Cloudflare D1
-        metadata · upload sessions · chunk origins · jobs
-                              |
-                      Telegram pool adapter
-                              |
-             +----------------+----------------+
-             |                |                |
-           Bot A            Bot B            Bot C
-             |                |                |
-         Channel A        Channel B        Channel C
-```
-
-### Responsibilities
-
-  -----------------------------------------------------------------------
-  Component                           Responsibility
-  ----------------------------------- -----------------------------------
-  Cloudflare Worker                   REST routes, MCP transport, signed
-                                      transfer routes, streaming
-
-  Cloudflare D1                       File metadata, upload state,
-                                      immutable chunk references,
-                                      credentials, API-token hashes,
-                                      cleanup jobs
-
-  Telegram Bot API                    Stores and serves document chunks
-
-  Worker Cron Trigger                 Reclaims expired sessions and
-                                      dispatches/retries cleanup work
-
-  Optional Cloudflare Queues          May be added as a delivery
-                                      mechanism for cleanup jobs; D1
-                                      remains the durable job source of
-                                      truth
-  -----------------------------------------------------------------------
-
-The system deliberately separates the public interfaces from application
-services. REST handlers and MCP tools must not contain independent
-storage, routing, or credential logic.
-
-## Storage model
-
-A file is represented by metadata plus an ordered set of Telegram
-document messages.
+- **Chunks.** A file is split into 16 MiB chunks
+  (`16,777,216` bytes). Each chunk is one Telegram document message.
+  D1 records which bot posted it, in which channel, with which
+  credential version — that record is never rewritten.
+- **Striping.** At upload creation, chunks are assigned to the
+  enabled bots by weighted round-robin. Each bot's `priority`
+  (default 100) is its weight: priority 200 gets twice the chunks
+  of priority 100. The assignment is persisted with the session.
+- **One part in flight per bot.** Clients send each bot's parts one
+  at a time. Parallelism comes only from having more bots, never
+  from concurrent parts to a single bot — that keeps each bot
+  comfortably inside Telegram's rate limits.
+- **Resumable uploads.** Upload status reports which parts are
+  accepted and which are missing. Re-sending a part with identical
+  bytes is a no-op; different bytes for the same part conflict.
+  Sessions expire after 1 hour by default.
+- **Bot failure mid-upload.** If a bot hard-fails (dead token,
+  kicked, permission lost), its unlanded chunks are re-placed onto
+  the remaining healthy bots and the part retries inside the same
+  request. The client sees one slow part, not an error.
+- **Streaming downloads.** Chunks are fetched in order, each from
+  its own bot, SHA-256-verified before being sent, and streamed —
+  the whole file is never buffered. A single HTTP `Range` fetches
+  only the chunks it intersects, so video seeking works.
+- **Bot failure at download.** Telegram `file_id`s are per-bot, so a
+  sibling bot cannot fetch a dead bot's chunk directly. Instead it
+  forwards the chunk's message inside the channel, receives a fresh
+  `file_id` valid for itself, and downloads that
+  (TECHNICAL.md §9.4). One surviving bot can read every file.
+- **Deletion.** Deleting a file hides it immediately and queues a
+  background cleanup job that deletes the Telegram messages.
+  Physical deletion needs the bots to have delete permission in the
+  channel; without it, cleanup cannot remove the messages.
+- **Auth.** Management endpoints require a scoped bearer token
+  (stored only as a SHA-256 hash). File bytes move through
+  short-lived HMAC-signed transfer URLs. Bot tokens are encrypted
+  in D1 with AES-256-GCM and managed at runtime, no redeploy.
 
 ``` text
-archive.tar (100 MiB; 16 MiB chunks)
-  |
-  +-- part 0 -> Bot A / Channel A / credential version 3
-  +-- part 1 -> Bot A / Channel A / credential version 3
-  +-- part 2 -> Bot B / Channel B / credential version 1  <- striped
-  +-- part 3 -> Bot B / Channel B / credential version 1
-  ...
-  |
-  +-- file metadata and immutable chunk map -> D1
+Applications / dashboard
+          |
+   Cloudflare Worker ---- Cloudflare D1 (metadata, sessions, jobs)
+          |
+   Telegram Bot API
+     |         |         |
+   Bot A     Bot B     Bot C      <- all admins of one private channel
+     \         |         /
+      chunk messages (16 MiB each)
 ```
 
-The normal path stripes an upload's chunks across the enabled bots.
-If a bot fails mid-upload, its unlanded chunks are re-placed onto the
-remaining bots; already accepted chunks remain where they are. Each
-chunk's recorded origin is authoritative for reads and deletion.
-There is no replication, but a dead bot no longer blocks downloads:
-Telegram `file_id`s are per-bot, yet any admin bot can forward a
-channel message by ID and receive a fresh `file_id` valid for
-itself, so a surviving sibling bot in the same channel can retrieve
-a dead bot's chunks at download time (§9.4). The forwarded copy is
-deleted best-effort; without delete permission it stays visible in
-the channel. At least one sibling bot must survive and remain an
-admin of the channel.
+A **destination** is one bot paired with the channel. All pool bots
+are admins of the *same* private channel — that shared channel is
+what lets a surviving bot retrieve a dead bot's chunks.
 
-Telegram is not a conventional object-storage service. This design
-depends on Bot API behavior, channel permissions, file-size limits, rate
-limits, and the continued availability of the bot and channel that own
-each message. Keep independent backups of irreplaceable data.
+Telegram is not object storage: Bot API limits, channel
+permissions, and the bots/channel continuing to exist all bound
+this design. Keep independent backups of irreplaceable data.
 
-## Telegram setup
+## Quick start
 
-1.  Create one or more bots with [@BotFather](https://t.me/BotFather).
-2.  Create a private Telegram channel for each storage destination.
-3.  Add the corresponding bot as a channel administrator with permission
-    to post messages. Grant deletion permission if physical cleanup is
-    required.
-4.  Obtain the channel's `chat_id` using a trusted setup procedure.
-5.  Add each bot/channel pair through the authenticated
-    channel-management API or MCP tool.
-6.  Verify the bot identity and channel access before enabling the
-    destination for placement.
+You need a Telegram account, a Cloudflare account, and Node.js.
+All values below are examples — substitute your own.
 
-A destination is a **bot identity + channel** pair. The implementation
-must not assume that rotating a token preserves access to messages
-created by the previous bot.
+### 1. Create the bots and channel (Telegram)
 
-## Limits and chunk sizing
+1. Create one or more bots with [@BotFather](https://t.me/BotFather)
+   (`/newbot`). Save each bot token; you will paste it into the
+   dashboard later. More bots = faster uploads.
+2. Create **one private channel** to hold the chunk messages.
+3. Add every bot as an administrator of that channel, with
+   permission to post messages. Grant **delete messages**
+   permission too, or physical cleanup (and removal of forwarded
+   failover copies) will not work.
+4. Note the channel's numeric `chat_id` (looks like
+   `-1001234567890`). One way: forward any message from the channel
+   to a chat-ID helper bot you trust and read the forwarded-from ID.
 
-The default application chunk size is **16 MiB** (`16,777,216` bytes).
-This is a conservative application default, not a claim that every
-Telegram Bot API deployment supports the same limits.
-
-The standard hosted Bot API documents restrictions on `getFile`
-downloads and `sendDocument` uploads. These limits can differ when using
-a separately operated Local Bot API Server and may change over time.
-Before deployment:
-
--   Verify the current [Telegram Bot API
-    documentation](https://core.telegram.org/bots/api).
--   Verify upload and download limits for the exact Bot API endpoint in
-    use.
--   Ensure `CHUNK_SIZE` is within both the upload and download limits,
-    with headroom.
--   Ensure the Worker request-body limit and runtime resource limits
-    permit the configured chunk size.
--   Test a complete upload, download, range read, and deletion against
-    the real deployment.
-
-Do not increase chunk size based solely on the upload limit: download
-capability is also required. The application should reject unsafe
-configuration at startup or deployment validation.
-
-## API overview
-
-All management endpoints require a scoped bearer token:
-
-``` http
-Authorization: Bearer <API_TOKEN>
-```
-
-All JSON request and response bodies use UTF-8. Error responses use a
-stable envelope:
-
-``` json
-{
-  "error": {
-    "code": "invalid_request",
-    "message": "The requested chunk is outside this upload.",
-    "request_id": "req_..."
-  }
-}
-```
-
-Never include bot tokens, decrypted credentials, Telegram file URLs,
-bearer tokens, or signed transfer capabilities in API responses or logs.
-
-### Upload lifecycle
-
-1.  **Create:** `POST /api/uploads`
-2.  **Transfer parts:**
-    `PUT /transfer/uploads/{upload_id}/{part_number}?token={signed_capability}`
-3.  **Resume/status:** `GET /api/uploads/{upload_id}`
-4.  **Complete:** `POST /api/uploads/{upload_id}/complete`
-5.  **Cancel:** `DELETE /api/uploads/{upload_id}`
-
-Example create request:
-
-``` http
-POST /api/uploads
-Authorization: Bearer <API_TOKEN>
-Idempotency-Key: client-generated-key
-Content-Type: application/json
-
-{
-  "filename": "archive.tar",
-  "mime_type": "application/x-tar",
-  "size": 104857600,
-  "channel": "optional-destination-name"
-}
-```
-
-Example response:
-
-``` json
-{
-  "upload_id": "upl_...",
-  "upload_url": "https://storage.example.com/transfer/uploads/upl_...",
-  "chunk_size": 16777216,
-  "total_chunks": 7,
-  "channel": "destination-a",
-  "part_assignments": [
-    { "part_number": 0, "channel_id": "ch_...", "channel": "destination-a" },
-    { "part_number": 1, "channel_id": "ch_...", "channel": "destination-b" }
-  ],
-  "expires_at": "2026-12-10T18:00:00Z"
-}
-```
-
-The `channel` field is optional. Without it, the service stripes the
-upload's chunks across the enabled bots by weighted round-robin
-(`priority` is the weight) and returns the per-part assignment as
-`part_assignments`; clients schedule one part in flight per bot from
-that map. With `channel` set, every chunk goes to that destination;
-`allow_failover: true` additionally permits re-placement onto other
-bots if it fails mid-upload. The assignment snapshot and ordered
-fallback candidates are persisted for the lifetime of the session.
-Changing the pool later must not silently reroute an existing session.
-When a part PUT re-places chunks after a bot failure, its response
-carries the updated `part_assignments` so clients can re-schedule.
-
-Chunk requests use `Content-Type: application/octet-stream`. The final
-part may be smaller than `CHUNK_SIZE`; every part must have its exact
-expected length. Repeating a part with identical bytes returns the
-existing result. Repeating the same part with different bytes returns
-`409 Conflict`.
-
-The status endpoint returns the session state, total part count,
-accepted parts, missing parts, the current `part_assignments` map, and
-expiration time.
-
-### Files
-
-  -------------------------------------------------------------------------------------------
-  Method                  Endpoint                                    Purpose
-  ----------------------- ------------------------------------------- -----------------------
-  `GET`                   `/api/files`                                Cursor-paginated file
-                                                                      listing
-
-  `GET`                   `/api/files/{file_id}`                      File metadata
-
-  `GET`, `HEAD`           `/api/files/{file_id}/content`              Authenticated content
-                                                                      access
-
-  `POST`                  `/api/files/{file_id}/download-url`         Create a short-lived
-                                                                      download capability
-
-  `GET`, `HEAD`           `/transfer/downloads/{file_id}?token=...`   Signed content access
-
-  `DELETE`                `/api/files/{file_id}`                      Logical deletion and
-                                                                      cleanup-job creation
-
-  `GET`                   `/api/cleanup-jobs/{job_id}`                Cleanup status
-
-  `GET`                   `/api/stats`                                Storage and pool
-                                                                      statistics
-  -------------------------------------------------------------------------------------------
-
-Downloads support full responses and a single `Range: bytes=...` range.
-A valid partial response returns `206 Partial Content`; an unsatisfiable
-range returns `416 Range Not Satisfiable` and
-`Content-Range: bytes */{file_size}`. Playable types (video, audio,
-image, PDF, text) are served `Content-Disposition: inline`, so a signed
-link pasted in a browser plays instead of downloading; `?download=1`
-forces `attachment`. Multi-range requests are not
-supported in the initial API.
-
-Deletion first makes the file unavailable to normal reads and creates a
-durable cleanup job. Telegram message deletion is best-effort and may be
-unavailable due to Telegram's message deletion rules or missing bot
-access. The cleanup endpoint reports per-chunk outcomes; logical
-deletion does not imply that every Telegram message has been physically
-removed.
-
-### Channel and credential management
-
-  -----------------------------------------------------------------------------------------------------------------
-  Method                  Endpoint                                                          Purpose
-  ----------------------- ----------------------------------------------------------------- -----------------------
-  `GET`                   `/api/channels`                                                   List destinations and
-                                                                                            safe credential status
-
-  `POST`                  `/api/channels`                                                   Add a destination and
-                                                                                            initial bot credential
-                                                                                            (name optional —
-                                                                                            defaults to bot name)
-
-  `PATCH`                 `/api/channels/{channel_id}`                                      Update destination
-                                                                                            name, chat ID, priority
-                                                                                            or enabled
-
-  `POST`                  `/api/channels/{channel_id}/credentials/{credential_id}/retire`   Retire a credential
-                                                                                            version when safe
-
-  `DELETE`                `/api/channels/{channel_id}`                                      Disable a destination;
-                                                                                            preserve historical
-                                                                                            references
-  -----------------------------------------------------------------------------------------------------------------
-
-A channel-management response may include the bot's verified numeric
-identity, channel ID, enabled state, priority, and whether a credential
-is configured. It must never return the raw token.
-
-Credential rotation creates a new immutable credential version.
-Historical chunk records continue to reference the credential version
-that originally uploaded them. A credential version must not be
-destroyed while any retained chunk or in-progress cleanup operation
-depends on it.
-
-## Admin dashboard
-
-The Worker serves a single-page admin dashboard at `GET /` and
-`GET /admin` (same page on both paths; the root is the entry point).
-It is a React + shadcn/ui app (Vite, Tailwind CSS) built to one
-self-contained HTML file — JS and CSS inlined, no external assets —
-and served by the Worker exactly like the API. It is live-only —
-every number and list comes from the Worker, never mock data.
-
-The dashboard source lives in `web/` (`src/App.tsx` shell, one
-component per tab in `src/components/`, one hook per concern in
-`src/hooks/`, API client and token handling in `src/lib/`). No code
-file in the dashboard is longer than 300 lines. Build it with:
-
-``` text
-npm run build:web        # web typecheck + Vite build, then regenerates src/http/admin-html.ts
-```
-
-`src/http/admin-html.ts` is the built output, committed to the repo
-so GitHub and API-script deploys work without running Vite at deploy
-time. `npm run check` fails if that committed file is stale relative
-to `web/` (`scripts/check-web-fresh.mjs` rebuilds and compares), so
-always run `npm run build:web` after changing the dashboard and
-commit the regenerated file with the change. The built HTML is about
-850 KB (about 252 KB gzipped, most of it Recharts for the
-load-balancing pie chart); the whole Worker bundle stays well under
-the 1 MB compressed script limit.
-
-The page itself is unauthenticated HTML. The admin API token is
-entered by the operator in the page, stored only in the browser's
-localStorage on the Worker's origin, and sent only as an
-`Authorization: Bearer` header to same-origin `/api/*` calls.
-Disconnect clears it. No token, bot token, or channel ID is ever
-embedded in the page or in this repository. Pasted tokens are
-normalized before use (whitespace, smart punctuation, fullwidth and
-zero-width characters are stripped) because pasting from chat can
-otherwise make `fetch` reject the header.
-
-The dashboard has six use-case tabs: Overview (live stats),
-Upload (real browser uploader: 16 MiB parts via signed transfer
-URLs), Download (file list, signed links, delete), API (the REST
-contract), MCP (tool inventory — Phase 3, not live yet), and
-Settings (pool/bots, load-balancing
-weights, cleanup-job lookup). Per-bot health is available at
-`GET /api/channels/{channel_id}/health` and through the pool's
-Refresh button in Settings, which health-checks every bot at once
-and shows the result in each row's Health column: it calls Telegram
-`getMe` (and `getChat` for the channel) with the channel's current
-credential and reports whether the bot is reachable right now.
-Telegram bots have no presence, so a successful `getMe` is the
-health signal. The pool has a single Add bot button and each bot row
-has an Edit bot button; the add/edit forms only appear when opened,
-and priority (1–1000, default 100) is a field in both forms.
-
-## MCP integration
-
-The remote MCP endpoint is:
-
-``` text
-https://storage.example.com/mcp
-```
-
-Use the Streamable HTTP transport and authenticate with a scoped bearer
-token. MCP tools are a convenience interface over the same service
-layer; they do not receive or return file bytes.
-
-### MCP tools
-
-**File and transfer tools**
-
--   `create_upload`
--   `get_upload_status`
--   `complete_upload`
--   `cancel_upload`
--   `list_files`
--   `get_file_info`
--   `get_download_url`
--   `delete_file`
--   `get_cleanup_status`
--   `get_storage_stats`
-
-**Pool administration tools**
-
--   `list_channels`
--   `create_channel`
--   `update_channel`
--   `rotate_channel_credential`
--   `retire_channel_credential`
--   `disable_channel`
-
-Destructive and administrative tools require explicit scopes. Do not
-expose credential-management tools to general-purpose upload/download
-tokens.
-
-Example Claude Code configuration (replace the URL and token with
-deployment-specific values):
+### 2. Create the database and deploy (Cloudflare)
 
 ``` bash
-claude mcp add \
-  --transport http \
-  telegram-storage \
-  https://storage.example.com/mcp \
-  --header "Authorization: Bearer YOUR_SCOPED_API_TOKEN"
-```
-
-MCP clients use the signed HTTPS transfer URL returned by
-`create_upload` or `get_download_url` to move binary data. Signed URLs
-are bearer credentials: keep their lifetime short, scope them to one
-operation and resource, and do not place them in logs or public
-messages.
-
-## Configuration
-
-The exact Wrangler schema depends on the selected Cloudflare
-compatibility date and installed package versions. The following is an
-illustrative binding layout, not a copy-paste deployment file:
-
-``` jsonc
-{
-  "name": "telegram-cloud-storage",
-  "main": "src/index.ts",
-  "compatibility_date": "YYYY-MM-DD",
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "telegram-cloud-storage",
-      "database_id": "YOUR_DATABASE_ID",
-      "migrations_dir": "migrations"
-    }
-  ],
-  "triggers": {
-    "crons": ["*/5 * * * *"]
-  },
-  "vars": {
-    "CHUNK_SIZE": "16777216",
-    "MAX_FILE_SIZE": "10737418240",
-    "UPLOAD_TTL_SECONDS": "3600",
-    "DOWNLOAD_TTL_SECONDS": "900",
-    "MAX_CONCURRENT_TELEGRAM_OPERATIONS": "2"
-  }
-}
-```
-
-Provision secrets separately:
-
-``` bash
-npx wrangler secret put SIGNING_SECRET
-npx wrangler secret put MASTER_ENCRYPTION_KEY
-```
-
-Provision the initial API credential through a one-time bootstrap
-procedure or an administrative token-management command. Do not
-hard-code it in `wrangler.jsonc`, source control, or migrations.
-Runtime-managed Telegram bot tokens are encrypted in D1; Worker secrets
-are not dynamically mutated by the application.
-
-`MASTER_ENCRYPTION_KEY` must be a cryptographically random 32-byte key,
-encoded in the format expected by the implementation. `SIGNING_SECRET`
-must be independently generated. Keep secure offline backups of both.
-Losing the encryption key makes stored bot credentials unrecoverable;
-rotating it requires a planned re-encryption migration.
-
-## Development and deployment
-
-The repository should provide scripts equivalent to:
-
-``` bash
+git clone https://github.com/dev-ansung/telegram-cloud-storage
+cd telegram-cloud-storage
 npm install
-npm run typecheck
-npm test
-npm run test:integration
-npm run dev
+
+# Create the D1 database; note the database_id it prints.
+npx wrangler d1 create telegram-cloud-storage
 ```
 
-Create and configure D1:
+Edit `wrangler.jsonc` (it is a template):
+
+- Replace `YOUR_DATABASE_ID` with the ID from the previous step.
+- Replace the route pattern `storage.example.com` with your own
+  hostname, or delete the `routes` block to use the default
+  `*.workers.dev` subdomain.
+
+Generate and store the two Worker secrets:
 
 ``` bash
-npx wrangler d1 create telegram-cloud-storage
-# Add the returned database_id to wrangler.jsonc.
-npx wrangler d1 migrations apply telegram-cloud-storage --local
+# MASTER_ENCRYPTION_KEY must be base64 of exactly 32 random bytes.
+# It encrypts bot tokens in D1. Back it up offline: losing it makes
+# stored bot credentials unrecoverable.
+openssl rand -base64 32 | npx wrangler secret put MASTER_ENCRYPTION_KEY
+
+# SIGNING_SECRET signs transfer URLs. Any high-entropy value works.
+openssl rand -base64 48 | npx wrangler secret put SIGNING_SECRET
 ```
 
-Before production deployment:
+Apply migrations and deploy:
 
 ``` bash
 npx wrangler d1 migrations apply telegram-cloud-storage --remote
 npm run deploy
 ```
 
-Exact package scripts and Wrangler commands must match the checked-in
-implementation. Do not deploy this architecture document as if it were a
-completed application.
+Check it is up: `GET https://storage.example.com/healthz` should
+return `{"ok":true}` (use your hostname).
 
-### Development conventions
+### 3. Create your first API token
 
--   **Lint + format:** [Biome](https://biomejs.dev/) 1.9.4 (`biome.json`).
-    `npm run lint` checks, `npm run format` fixes.
--   **Gate before every push:** `npm run check` — Biome lint, then
-    `tsc --noEmit`, then the Vitest suite. CI runs the same command on
-    every push and pull request to `main` (`.github/workflows/ci.yml`).
--   **Strict TypeScript** (`tsconfig.json`): `strict`,
-    `noUncheckedIndexedAccess`, `noUnusedLocals`, `noUnusedParameters`,
-    `noImplicitOverride`, `noFallthroughCasesInSwitch`,
-    `verbatimModuleSyntax`. Do not weaken a flag to silence an error;
-    guard possibly-undefined values instead.
--   **Formatting:** 2-space indent, double quotes, semicolons, line
-    width 100 (enforced by Biome; see `.editorconfig`).
+There is no sign-up endpoint. The first token is inserted directly
+into D1; only its SHA-256 hash is stored.
 
-## Security model
+``` bash
+# Generate a token and keep the plaintext somewhere safe.
+TOKEN="tcs_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+echo "$TOKEN"
+printf %s "$TOKEN" | shasum -a 256   # copy the hex digest
+```
 
--   Management APIs require scoped bearer authentication.
--   API tokens are stored as one-way hashes; raw tokens are shown only
-    once at creation.
--   Telegram bot tokens are encrypted with AES-256-GCM using a dedicated
-    256-bit master key and a fresh 96-bit nonce per encryption.
--   Credential encryption uses authenticated associated data to bind
-    ciphertext to its credential and channel identity.
--   Signed URLs use HMAC-SHA-256, a short expiry, a narrow scope, and a
-    resource binding.
--   Signed URLs are not substitutes for TLS, rate limiting, or log
-    redaction.
--   Telegram's internal file download URL contains a bot token and must
-    remain server-side.
--   User-supplied filenames are metadata only; sanitize them for
-    response headers and never use them as filesystem paths.
--   Enforce request-size limits, per-token quotas, upload expiration,
-    concurrency limits, and rate limits.
--   Never log authorization headers, signed URL query strings, raw bot
-    tokens, decrypted credentials, or Telegram download URLs.
--   Restrict channel and credential administration to trusted operators.
+Insert the hash with the scopes you want. This example grants all
+12 scopes (an admin token — treat it like a password):
 
-## Reliability and operational notes
+``` bash
+npx wrangler d1 execute telegram-cloud-storage --remote --command \
+"INSERT INTO api_tokens (id, name, token_hash, scopes_json, created_at)
+ VALUES ('tok_admin', 'admin', '<SHA256_HEX_FROM_ABOVE>',
+ '[\"uploads:create\",\"uploads:read\",\"uploads:complete\",\"uploads:cancel\",\"files:read\",\"files:download\",\"files:delete\",\"channels:read\",\"channels:write\",\"channels:delete\",\"credentials:write\",\"stats:read\"]',
+ strftime('%Y-%m-%dT%H:%M:%SZ','now'));"
+```
 
--   D1 is the source of truth for file state, chunk provenance, upload
-    sessions, and cleanup jobs.
--   Telegram side effects and D1 writes are not one atomic transaction.
-    Use explicit pending/accepted states and reconciliation for
-    uncertain outcomes.
--   A timeout after Telegram accepts a message but before D1 records it
-    can create an orphan message. Record enough operation context to
-    reconcile or clean it up.
--   Honor Telegram `retry_after`; use bounded retries with exponential
-    backoff and jitter for transient failures.
--   Do not automatically retry permanent permission, invalid-token, or
-    invalid-channel errors.
--   Coordinate rate limits per bot identity, not just per Worker
-    request.
--   Background cleanup must be idempotent and safe to run more than
-    once.
--   Keep historical channel and credential records while referenced by
-    chunks or jobs.
--   Monitor upload failures, download failures, Telegram latency,
-    rate-limit responses, cleanup backlog, D1 errors, and credential
-    decryption failures.
+Scope list and token rules: TECHNICAL.md §12.
+
+### 4. Register your bots
+
+Open your deployment root (`https://storage.example.com/`) — that is
+the admin dashboard. Paste your API token to connect, go to
+**Settings**, and use **Add bot** once per bot: paste the bot token
+and the channel `chat_id`, leave the name blank to default to the
+bot's username. The Worker verifies the token and channel access
+before saving; the token is encrypted and never shown again.
+
+Use **Refresh** in Settings to health-check every bot (a successful
+Telegram `getMe` is the health signal; bots have no presence).
+
+### 5. Upload your first file
+
+Use the dashboard **Upload** tab (drop a file; it chunks and
+stripes automatically), or the API — see the summary below. Then
+check the **Download** tab: **Open** plays/views playable files in
+the browser, **Download** saves the file, **Copy signed link**
+gives a short-lived shareable URL.
+
+## Dashboard
+
+The Worker serves the dashboard at `GET /` and `GET /admin` (same
+page), a React + shadcn/ui app built to one self-contained HTML
+file; every number comes live from the API. The page is
+unauthenticated HTML — you paste an API token into it, it stays in
+your browser's localStorage on that origin, is sent only as a
+Bearer header to same-origin `/api/*`, and is cleared by
+Disconnect or on a 401. No token is embedded in the page.
+
+| Tab | What it does |
+|---|---|
+| Overview | Live stats: files, bytes, bots, cleanup queue |
+| Upload | Browser uploader; resumable if interrupted |
+| Download | File list with search/sort, Open / Download / Copy signed link / Delete |
+| API | The REST contract, in-page |
+| MCP | Tool inventory (Phase 3, not live yet) |
+| Settings | Bot pool (Add bot / Edit bot / Refresh health), load-balancing pie with inline priority editing, cleanup-job lookup |
+
+Priority is edited inline in the load-balancing legend in Settings;
+the pie updates as you type and saves on blur/Enter. New bots
+default to priority 100.
+
+## API summary
+
+All management endpoints require `Authorization: Bearer <API_TOKEN>`
+with the matching scope. Errors use a stable envelope:
+`{"error": {"code": "...", "message": "...", "request_id": "..."}}`.
+Full contract: TECHNICAL.md §11.
+
+Upload lifecycle:
+
+1. `POST /api/uploads` — create a session. Body: `filename`,
+   `mime_type`, `size`, optional `channel` (pin one destination
+   instead of striping) and `allow_failover`. Returns `upload_id`,
+   `upload_url`, `chunk_size`, `total_chunks`, `part_assignments`
+   (which bot gets which part), and `expires_at`.
+2. `PUT /transfer/uploads/{upload_id}/{part_number}?token=...` —
+   send each part's raw bytes (`application/octet-stream`), one in
+   flight per bot. The signed capability in `upload_url` authorizes
+   this; no bearer token needed.
+3. `GET /api/uploads/{upload_id}` — status: accepted parts, missing
+   parts, current `part_assignments`. This is the resume endpoint.
+4. `POST /api/uploads/{upload_id}/complete` — finalize into a file.
+5. `DELETE /api/uploads/{upload_id}` — cancel and queue cleanup.
+
+Other endpoints:
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/healthz` | Liveness (public) |
+| `GET` | `/api/files` | List files (cursor-paginated) |
+| `GET` | `/api/files/{id}` | File metadata |
+| `GET`, `HEAD` | `/api/files/{id}/content` | Authenticated download; supports `Range` |
+| `POST` | `/api/files/{id}/download-url` | Mint a signed download URL |
+| `GET`, `HEAD` | `/transfer/downloads/{id}?token=...` | Signed download; supports `Range` |
+| `DELETE` | `/api/files/{id}` | Logical delete + cleanup job |
+| `GET` | `/api/cleanup-jobs/{id}` | Cleanup status |
+| `GET` | `/api/stats` | File/bot/cleanup statistics |
+| `GET` | `/api/channels` | List bots (destinations) |
+| `POST` | `/api/channels` | Add a bot + channel (name optional) |
+| `GET` | `/api/channels/{id}` | One destination |
+| `GET` | `/api/channels/{id}/health` | Is the bot reachable right now? |
+| `PATCH` | `/api/channels/{id}` | Rename, change chat ID, priority, enabled |
+| `POST` | `/api/channels/{id}/credentials` | Rotate bot token (new credential version) |
+| `POST` | `/api/channels/{id}/credentials/{credential_id}/retire` | Retire an old credential version |
+| `DELETE` | `/api/channels/{id}` | Disable a destination (history preserved) |
+
+Download notes: playable types (video, audio, image, PDF, text)
+are served inline so a signed link plays in the browser;
+`?download=1` forces attachment. One `Range` per request;
+unsatisfiable ranges return `416`. Deletion hides the file
+immediately; Telegram message removal is asynchronous and
+best-effort, reported per chunk by the cleanup job.
+
+Never put bot tokens, bearer tokens, signed URLs, or Telegram file
+URLs in logs or public messages. Signed URLs are bearer
+credentials with a short lifetime.
+
+## MCP (Phase 3, not live)
+
+The plan is a remote MCP endpoint (Streamable HTTP) over the same
+services, authenticated with a scoped bearer token. Tools never
+carry file bytes; clients move data through the signed transfer
+URLs above. The endpoint currently returns `501`.
+
+Planned tools — file/transfer: `create_upload`, `get_upload_status`,
+`complete_upload`, `cancel_upload`, `list_files`, `get_file_info`,
+`get_download_url`, `delete_file`, `get_cleanup_status`,
+`get_storage_stats`; pool administration: `list_channels`,
+`create_channel`, `update_channel`, `rotate_channel_credential`,
+`retire_channel_credential`, `disable_channel` (TECHNICAL.md §15).
+
+## Configuration
+
+Bindings and secrets (see `wrangler.jsonc`):
+
+| Name | Type | Purpose |
+|---|---|---|
+| `DB` | D1 binding | Metadata database |
+| `MASTER_ENCRYPTION_KEY` | Worker secret | Base64 of 32 random bytes; encrypts bot tokens |
+| `SIGNING_SECRET` | Worker secret | Signs transfer URLs |
+
+Optional vars, with defaults: `CHUNK_SIZE` (16777216),
+`MAX_FILE_SIZE` (10737418240, 10 GiB), `UPLOAD_TTL_SECONDS` (3600),
+`DOWNLOAD_TTL_SECONDS` (900), `MAX_CONCURRENT_TELEGRAM_OPERATIONS`
+(2), `MAX_PART_RETRIES` (3), `CLEANUP_BATCH_SIZE` (25). A cron
+trigger (`*/5 * * * *`) reclaims expired sessions and runs cleanup
+(TECHNICAL.md §16).
+
+Chunk size caution: 16 MiB fits the hosted Bot API's upload and
+download limits with headroom. Do not raise it based on the upload
+limit alone — downloads must also fit (TECHNICAL.md §6.1).
+
+## Development
+
+``` bash
+npm install
+npm run dev              # wrangler dev
+npm test                 # Vitest suite (mock Telegram + SQLite fake D1)
+npm run check            # the gate: Biome lint + typecheck + web freshness + tests
+```
+
+- **Dashboard changes:** edit `web/`, then `npm run build:web`
+  regenerates the committed `src/http/admin-html.ts`. `npm run
+  check` fails if that file is stale, so commit both together.
+- **Conventions:** Biome 1.9.4 lint/format; strict TypeScript
+  (incl. `noUncheckedIndexedAccess`, `verbatimModuleSyntax`);
+  2-space indent, double quotes, line width 100. CI runs
+  `npm run check` on every push and pull request to `main`.
+- **Local database:** `npx wrangler d1 migrations apply
+  telegram-cloud-storage --local`.
+
+## Limitations
+
+- **No replication.** Each chunk exists once. Download failover
+  needs at least one pool bot alive and still admin of the channel;
+  if every bot dies or the channel is deleted, the data is gone.
+- **Physical cleanup needs delete permission.** Without it,
+  deleted files' messages (and forwarded failover copies) stay in
+  the channel even though the files are gone from the API.
+- **Telegram limits apply.** Bot API file-size and rate limits,
+  channel permissions, and Telegram availability bound throughput
+  and durability. This is not a substitute for real object storage
+  or backups.
+- **Not production-ready.** No load testing, no operational
+  runbooks, no monitoring/alerting story yet (TECHNICAL.md §18.4).
+- **MCP not implemented** (Phase 3); use REST or the dashboard.
 
 ## Documentation
 
--   [`TECHNICAL.md`](./TECHNICAL.md) --- implementation contract,
-    schema, state machines, failure handling, security, and test
-    requirements.
--   [Telegram Bot API](https://core.telegram.org/bots/api)
--   [Cloudflare Workers
-    documentation](https://developers.cloudflare.com/workers/)
--   [Cloudflare D1 documentation](https://developers.cloudflare.com/d1/)
--   [Model Context Protocol
-    specification](https://modelcontextprotocol.io/specification)
+- [`TECHNICAL.md`](./TECHNICAL.md) — normative spec: pool model,
+  striping and failover, schema, upload/download protocols, REST
+  and MCP contracts, auth, encryption, configuration, operations,
+  testing and release gates.
+- [Telegram Bot API](https://core.telegram.org/bots/api)
+- [Cloudflare Workers](https://developers.cloudflare.com/workers/)
+  and [D1](https://developers.cloudflare.com/d1/) documentation
+- [Model Context Protocol](https://modelcontextprotocol.io/specification)
 
 ## License
 

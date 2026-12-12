@@ -1,12 +1,55 @@
 # Technical Architecture --- Telegram Cloud Storage
 
-> **Status:** Normative implementation contract for the proposed system.
-> This document describes intended behavior; it does not assert that the
-> implementation already exists or has passed production validation.
+> **Status:** Normative implementation contract. Phase 1 is
+> implemented and has been verified end to end against a real
+> Telegram channel and Cloudflare deployment (striped uploads,
+> hash-verified downloads, Range reads, delete/cleanup). It is not
+> production-ready until the §18.4 release gates are met, and the
+> MCP endpoint (§15) is Phase 3 — specified here, not yet live.
 
-This document is the source of truth for developers and coding agents
-implementing Telegram Cloud Storage. When the README and this document
-differ, this document governs implementation details.
+## How to read this document
+
+This document is the source of truth for developers and coding
+agents implementing or maintaining Telegram Cloud Storage. When the
+README and this document differ, this document governs
+implementation details. The README is the operator-facing front
+door (setup, dashboard, API summary); this document is the
+reference.
+
+- **Normative:** the invariants (§2), pool and routing rules
+  (§4–§5), schema (§7), upload/download protocols (§8–§9), REST
+  contract (§11), auth and encryption (§12–§13), and configuration
+  contract (§16). Code, tests, and comments reference these section
+  numbers — do not renumber sections.
+- **The contract lives in §11** (routes), §8–§9 (transfer
+  behaviour), and §12 (scopes). Start there for API work.
+- **Descriptive:** §3 (components and source layout), §17
+  (observability), §18 (testing strategy). §18.4 lists what must be
+  true before anyone calls the service production-ready.
+- New to the system? Read §1, §2, §4.1 (terms), then §5 and §8–§9.
+  Setting up an instance? Use the README quick start instead.
+
+## Contents
+
+- [1. Product scope](#1-product-scope)
+- [2. Architectural invariants](#2-architectural-invariants)
+- [3. System components and boundaries](#3-system-components-and-boundaries)
+- [4. Telegram pool model](#4-telegram-pool-model)
+- [5. Routing and failover](#5-routing-and-failover)
+- [6. Chunk and file model](#6-chunk-and-file-model)
+- [7. D1 schema](#7-d1-schema)
+- [8. Upload protocol and state machine](#8-upload-protocol-and-state-machine)
+- [9. Download and HTTP Range behavior](#9-download-and-http-range-behavior)
+- [10. File deletion and background cleanup](#10-file-deletion-and-background-cleanup)
+- [11. REST API contract](#11-rest-api-contract)
+- [12. Authentication and authorization](#12-authentication-and-authorization)
+- [13. Credential encryption and key management](#13-credential-encryption-and-key-management)
+- [14. Telegram client and retry policy](#14-telegram-client-and-retry-policy)
+- [15. MCP contract](#15-mcp-contract)
+- [16. Configuration contract](#16-configuration-contract)
+- [17. Observability and operations](#17-observability-and-operations)
+- [18. Testing strategy and release gates](#18-testing-strategy-and-release-gates)
+- [19. References](#19-references)
 
 ## 1. Product scope
 
@@ -680,7 +723,8 @@ Creation algorithm:
 8.  Insert session, candidate rows, and idempotency record.
 9.  Mint a signed upload capability scoped to this upload and operation.
 10. Return upload ID, transfer URL, chunk size, part count, selected
-    destination name, and expiry.
+    destination name (the part-0 destination), the `part_assignments`
+    map (§5.1), and expiry.
 
 Do not perform a Telegram upload during initialization unless a real
 capability check is required. Avoid creating side effects just to prove
@@ -728,8 +772,9 @@ For `PUT /transfer/uploads/{upload_id}/{part_number}`:
     -   different digest or size: return `409 Conflict`.
 8.  Reserve the part using a unique row/lease or a dedicated operation
     record to prevent concurrent duplicate Telegram sends.
-9.  Upload the chunk as a Telegram document using the active candidate's
-    credential version and channel.
+9.  Upload the chunk as a Telegram document using the part's assigned
+    bot (§5.1) — its current credential version and channel — with
+    mid-upload re-placement on hard failure (§5.2).
 10. Persist Telegram message metadata and actual origin.
 11. If the D1 write fails after Telegram accepted the message,
     record/reconcile the uncertain side effect; do not blindly upload
@@ -814,6 +859,10 @@ Telegram messages inside the request handler.
 -   Bound concurrent Telegram operations globally/per bot and per
     request.
 -   Never expose Telegram's internal file URL to the caller.
+-   Serve playable types (video, audio, image, PDF, text) with
+    `Content-Disposition: inline` so a signed link plays in the
+    browser; `?download=1` forces `attachment`. Other types are
+    always `attachment`.
 
 If a referenced credential or Telegram message is unavailable, fail
 over to a sibling bot in the same channel by forward-retrieval
@@ -1002,6 +1051,11 @@ guessed message ID.
   `POST`            `/api/channels`                                           `channels:write`      Create
                                                                                                     destination
 
+  `GET`             `/api/channels/{id}`                                      `channels:read`       One destination
+
+  `GET`             `/api/channels/{id}/health`                               `channels:read`       Bot reachability
+                                                                                                    (`getMe`/`getChat`)
+
   `PATCH`           `/api/channels/{id}`                                      `channels:write`      Update settings
 
   `POST`            `/api/channels/{id}/credentials`                          `credentials:write`   Rotate/add
@@ -1011,6 +1065,13 @@ guessed message ID.
 
   `DELETE`          `/api/channels/{id}`                                      `channels:delete`     Disable
                                                                                                     destination
+
+  `GET`             `/`, `/admin`                                             Public HTML           Admin dashboard
+                                                                                                    (token entered
+                                                                                                    in page)
+
+  `*`               `/mcp`                                                    —                     Phase 3; `501`
+                                                                                                    until implemented
   -------------------------------------------------------------------------------------------------------------------
 
 ### 11.2 Response and error conventions
@@ -1187,6 +1248,10 @@ multiple modules. Centralize them in validated configuration and
 deployment documentation.
 
 ## 15. MCP contract
+
+> **Status: Phase 3, not implemented.** `/mcp` returns `501` today
+> and `src/mcp/*` are stubs. This section is the contract for when
+> it is built; nothing here is live behaviour yet.
 
 Use the MCP Streamable HTTP transport with a server implementation
 compatible with the selected Cloudflare runtime/SDK versions. Pin
