@@ -24,9 +24,6 @@ export function isResumable(status: UploadStatusResponse, file: File): boolean {
   return status.uploaded_chunks.length + status.missing_chunks.length === status.total_chunks;
 }
 
-/** Parts sent at once. Telegram rate limits are the ceiling; 4 is modest. */
-const MAX_PARALLEL_PARTS = 4;
-
 async function putPart(
   file: File,
   plan: PartPlan,
@@ -51,13 +48,13 @@ async function putPart(
 }
 
 /**
- * PUT the planned parts, up to MAX_PARALLEL_PARTS at a time, reporting
- * progress as parts complete. On the first hard failure, stop launching
- * new parts and abort the in-flight PUTs; parts already accepted stay
- * accepted server-side, so resume works from server state. Failures
- * abort only the internal controller, never the caller's: the hook
- * tells user cancel from hard failure by checking its own signal, and
- * only a real cancel may trip it.
+ * PUT the planned parts one at a time, reporting progress as parts
+ * complete. Sequential by design: one bot does not do concurrency —
+ * parallelism will come from striping chunks across bots, one part in
+ * flight per bot. On failure the error propagates and parts already
+ * accepted stay accepted server-side, so resume works from server
+ * state. The hook tells user cancel from hard failure by checking its
+ * own abort signal.
  */
 export async function uploadParts(
   file: File,
@@ -67,33 +64,10 @@ export async function uploadParts(
 ): Promise<void> {
   let doneCount = plan.totalParts - plan.parts.length;
   onProgress(doneCount, plan.totalParts);
-  const inner = new AbortController();
-  const onExternalAbort = () => inner.abort();
-  if (abort.signal.aborted) inner.abort();
-  else abort.signal.addEventListener("abort", onExternalAbort, { once: true });
-  let firstError: unknown = null;
-  const queue = plan.parts[Symbol.iterator]();
-  const worker = async (): Promise<void> => {
-    while (!inner.signal.aborted) {
-      const item = queue.next();
-      if (item.done) return;
-      try {
-        await putPart(file, plan, item.value, inner.signal);
-      } catch (e) {
-        if (!abort.signal.aborted) firstError ??= e;
-        inner.abort();
-        return;
-      }
-      doneCount += 1;
-      onProgress(doneCount, plan.totalParts);
-    }
-  };
-  try {
-    const workers = Math.min(MAX_PARALLEL_PARTS, plan.parts.length);
-    await Promise.all(Array.from({ length: workers }, () => worker()));
-  } finally {
-    abort.signal.removeEventListener("abort", onExternalAbort);
+  for (const part of plan.parts) {
+    if (abort.signal.aborted) throw new Error("Upload cancelled.");
+    await putPart(file, plan, part, abort.signal);
+    doneCount += 1;
+    onProgress(doneCount, plan.totalParts);
   }
-  if (firstError !== null) throw firstError;
-  if (abort.signal.aborted) throw new Error("Upload cancelled.");
 }
