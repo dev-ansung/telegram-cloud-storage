@@ -5,6 +5,8 @@
 // Retries are bounded exponential backoff with jitter; `retry_after` is
 // always respected. Per-bot concurrency is bounded by a semaphore.
 
+import { Semaphore } from "./semaphore";
+
 export type TelegramErrorKind =
   | "transient"
   | "rate_limited"
@@ -86,33 +88,6 @@ function backoffDelayMs(attempt: number, retryAfterSeconds?: number): number {
   return Math.min(base + jitter, 10_000);
 }
 
-/** Bounded semaphore for per-bot concurrency (§9.3, §14). */
-export class Semaphore {
-  readonly #max: number;
-  #inFlight = 0;
-  readonly #queue: Array<() => void> = [];
-
-  constructor(max: number) {
-    this.#max = Math.max(1, max);
-  }
-
-  async acquire(): Promise<() => void> {
-    if (this.#inFlight < this.#max) {
-      this.#inFlight++;
-      return this.#release.bind(this);
-    }
-    await new Promise<void>((resolve) => this.#queue.push(resolve));
-    this.#inFlight++;
-    return this.#release.bind(this);
-  }
-
-  #release(): void {
-    this.#inFlight--;
-    const next = this.#queue.shift();
-    if (next) next();
-  }
-}
-
 export interface BotMe {
   id: number;
   is_bot: boolean;
@@ -154,6 +129,9 @@ export interface TelegramApi {
   getFile(fileId: string): Promise<BotFile>;
   /** Server-side file bytes for one chunk (bounded by the chunk size). */
   downloadFileBytes(fileId: string): Promise<Uint8Array>;
+  /** Forward a channel message; the returned Message's document
+   *  file_id is valid for THIS bot (§9.4 sibling retrieval). */
+  forwardMessage(chatId: string, fromChatId: string, messageId: number): Promise<BotMessage>;
   /** True when Telegram confirms deletion; false when already gone. */
   deleteMessage(chatId: string, messageId: number): Promise<boolean>;
 }
@@ -285,6 +263,14 @@ export class TelegramClient implements TelegramApi {
       throw new TelegramError("transient", "Telegram file download failed", response.status);
     }
     return new Uint8Array(await response.arrayBuffer());
+  }
+
+  async forwardMessage(chatId: string, fromChatId: string, messageId: number): Promise<BotMessage> {
+    return this.#call<BotMessage>("forwardMessage", {
+      chat_id: chatId,
+      from_chat_id: fromChatId,
+      message_id: messageId,
+    });
   }
 
   async deleteMessage(chatId: string, messageId: number): Promise<boolean> {

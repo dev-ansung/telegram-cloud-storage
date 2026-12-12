@@ -1,4 +1,4 @@
-> **Implementation status — Phase 1 done:** The core Worker is implemented: config validation, scoped API tokens, HMAC-signed transfer capabilities, AES-256-GCM credential envelope, D1 repositories, chunk striping across the bot pool (weighted round-robin placement, persisted per-part assignment snapshots, transparent mid-upload re-placement on bot failure), credential rotation/retirement, a typed Telegram Bot API client (classified errors, `retry_after`, bounded retries), resumable chunked uploads (idempotent parts, completion, cancel/expire), streaming downloads with single-range support and per-chunk SHA-256 verification, file listing/metadata/logical deletion, and durable cleanup jobs run by the cron trigger — all behind the REST route matrix in TECHNICAL.md §11.1. It is still **not production-ready**: the §18.4 release gates are not all met (no live end-to-end verification against a real Telegram channel and Cloudflare deployment yet, no load testing, no operational runbooks), and the MCP endpoint is Phase 3 (`src/mcp/*` are still stubs). License: MIT (see [LICENSE](./LICENSE)).
+> **Implementation status — Phase 1 done:** The core Worker is implemented: config validation, scoped API tokens, HMAC-signed transfer capabilities, AES-256-GCM credential envelope, D1 repositories, chunk striping across the bot pool (weighted round-robin placement, persisted per-part assignment snapshots, transparent mid-upload re-placement on bot failure), credential rotation/retirement, a typed Telegram Bot API client (classified errors, `retry_after`, bounded retries), resumable chunked uploads (idempotent parts, completion, cancel/expire), streaming downloads with single-range support, per-chunk SHA-256 verification, and sibling-bot forward-retrieval failover when a chunk's bot is down, file listing/metadata/logical deletion, and durable cleanup jobs run by the cron trigger — all behind the REST route matrix in TECHNICAL.md §11.1. It is still **not production-ready**: the §18.4 release gates are not all met (no live end-to-end verification against a real Telegram channel and Cloudflare deployment yet, no load testing, no operational runbooks), and the MCP endpoint is Phase 3 (`src/mcp/*` are still stubs). License: MIT (see [LICENSE](./LICENSE)).
 
 # Telegram Cloud Storage
 
@@ -41,7 +41,11 @@ resumable; downloads support streaming and HTTP byte ranges.
 -   **Resumable chunk uploads.** Upload status reports accepted and
     missing parts. Retries are idempotent when the bytes match.
 -   **Streaming downloads.** Files are reconstructed from Telegram
-    chunks without buffering the complete file in memory.
+    chunks without buffering the complete file in memory. If a
+    chunk's bot hard-fails at download time, a sibling bot in the
+    same channel retrieves the chunk by forwarding its message
+    (forward-retrieval failover, TECHNICAL.md §9.4), so one dead bot
+    does not block a striped file as long as one sibling survives.
 -   **HTTP Range support.** Single byte ranges are served from only the
     intersecting chunks.
 -   **Asynchronous cleanup.** Logical deletion is immediate; Telegram
@@ -130,9 +134,15 @@ archive.tar (100 MiB; 16 MiB chunks)
 The normal path stripes an upload's chunks across the enabled bots.
 If a bot fails mid-upload, its unlanded chunks are re-placed onto the
 remaining bots; already accepted chunks remain where they are. Each
-chunk's recorded origin is authoritative for reads and deletion. A
-striped file needs every bot holding a chunk to be reachable at
-download time — there is no replication.
+chunk's recorded origin is authoritative for reads and deletion.
+There is no replication, but a dead bot no longer blocks downloads:
+Telegram `file_id`s are per-bot, yet any admin bot can forward a
+channel message by ID and receive a fresh `file_id` valid for
+itself, so a surviving sibling bot in the same channel can retrieve
+a dead bot's chunks at download time (§9.4). The forwarded copy is
+deleted best-effort; without delete permission it stays visible in
+the channel. At least one sibling bot must survive and remain an
+admin of the channel.
 
 Telegram is not a conventional object-storage service. This design
 depends on Bot API behavior, channel permissions, file-size limits, rate

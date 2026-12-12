@@ -7,17 +7,9 @@
 
 import { mintDownloadCapability } from "../auth/signing";
 import type { AppContext } from "../context";
-import { sha256Hex } from "../crypto/utils";
-import {
-  type FileChunkRow,
-  findChannelById,
-  findFileById,
-  listFileChunks,
-} from "../db/repositories";
+import { type FileChunkRow, findFileById, listFileChunks } from "../db/repositories";
 import { HttpError, contentDisposition, notFound, upstreamError } from "../http/errors";
-import { decryptCredentialById } from "../pool/credentials";
-import { TelegramError } from "../telegram/client";
-import { downloadFile } from "../telegram/download";
+import { fetchChunkWithFailover } from "./download-failover";
 import { type ByteRange, chunkRangeForPart, parseRange, partsForRange } from "./range";
 
 export interface DownloadPlan {
@@ -69,42 +61,14 @@ export async function planDownload(
   };
 }
 
-async function fetchAndVerifyChunk(ctx: AppContext, chunk: FileChunkRow): Promise<Uint8Array> {
-  const channel = await findChannelById(ctx.db, chunk.storage_channel_id);
-  if (!channel) throw upstreamError("Chunk origin channel is unavailable");
-  let token: string;
-  try {
-    ({ token } = await decryptCredentialById(ctx, chunk.credential_version_id));
-  } catch {
-    throw upstreamError("Chunk credential is unavailable");
-  }
-  const client = ctx.telegramFactory(token, ctx.config.maxConcurrentTelegramOperations);
-  let bytes: Uint8Array;
-  try {
-    bytes = await downloadFile(client, chunk.telegram_file_id);
-  } catch (error) {
-    if (error instanceof TelegramError) {
-      throw upstreamError(`Telegram download failed (${error.kind})`);
-    }
-    throw error;
-  }
-  if (bytes.length !== chunk.size_bytes) {
-    throw upstreamError("Downloaded chunk has an unexpected size");
-  }
-  const digest = await sha256Hex(bytes);
-  if (digest !== chunk.sha256) {
-    throw upstreamError("Downloaded chunk failed integrity verification");
-  }
-  return bytes;
-}
-
 /**
  * Stream a file (or one range of it) in chunk order. Each chunk is
  * fetched from its own bot (striped files span the pool) and verified
- * before emission. The next chunk is prefetched while the current one
- * streams, so switching bots between chunks does not stall playback;
- * at most two chunks are held in memory. A dead bot errors the stream
- * — there is no second copy of a chunk.
+ * before emission; if that bot hard-fails, a sibling bot in the same
+ * channel retrieves the chunk by forwarding its message (§9.4). The
+ * next chunk is prefetched while the current one streams, so
+ * switching bots between chunks does not stall playback; at most two
+ * chunks are held in memory.
  */
 export function streamFileContent(
   ctx: AppContext,
@@ -121,7 +85,7 @@ export function streamFileContent(
   const startPrefetch = (): void => {
     const chunk = needed[index];
     if (cancelled || chunk === undefined || prefetched !== null) return;
-    prefetched = fetchAndVerifyChunk(ctx, chunk);
+    prefetched = fetchChunkWithFailover(ctx, chunk);
     // A cancelled stream must not surface as an unhandled rejection;
     // the pull() await below still observes the real outcome.
     prefetched.catch(() => {});
@@ -135,7 +99,7 @@ export function streamFileContent(
         return;
       }
       startPrefetch();
-      const pending = prefetched ?? fetchAndVerifyChunk(ctx, chunk);
+      const pending = prefetched ?? fetchChunkWithFailover(ctx, chunk);
       prefetched = null;
       index += 1;
       const bytes = await pending;

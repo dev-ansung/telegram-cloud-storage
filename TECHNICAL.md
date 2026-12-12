@@ -162,6 +162,9 @@ Cron Trigger --> durable cleanup/reconciliation service
 
   `src/storage/download-service.ts`   File reconstruction and range reads
 
+  `src/storage/download-failover.ts`  Sibling-bot forward-retrieval
+                                      when a chunk's bot is down
+
   `src/storage/file-service.ts`       Listing, metadata, logical deletion
 
   `src/storage/cleanup-service.ts`    Durable cleanup and reconciliation
@@ -326,9 +329,11 @@ different origins for the same part.
 
 Downloads fetch each chunk from its own bot using the recorded
 credential version, prefetching the next chunk while the current one
-streams. Cleanup deletes each chunk's message through its own bot.
-There is no replication: a striped file needs every bot holding a
-chunk to be reachable at download time.
+streams; if that bot hard-fails, a sibling bot in the same channel
+retrieves the chunk by forward-retrieval (§9.4). Cleanup deletes
+each chunk's message through its own bot. There is no replication,
+but download availability needs only one surviving sibling bot per
+channel, not every bot holding a chunk.
 
 ### 5.3 Pool health
 
@@ -810,8 +815,11 @@ Telegram messages inside the request handler.
     request.
 -   Never expose Telegram's internal file URL to the caller.
 
-If a referenced credential or Telegram message is unavailable, fail the
-download with a stable error. Do not substitute another bot or channel.
+If a referenced credential or Telegram message is unavailable, fail
+over to a sibling bot in the same channel by forward-retrieval
+(§9.4); fail the download with a stable error only when no sibling
+can retrieve the chunk. Never substitute a bot from a different
+channel: it cannot see the chunk message.
 
 ### 9.2 Range parsing
 
@@ -861,6 +869,47 @@ bounded. A conservative initial configuration is one or two in-flight
 Telegram downloads per request and a small global/per-bot concurrency
 budget. Measure actual Worker memory and subrequest behavior before
 increasing limits.
+
+### 9.4 Download failover via forward-retrieval
+
+Telegram `file_id`s are per-bot: a sibling bot cannot `getFile` with
+a dead bot's `file_id`. But every pool bot is an admin of the same
+channel (destinations share one `chat_id`), and an admin bot can
+`forwardMessage` any message in that channel by `message_id`. The
+returned Message carries a fresh document `file_id` valid for the
+forwarding bot. (`copyMessage` returns only a MessageId and cannot
+be used for retrieval.) Chunk rows already record
+`telegram_message_id`, so a dead bot's chunks are retrievable by any
+surviving sibling. There is no replication and no re-homing: chunk
+provenance is never mutated, and failover repeats per download
+while the own bot is down.
+
+Trigger conditions, mirroring the upload failover policy (§8.4):
+
+-   Hard failure fetching via the chunk's own bot — authentication,
+    permission, invalid-resource, or permanent Telegram errors, or a
+    missing/unusable recorded credential — fails over immediately.
+-   Transient failures retry the own bot with bounded backoff first;
+    failover happens only after those retries are exhausted.
+-   Rate limiting (`retry_after`) never fails over; the download
+    errors and the client retries later.
+-   A missing origin channel row cannot fail over: without it the
+    `chat_id`, and therefore the siblings, are unknown.
+
+Failover action: try each enabled sibling destination with the same
+`chat_id` (excluding same-bot duplicates) in pool order. With the
+sibling's current credential, `forwardMessage` the chunk message
+within the channel, download via the returned `file_id`, and verify
+byte count and SHA-256 exactly as the normal path. A sibling failure
+moves to the next sibling; if none succeeds, the stream errors with
+a clear message. This applies to full downloads, Range reads, and
+the next-chunk prefetch alike, since all share one chunk-fetch path.
+
+After retrieval, the forwarded copy is deleted best-effort with the
+sibling bot. Bots without delete permission leave the copy visible
+in the channel; that is accepted, and granting delete permission
+removes the residue. At least one sibling bot must survive and
+remain an admin of the channel for failover to work.
 
 ## 10. File deletion and background cleanup
 
