@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { localDay, useTelemetry } from "@/hooks/useTelemetry";
+import { telemetryDay, useTelemetry } from "@/hooks/useTelemetry";
 import type { Channel } from "@/lib/types";
 
 const CATEGORIES = [
@@ -25,8 +25,8 @@ interface TelemetryTabProps {
 }
 
 function dayToggleValue(day: string): string {
-  if (day === localDay()) return "today";
-  if (day === localDay(-1)) return "yesterday";
+  if (day === telemetryDay()) return "today";
+  if (day === telemetryDay(-1)) return "yesterday";
   return "";
 }
 
@@ -74,7 +74,7 @@ export function TelemetryTab({ token, connected, channels }: TelemetryTabProps) 
             <ToggleGroup
               type="single"
               value={dayToggleValue(day)}
-              onValueChange={(v) => v && pickDay(v === "today" ? localDay() : localDay(-1))}
+              onValueChange={(v) => v && pickDay(v === "today" ? telemetryDay() : telemetryDay(-1))}
               aria-label="Day"
             >
               <ToggleGroupItem value="today">Today</ToggleGroupItem>
@@ -86,7 +86,7 @@ export function TelemetryTab({ token, connected, channels }: TelemetryTabProps) 
                 id="telemetry-day"
                 type="date"
                 value={day}
-                max={localDay()}
+                max={telemetryDay()}
                 onChange={(e) => e.target.value && pickDay(e.target.value)}
                 className="w-44"
               />
@@ -222,7 +222,7 @@ export function TelemetryTab({ token, connected, channels }: TelemetryTabProps) 
             </Button>
           ) : total > 0 ? (
             <p className="text-sm text-muted-foreground">
-              Showing {events.length} of {total} events for {day} (local time).
+              Showing {events.length} of {total} events for {day}.
             </p>
           ) : null}
         </CardContent>

@@ -158,7 +158,7 @@ export function filterEvents(
 
 export interface TelemetrySummary {
   day: string;
-  source: "hot" | "archive" | "mixed";
+  source: "hot" | "archive";
   total: number;
   by_category: Record<string, number>;
   by_outcome: Record<string, number>;
@@ -173,7 +173,7 @@ export interface TelemetrySummary {
 
 export function summarizeEvents(
   day: string,
-  source: "hot" | "archive" | "mixed",
+  source: "hot" | "archive",
   events: TelemetryEvent[],
 ): TelemetrySummary {
   const summary: TelemetrySummary = {

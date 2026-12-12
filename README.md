@@ -201,7 +201,7 @@ Disconnect or on a 401. No token is embedded in the page.
 | Tab | What it does |
 |---|---|
 | Overview | Live stats: files, bytes, bots, cleanup queue |
-| Telemetry | Local operational + audit logs by local day: summary, filters, request timeline |
+| Telemetry | Local operational + audit logs by day: summary, filters, request timeline |
 | Upload | Browser uploader; resumable if interrupted |
 | Download | File list with search/sort, Open / Download / Copy signed link / Delete |
 | API | The REST contract, in-page |
@@ -248,8 +248,8 @@ Other endpoints:
 | `DELETE` | `/api/files/{id}` | Logical delete + cleanup job |
 | `GET` | `/api/cleanup-jobs/{id}` | Cleanup status |
 | `GET` | `/api/stats` | File/bot/cleanup statistics |
-| `GET` | `/api/telemetry/events?day=YYYY-MM-DD&from=<iso>&to=<iso>` | Telemetry events for one local day (`stats:read`) |
-| `GET` | `/api/telemetry/summary?day=YYYY-MM-DD&from=<iso>&to=<iso>` | Telemetry summary for one local day (`stats:read`) |
+| `GET` | `/api/telemetry/events?day=YYYY-MM-DD` | Telemetry events for one day (`stats:read`) |
+| `GET` | `/api/telemetry/summary?day=YYYY-MM-DD` | Telemetry summary for one day (`stats:read`) |
 | `GET` | `/api/telemetry/archives` | Telemetry archive index (`stats:read`) |
 | `GET` | `/api/telemetry/archives/{day}/download` | Decrypted telemetry log, JSONL (`stats:read`) |
 | `GET` | `/api/channels` | List bots |
@@ -284,10 +284,9 @@ parameter values, filenames, chat IDs, signed URLs, and Telegram
 file IDs are never stored. Audit is a filter over authenticated
 mutating API events, not a separate log.
 
-The dashboard views telemetry by browser-local day and local
-time; storage partitions stay UTC internally, and a local day is
-loaded across the partitions it overlaps. Two UTC days stay hot
-in D1. Older days are archived by
+Backend telemetry days are UTC for simplicity; the dashboard
+displays event times in local time. Today and yesterday (UTC) stay
+hot in D1. Older days are archived by
 cron to an encrypted regular file
 (`telemetry-YYYY-MM-DD.jsonl.gz.enc`, AES-256-GCM with a
 domain-separated subkey of `MASTER_ENCRYPTION_KEY`) stored through

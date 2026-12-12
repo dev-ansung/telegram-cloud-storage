@@ -6,12 +6,7 @@
 import { authenticate, requireScope } from "../auth/middleware";
 import type { AppContext } from "../context";
 import { badRequest, notFound } from "../http/errors";
-import {
-  decryptedArchiveJsonl,
-  listArchives,
-  loadTelemetryDay,
-  loadTelemetryRange,
-} from "./archive-service";
+import { decryptedArchiveJsonl, listArchives, loadTelemetryDay } from "./archive-service";
 import { filterEvents, isValidDay, summarizeEvents, utcDay } from "./events";
 import { getArchive } from "./repository";
 
@@ -41,16 +36,6 @@ function dayParam(url: URL, ctx: AppContext): string {
   return day;
 }
 
-/** Dashboard sends day as its local calendar day plus from/to instants
- * for that local day. Without from/to, day keeps its legacy meaning. */
-async function loadSelection(ctx: AppContext, url: URL, day: string) {
-  const from = url.searchParams.get("from");
-  const to = url.searchParams.get("to");
-  if (from === null && to === null) return loadTelemetryDay(ctx, day);
-  if (from === null || to === null) throw badRequest("from and to must be provided together");
-  return loadTelemetryRange(ctx, day, from, to);
-}
-
 function pageParams(url: URL): { limit: number; offset: number } {
   const limitRaw = url.searchParams.get("limit");
   const offsetRaw = url.searchParams.get("offset");
@@ -70,7 +55,7 @@ export async function telemetryEventsRoute(args: TelemetryHandlerArgs): Promise<
   const { ctx, url } = args;
   const day = dayParam(url, ctx);
   const { limit, offset } = pageParams(url);
-  const loaded = await loadSelection(ctx, url, day);
+  const loaded = await loadTelemetryDay(ctx, day);
   const filtered = filterEvents(loaded.events, {
     category: url.searchParams.get("category") ?? undefined,
     name: url.searchParams.get("name") ?? undefined,
@@ -95,7 +80,7 @@ export async function telemetrySummaryRoute(args: TelemetryHandlerArgs): Promise
   await requireStatsRead(args);
   const { ctx, url } = args;
   const day = dayParam(url, ctx);
-  const loaded = await loadSelection(ctx, url, day);
+  const loaded = await loadTelemetryDay(ctx, day);
   return jsonResponse(summarizeEvents(day, loaded.source, loaded.events));
 }
 

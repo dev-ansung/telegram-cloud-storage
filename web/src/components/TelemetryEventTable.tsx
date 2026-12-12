@@ -17,8 +17,7 @@ function categoryLabel(category: TelemetryEvent["category"]): string {
   return category === "http" ? "API" : category === "db" ? "DB" : category;
 }
 
-/** Expanded detail in local time; the internal UTC partition day is
- * not shown. */
+/** Expanded detail in local time; the backend partition day is not shown. */
 function displayEvent(event: TelemetryEvent): Record<string, unknown> {
   const { day: _partitionDay, ...rest } = event;
   return { ...rest, created_at: new Date(event.created_at).toLocaleString() };

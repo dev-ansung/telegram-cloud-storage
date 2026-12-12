@@ -44,16 +44,8 @@ const ROWS: Array<[string, string, string]> = [
   ["DELETE", "/api/files/:id", "Logical delete, creates a cleanup job (files:delete)"],
   ["GET", "/api/cleanup-jobs/:id", "Cleanup job status (files:read)"],
   ["GET", "/api/stats", "Storage and pool statistics (stats:read)"],
-  [
-    "GET",
-    "/api/telemetry/events?day=YYYY-MM-DD&from=<iso>&to=<iso>",
-    "Telemetry events for one local day (stats:read)",
-  ],
-  [
-    "GET",
-    "/api/telemetry/summary?day=YYYY-MM-DD&from=<iso>&to=<iso>",
-    "Telemetry summary for one local day (stats:read)",
-  ],
+  ["GET", "/api/telemetry/events?day=YYYY-MM-DD", "Telemetry events for one day (stats:read)"],
+  ["GET", "/api/telemetry/summary?day=YYYY-MM-DD", "Telemetry summary for one day (stats:read)"],
   ["GET", "/api/telemetry/archives", "Telemetry archive index (stats:read)"],
   ["GET", "/api/telemetry/archives/:day/download", "Decrypted telemetry archive log (stats:read)"],
   ["GET", "/api/channels", "List bots (channels:read)"],

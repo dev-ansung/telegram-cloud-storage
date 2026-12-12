@@ -195,7 +195,7 @@ export async function archiveAndPruneTelemetry(ctx: AppContext): Promise<{
 
 export interface LoadedTelemetryDay {
   day: string;
-  source: "hot" | "archive" | "mixed";
+  source: "hot" | "archive";
   events: TelemetryEvent[];
   archive: TelemetryArchiveRow | null;
 }
@@ -225,75 +225,6 @@ export async function loadTelemetryDay(ctx: AppContext, day: string): Promise<Lo
     .filter((line) => line.trim().length > 0)
     .map((line) => JSON.parse(line) as TelemetryEvent);
   return { day, source: "archive", events, archive };
-}
-
-/** Load a dashboard-local day as an instant range. Storage partitions
- * remain UTC days internally; a local day can span two partitions, so
- * load each overlapping partition (hot or archived) and keep only
- * events inside [from, to). The browser computes from/to from its own
- * timezone, including DST, so the dashboard never shows UTC days. */
-export async function loadTelemetryRange(
-  ctx: AppContext,
-  day: string,
-  from: string,
-  to: string,
-): Promise<LoadedTelemetryDay> {
-  const fromDate = new Date(from);
-  const toDate = new Date(to);
-  const spanMs = toDate.getTime() - fromDate.getTime();
-  if (
-    Number.isNaN(fromDate.getTime()) ||
-    Number.isNaN(toDate.getTime()) ||
-    spanMs <= 0 ||
-    spanMs > 48 * 60 * 60 * 1000
-  ) {
-    throw badRequest("from/to must be a valid range of at most 48 hours");
-  }
-  const fromIso = fromDate.toISOString();
-  const toIso = toDate.toISOString();
-  const today = utcDay(ctx.now());
-  const days: string[] = [];
-  for (
-    let cursor = utcDay(fromDate);
-    cursor <= utcDay(new Date(toDate.getTime() - 1));
-    cursor = addUtcDays(cursor, 1)
-  ) {
-    days.push(cursor);
-  }
-  const loadedDays = await Promise.all(
-    days.map(async (partitionDay): Promise<LoadedTelemetryDay> => {
-      if (partitionDay > today) {
-        // Local today in a UTC+ timezone reaches into a UTC day that
-        // has not started yet; it can only contain hot rows.
-        return {
-          day: partitionDay,
-          source: "hot",
-          events: await listHotEvents(ctx.rawDb, partitionDay),
-          archive: null,
-        };
-      }
-      return loadTelemetryDay(ctx, partitionDay);
-    }),
-  );
-  const byId = new Map<string, TelemetryEvent>();
-  for (const loaded of loadedDays) {
-    for (const event of loaded.events) {
-      if (event.created_at >= fromIso && event.created_at < toIso) byId.set(event.id, event);
-    }
-  }
-  const events = [...byId.values()].sort(
-    (a, b) =>
-      a.created_at.localeCompare(b.created_at) ||
-      a.request_id.localeCompare(b.request_id) ||
-      a.seq - b.seq,
-  );
-  const sources = new Set(loadedDays.map((loaded) => loaded.source));
-  return {
-    day,
-    source: sources.size > 1 ? "mixed" : (loadedDays[0]?.source ?? "hot"),
-    events,
-    archive: null,
-  };
 }
 
 /** Decrypted JSONL bytes for an archive manifest row. Admin-only at

@@ -1047,10 +1047,10 @@ guessed message ID.
                                                                                                     metrics
 
   `GET`             `/api/telemetry/events`                                   `stats:read`          Telemetry events,
-                                                                                                    one local day (§17)
+                                                                                                    one UTC day (§17)
 
   `GET`             `/api/telemetry/summary`                                  `stats:read`          Telemetry summary,
-                                                                                                    one local day (§17)
+                                                                                                    one UTC day (§17)
 
   `GET`             `/api/telemetry/archives`                                 `stats:read`          Telemetry archive
                                                                                                     index (§17)
@@ -1417,11 +1417,9 @@ names, SQL fingerprints, IDs, counts, durations, and outcomes only.
   bot that can read the channel makes that day's logs unreadable;
   the manifest remains.
 - Older days load on demand: the dashboard Telemetry tab picks a
-  browser-local day, sends that day's local-midnight range as
-  `from`/`to` instants (DST handled by the browser), and the Worker
-  loads the overlapping UTC partitions from D1 and/or by
-  decrypting/decompressing archives, keeping only events inside
-  the local range. Event times are displayed in local time. Archival is
+  UTC day and the Worker serves today/yesterday from D1 and older
+  days by decrypting/decompressing the archive. Event times are
+  displayed in local time. Archival is
   transparent in the UI (no hot/cold badge or archive controls).
   There is no decrypted cache and no signed URL for decrypted
   logs; the decrypted JSONL download endpoint requires

@@ -9,7 +9,6 @@ import {
   archiveAndPruneTelemetry,
   archiveTelemetryDay,
   loadTelemetryDay,
-  loadTelemetryRange,
 } from "../src/telemetry/archive-service";
 import type { TelemetryEvent } from "../src/telemetry/events";
 import { listHotEvents } from "../src/telemetry/repository";
@@ -117,37 +116,6 @@ describe("telemetry cold archive", () => {
     expect((await listHotEvents(env.db, "2026-12-12")).length).toBe(1);
     const loaded11 = await loadTelemetryDay(env.ctx, "2026-12-11");
     expect(loaded11.events.map((e) => e.id)).toEqual(day11.map((e) => e.id));
-  });
-
-  it("loads a local-day range across UTC partitions, archive plus hot", async () => {
-    const env = await makeTestEnv(16);
-    await makeTestChannel(env.ctx);
-    env.ctx.now = () => new Date("2026-12-12T12:00:00.000Z");
-    const at = (id: string, createdAt: string): TelemetryEvent => ({
-      ...sampleEvent(createdAt.slice(0, 10), 1),
-      id,
-      created_at: createdAt,
-      request_id: `req-${id}`,
-    });
-    await seedEvents(env.db, [
-      at("before", "2026-12-10T07:59:59.000Z"),
-      at("archive-part", "2026-12-10T20:00:00.000Z"),
-      at("hot-part", "2026-12-11T07:00:00.000Z"),
-      at("after", "2026-12-11T08:00:00.000Z"),
-    ]);
-    await archiveTelemetryDay(env.ctx, "2026-12-10");
-    await env.db.prepare("DELETE FROM telemetry_events WHERE day = ?").bind("2026-12-10").run();
-
-    // America/Los_Angeles local day 2026-12-10 is 08:00Z to next 08:00Z.
-    const loaded = await loadTelemetryRange(
-      env.ctx,
-      "2026-12-10",
-      "2026-12-10T08:00:00.000Z",
-      "2026-12-11T08:00:00.000Z",
-    );
-    expect(loaded.day).toBe("2026-12-10");
-    expect(loaded.source).toBe("mixed");
-    expect(loaded.events.map((e) => e.id)).toEqual(["archive-part", "hot-part"]);
   });
 
   it("empty day archives as a complete manifest with no file", async () => {
