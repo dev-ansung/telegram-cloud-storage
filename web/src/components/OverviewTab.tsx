@@ -61,9 +61,9 @@ export function OverviewTab({ stats, statsError, connected, onRefresh }: Overvie
         </CardHeader>
         <CardContent className="space-y-2 text-sm text-muted-foreground">
           <p>
-            Phase 1 is live on this Worker. MCP is Phase 3 and not live yet (the endpoint returns
-            501). Uploads are striped across bots with mid-upload re-placement on bot failure. This
-            service is not production-ready yet — see the repo README for the release gates.
+            Storage, dashboard, telemetry, and MCP are live on this Worker. Uploads are striped
+            across bots with mid-upload re-placement on bot failure. This service is not
+            production-ready yet — see the repo README for the release gates.
           </p>
           <p>
             Chunk size: 16 MiB (16,777,216 bytes). Files are split into 16 MiB parts, uploaded to

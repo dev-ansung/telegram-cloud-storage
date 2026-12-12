@@ -14,7 +14,8 @@
 import { type AuthContext, authenticate, requireScope } from "../auth/middleware";
 import { DOWNLOAD_SCOPE, UPLOAD_SCOPE, verifyCapability } from "../auth/signing";
 import { type AppContext, type Env, buildContext } from "../context";
-import { retireCredential, rotateCredential } from "../pool/credentials";
+import { handleMcpRequest } from "../mcp/server";
+import { retireChannelCredential, rotateCredential } from "../pool/credentials";
 import { checkChannelHealth } from "../pool/health";
 import {
   createChannel,
@@ -148,20 +149,6 @@ interface RouteEntry {
   /** Path segments; literals must match, `:name` captures one segment. */
   pattern: string[];
   handler: Handler;
-}
-
-function mcpNotImplemented(requestId: string): Response {
-  // MCP transport is Phase 3 (TECHNICAL.md §15).
-  return Response.json(
-    {
-      error: {
-        code: "not_implemented",
-        message: "MCP endpoint is not implemented yet (Phase 3)",
-        request_id: requestId,
-      },
-    },
-    { status: 501 },
-  );
 }
 
 // --- Signed transfer routes (no bearer token) -------------------------
@@ -388,7 +375,7 @@ async function rotateCredentialRoute({ request, ctx, params }: HandlerArgs): Pro
 async function retireCredentialRoute({ request, ctx, params }: HandlerArgs): Promise<Response> {
   await requireAuth(request, ctx, "credentials:write");
   const credentialId = routeParam(params, "credentialId");
-  await retireCredential(ctx, credentialId);
+  await retireChannelCredential(ctx, routeParam(params, "id"), credentialId);
   return jsonResponse({ credential_id: credentialId, status: "retired" });
 }
 
@@ -497,17 +484,22 @@ export async function handleRequest(
   return withCors(response);
 }
 
-function publicRoute(
+async function publicRoute(
   request: Request,
   ctx: AppContext,
   requestId: string,
   parts: string[],
   url: URL,
-): Response | null {
+): Promise<Response | null> {
   const method = request.method;
   if (method === "OPTIONS") {
     ctx.telemetry.routeName = `OPTIONS /${parts[0] ?? ""}`;
-    if (parts[0] === "api" || parts[0] === "transfer" || url.pathname === "/healthz") {
+    if (
+      parts[0] === "api" ||
+      parts[0] === "transfer" ||
+      url.pathname === "/healthz" ||
+      url.pathname === "/mcp"
+    ) {
       return preflightResponse();
     }
     throw notFound();
@@ -520,9 +512,8 @@ function publicRoute(
     ctx.telemetry.routeName = `GET ${url.pathname}`;
     return adminPageResponse();
   }
-  if (parts[0] === "mcp") {
-    ctx.telemetry.routeName = `${method} /mcp`;
-    return mcpNotImplemented(requestId);
+  if (url.pathname === "/mcp") {
+    return handleMcpRequest(request, ctx, requestId);
   }
   return null;
 }
@@ -532,7 +523,7 @@ async function route(request: Request, ctx: AppContext, requestId: string): Prom
   const parts = url.pathname.split("/").filter((p) => p.length > 0);
   const method = request.method;
 
-  const publicResponse = publicRoute(request, ctx, requestId, parts, url);
+  const publicResponse = await publicRoute(request, ctx, requestId, parts, url);
   if (publicResponse) return publicResponse;
   for (const entry of ROUTES) {
     if (!entry.methods.includes(method)) continue;

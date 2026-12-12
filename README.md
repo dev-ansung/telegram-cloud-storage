@@ -21,8 +21,8 @@ what it is, how to run your own instance, and where details live.
   real Telegram channel and Cloudflare deployment.
 - **Not production-ready.** No load testing, no operational
   runbooks yet (release gates: TECHNICAL.md §18.4).
-- **MCP is Phase 3 and not live.** `/mcp` returns `501` today
-  (contract: TECHNICAL.md §15). License: MIT.
+- **MCP is live.** Stateless Streamable HTTP at `/mcp` with scoped
+  bearer auth (contract: TECHNICAL.md §15). License: MIT.
 
 ## How it works
 
@@ -205,7 +205,7 @@ Disconnect or on a 401. No token is embedded in the page.
 | Upload | Browser uploader; resumable if interrupted |
 | Download | File list with search/sort, Open / Download / Copy signed link / Delete |
 | API | The REST contract, in-page |
-| MCP | Tool inventory (Phase 3, not live yet) |
+| MCP | Connect an MCP client: endpoint, commands, tool inventory |
 | Settings | Bot pool (Add bot / Edit bot / Refresh health), load-balancing pie with inline priority editing, cleanup-job lookup |
 
 Priority is edited inline in the load-balancing legend in Settings;
@@ -260,6 +260,7 @@ Other endpoints:
 | `POST` | `/api/channels/{id}/credentials` | Rotate bot token (new credential version) |
 | `POST` | `/api/channels/{id}/credentials/{credential_id}/retire` | Retire an old credential version |
 | `DELETE` | `/api/channels/{id}` | Disable a bot (history preserved) |
+| `POST` | `/mcp` | MCP Streamable HTTP (scoped bearer token; tools filtered by scope) |
 
 Download notes: playable types (video, audio, image, PDF, text)
 are served inline so a signed link plays in the browser;
@@ -299,19 +300,34 @@ so an archive failure keeps the rows. Losing
 `MASTER_ENCRYPTION_KEY`, deleting an archive file, or losing every
 bot makes that day's logs unreadable. Full design: TECHNICAL.md §17.
 
-## MCP (Phase 3, not live)
+## MCP
 
-The plan is a remote MCP endpoint (Streamable HTTP) over the same
-services, authenticated with a scoped bearer token. Tools never
-carry file bytes; clients move data through the signed transfer
-URLs above. The endpoint currently returns `501`.
+Remote MCP over stateless Streamable HTTP at `POST /mcp` (JSON
+responses, no session; `GET`/`DELETE` return `405`), authenticated
+with a scoped bearer token on every request. `tools/list` only shows
+tools the token's scopes allow, and handlers enforce the same scopes
+as REST. Tools never carry file bytes: `create_upload` returns a
+signed part URL template to PUT parts over HTTP (one part in flight
+per bot, parallel only across bots), and `get_download_url` returns a
+signed HTTP download URL.
 
-Planned tools — file/transfer: `create_upload`, `get_upload_status`,
+``` bash
+claude mcp add --transport http telegram-storage https://storage.example.com/mcp \
+  --header "Authorization: Bearer YOUR_SCOPED_API_TOKEN"
+
+export TELEGRAM_STORAGE_TOKEN=YOUR_SCOPED_API_TOKEN
+codex mcp add telegram-storage --url https://storage.example.com/mcp \
+  --bearer-token-env-var TELEGRAM_STORAGE_TOKEN
+```
+
+Tools — file/transfer: `create_upload`, `get_upload_status`,
 `complete_upload`, `cancel_upload`, `list_files`, `get_file_info`,
 `get_download_url`, `delete_file`, `get_cleanup_status`,
 `get_storage_stats`; pool administration: `list_channels`,
 `create_channel`, `update_channel`, `rotate_channel_credential`,
 `retire_channel_credential`, `disable_channel` (TECHNICAL.md §15).
+Give an agent only the scopes it needs; pool/credential mutation
+needs admin scopes.
 
 ## Configuration
 
@@ -368,7 +384,6 @@ npm run check            # the gate: Biome lint + typecheck + web freshness + te
 - **Not production-ready.** No load testing, no operational
   runbooks, and no alerting yet (TECHNICAL.md §18.4). Local
   telemetry exists (§17) but nothing pages you.
-- **MCP not implemented** (Phase 3); use REST or the dashboard.
 
 ## Documentation
 

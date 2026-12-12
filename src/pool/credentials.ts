@@ -112,6 +112,30 @@ export async function rotateCredential(
   return row;
 }
 
+/**
+ * Retire a credential version only when it belongs to the named
+ * channel's bot identity. The channel ID is never trusted on its own:
+ * a credential from a different bot is rejected, not retired.
+ */
+export async function retireChannelCredential(
+  ctx: AppContext,
+  channelId: string,
+  credentialId: string,
+): Promise<void> {
+  const channel = await findChannelById(ctx.db, channelId);
+  if (!channel) throw new HttpError(404, "not_found", "Channel not found");
+  const credential = await findCredentialById(ctx.db, credentialId);
+  if (!credential) throw new HttpError(404, "not_found", "Credential version not found");
+  if (credential.bot_identity_id !== channel.bot_identity_id) {
+    throw new HttpError(
+      422,
+      "bot_identity_mismatch",
+      "Credential version does not belong to this channel's bot identity",
+    );
+  }
+  await retireCredential(ctx, credentialId);
+}
+
 export async function retireCredential(ctx: AppContext, credentialId: string): Promise<void> {
   const row = await findCredentialById(ctx.db, credentialId);
   if (!row) throw new HttpError(404, "not_found", "Credential version not found");

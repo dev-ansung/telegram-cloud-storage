@@ -1,25 +1,20 @@
 // Tool-to-service bindings (TECHNICAL.md §15.1, §15.2).
-// Scaffold stub — see TECHNICAL.md. Not implemented yet; do not
-// treat this as working behaviour.
+// File/transfer tools live in file-tools.ts, pool/credential tools in
+// channel-tools.ts, schemas in schemas.ts, scope metadata and safe
+// result/error plumbing in shared.ts. Handlers call the same services
+// as REST and enforce the same scopes.
 
-// Tool inventory from TECHNICAL.md §15.1. Names only — no handlers yet.
-export const MCP_TOOL_NAMES = [
-  "create_upload",
-  "get_upload_status",
-  "complete_upload",
-  "cancel_upload",
-  "list_files",
-  "get_file_info",
-  "get_download_url",
-  "delete_file",
-  "get_cleanup_status",
-  "get_storage_stats",
-  "list_channels",
-  "create_channel",
-  "update_channel",
-  "rotate_channel_credential",
-  "retire_channel_credential",
-  "disable_channel",
-] as const;
+import type { McpServer } from "@modelcontextprotocol/server";
+import { registerChannelTools } from "./channel-tools";
+import { registerFileTools } from "./file-tools";
+import type { McpToolDeps } from "./shared";
 
-export type McpToolName = (typeof MCP_TOOL_NAMES)[number];
+export { MCP_TOOL_META, MCP_TOOL_NAMES, isMcpToolName } from "./shared";
+export type { McpToolDeps, McpToolMeta, McpToolName } from "./shared";
+
+/** Register all 16 tools. tools/list visibility is filtered by scope
+ * in server.ts; handlers still enforce scope on every call. */
+export function registerMcpTools(server: McpServer, deps: McpToolDeps): void {
+  registerFileTools(server, deps);
+  registerChannelTools(server, deps);
+}

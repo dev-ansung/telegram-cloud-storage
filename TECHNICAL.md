@@ -4,8 +4,9 @@
 > implemented and has been verified end to end against a real
 > Telegram channel and Cloudflare deployment (striped uploads,
 > hash-verified downloads, Range reads, delete/cleanup). It is not
-> production-ready until the §18.4 release gates are met, and the
-> MCP endpoint (§15) is Phase 3 — specified here, not yet live.
+> production-ready until the §18.4 release gates are met. The MCP
+> endpoint (§15) is implemented: stateless Streamable HTTP at
+> `POST /mcp` with scoped bearer auth.
 
 ## How to read this document
 
@@ -222,8 +223,11 @@ Cron Trigger --> durable cleanup/reconciliation service
   `src/mcp/server.ts`                 MCP server factory and transport
                                       adapter
 
-  `src/mcp/tools.ts`                  Zod schemas and tool-to-service
-                                      bindings
+  `src/mcp/tools.ts`                  Tool registry
+  `src/mcp/schemas.ts`                Strict Zod input/output schemas
+  `src/mcp/file-tools.ts`             File/transfer tool bindings
+  `src/mcp/channel-tools.ts`          Pool/credential tool bindings
+  `src/mcp/shared.ts`                 Scope map, safe results/errors
 
   `migrations/`                       Ordered D1 SQL migrations
 
@@ -231,10 +235,12 @@ Cron Trigger --> durable cleanup/reconciliation service
                                       end-to-end tests
   -----------------------------------------------------------------------
 
-Use package versions and import paths that are verified against the
-installed SDK at implementation time. Do not mix incompatible MCP SDK
-generations or copy obsolete examples without compiling and testing
-them.
+MCP dependencies are exact-pinned: `@modelcontextprotocol/server`
+2.5.0 and `zod` 4.6.7 at runtime, `@modelcontextprotocol/client`
+2.5.0 in tests. Do not mix incompatible MCP SDK generations or copy
+obsolete examples without compiling and testing them. The Worker
+bundle must be built with the `workerd` export condition so the SDK
+uses its Workers shims, not Node shims.
 
 ## 4. Telegram pool model
 
@@ -1082,8 +1088,10 @@ guessed message ID.
                                                                                                     (token entered
                                                                                                     in page)
 
-  `*`               `/mcp`                                                    —                     Phase 3; `501`
-                                                                                                    until implemented
+  `POST`            `/mcp`                                                    scoped bearer     MCP Streamable HTTP
+                                                                                                    (§15)
+  `GET`, `DELETE`   `/mcp`                                                    —                     `405` (stateless,
+                                                                                                    POST-only)
   -------------------------------------------------------------------------------------------------------------------
 
 ### 11.2 Response and error conventions
@@ -1261,43 +1269,92 @@ deployment documentation.
 
 ## 15. MCP contract
 
-> **Status: Phase 3, not implemented.** `/mcp` returns `501` today
-> and `src/mcp/*` are stubs. This section is the contract for when
-> it is built; nothing here is live behaviour yet.
+> **Status: implemented.** Stateless Streamable HTTP at `POST /mcp`
+> over the same services as REST, using the official MCP TypeScript
+> SDK server package. A fresh server and transport are created per
+> request; responses are JSON (`enableJsonResponse`), there is no
+> session ID, and `GET`/`DELETE /mcp` return `405` with
+> `Allow: POST, OPTIONS`. `OPTIONS` answers CORS preflight for
+> browser MCP clients.
 
-Use the MCP Streamable HTTP transport with a server implementation
-compatible with the selected Cloudflare runtime/SDK versions. Pin
-dependencies and test the protocol against at least two real MCP
-clients.
+Every `POST /mcp` requires a valid scoped bearer token, including
+`initialize` and `tools/list`; missing/invalid auth is HTTP `401`
+with `WWW-Authenticate: Bearer` and a safe JSON-RPC error. POST
+bodies are bounded to 64 KiB before SDK parsing (metadata only; the
+largest input is a bot token). `tools/list` only shows tools the
+token's scopes allow; visibility is not authorization, and every
+handler enforces its scope again. Scope failures and service
+failures return MCP `isError` results with a safe stable
+`{error: {code, message}}`; protocol failures (unknown tool, parse
+errors) remain JSON-RPC errors. Bot tokens and bearer tokens are
+never returned, echoed in errors, or logged; JSON-RPC bodies and
+arguments are not logged either. Telemetry records only the
+method/tool name, required scope, actor token ID, and resource ID.
+
+Client examples (placeholders only):
+
+``` bash
+claude mcp add --transport http telegram-storage https://storage.example.com/mcp \
+  --header "Authorization: Bearer YOUR_SCOPED_API_TOKEN"
+
+export TELEGRAM_STORAGE_TOKEN=YOUR_SCOPED_API_TOKEN
+codex mcp add telegram-storage --url https://storage.example.com/mcp \
+  --bearer-token-env-var TELEGRAM_STORAGE_TOKEN
+```
 
 ### 15.1 Tool inventory
 
-File and transfer: - `create_upload` - `get_upload_status` -
-`complete_upload` - `cancel_upload` - `list_files` - `get_file_info` -
-`get_download_url` - `delete_file` - `get_cleanup_status` -
-`get_storage_stats`
+File and transfer: - `create_upload` (`uploads:create`) -
+`get_upload_status` (`uploads:read`) - `complete_upload`
+(`uploads:complete`) - `cancel_upload` (`uploads:cancel`) -
+`list_files` (`files:read`) - `get_file_info` (`files:read`) -
+`get_download_url` (`files:download`) - `delete_file`
+(`files:delete`) - `get_cleanup_status` (`files:read`) -
+`get_storage_stats` (`stats:read`)
 
-Pool and credential administration: - `list_channels` -
-`create_channel` - `update_channel` - `rotate_channel_credential` -
-`retire_channel_credential` - `disable_channel`
+Pool and credential administration: - `list_channels`
+(`channels:read`) - `create_channel` (`channels:write`) -
+`update_channel` (`channels:write`) - `rotate_channel_credential`
+(`credentials:write`) - `retire_channel_credential`
+(`credentials:write`) - `disable_channel` (`channels:delete`)
 
 ### 15.2 Tool rules
 
--   Define every input with strict Zod validation.
--   Return structured, bounded metadata only.
--   Never return binary content or Telegram file URLs.
--   Return signed transfer URLs only for the exact requested resource
-    and operation.
--   Enforce scopes inside tool handlers.
--   Apply the same service-level validation and idempotency rules as
-    REST.
--   Keep tool descriptions explicit about destructive effects and
-    external network operations.
+-   Every input is strict Zod validation (unknown keys rejected,
+    strings/ints bounded); every tool declares an output schema and
+    returns `structuredContent` plus a JSON text block.
+-   Return structured, bounded metadata only. Never return binary
+    content or Telegram file URLs.
+-   `create_upload` / `get_upload_status` return an absolute signed
+    `upload_url`, an explicit `part_url_template` with
+    `{part_number}`, `part_upload_method: "PUT"`, chunk size/total,
+    uploaded/missing chunks, `part_assignments`, expiry, and the
+    scheduling rule: one part in flight per bot, parallelism only
+    across bots. `get_download_url` returns only the absolute signed
+    `download_url` and expiry. Signed URLs are returned only for the
+    exact requested resource and operation, and are bearer
+    credentials until they expire.
+-   Enforce scopes inside tool handlers; apply the same
+    service-level validation and idempotency rules as REST
+    (`create_upload` accepts an `idempotency_key`).
+-   Tool descriptions and annotations (`readOnlyHint`,
+    `destructiveHint`, `idempotentHint`, `openWorldHint`) state
+    destructive effects, Telegram external calls, signed-URL byte
+    transfer, and bot-token secrecy explicitly.
 -   Require administrative scopes for credential and pool mutation.
--   Use stateless request handling unless the selected MCP transport
-    implementation requires a documented session strategy.
--   Test GET/POST/DELETE transport behavior, authentication, concurrent
-    requests, and client disconnects.
+    `retire_channel_credential` validates the credential belongs to
+    the named channel's bot identity before retiring.
+-   Stateless request handling; no session strategy.
+-   Tests cover initialize, notifications, ping, scope-filtered
+    `tools/list`, unauthenticated `401`, `GET`/`DELETE` `405`, CORS
+    preflight, invalid JSON, oversized bodies, unknown tools,
+    invalid arguments, scope denial, structured content,
+    annotations/schemas, the full signed-URL upload/download/delete
+    lifecycle, channel administration with mock Telegram, secret
+    redaction in outputs and telemetry, concurrent calls, and the
+    official MCP client over Streamable HTTP. A second real client
+    and client-disconnect behavior remain release-gate verification
+    (§18.4), not claimed here.
 
 ## 16. Configuration contract
 

@@ -60,6 +60,11 @@ const ROWS: Array<[string, string, string]> = [
     "/api/channels/:id/credentials/:credentialId/retire",
     "Retire a credential version (credentials:write)",
   ],
+  [
+    "POST",
+    "/mcp",
+    "MCP Streamable HTTP, stateless JSON; scoped bearer token, tools filtered by scope",
+  ],
 ];
 
 export function ApiTab() {

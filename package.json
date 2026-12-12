@@ -1,7 +1,7 @@
 {
   "name": "telegram-cloud-storage",
   "version": "0.1.0",
-  "description": "Telegram-backed file storage on Cloudflare Workers + D1 (Phase 1 core implemented; MCP is Phase 3; not production-ready until the TECHNICAL.md §18.4 gates are met)",
+  "description": "Telegram-backed file storage on Cloudflare Workers + D1 (core storage, dashboard, telemetry, and MCP implemented; not production-ready until the TECHNICAL.md \u00a718.4 gates are met)",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -20,8 +20,13 @@
   "devDependencies": {
     "@biomejs/biome": "1.9.4",
     "@cloudflare/workers-types": "4.20250109.0",
+    "@modelcontextprotocol/client": "2.5.0",
     "typescript": "5.7.3",
     "vitest": "3.0.5",
     "wrangler": "3.99.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.5.0",
+    "zod": "4.6.7"
   }
 }
