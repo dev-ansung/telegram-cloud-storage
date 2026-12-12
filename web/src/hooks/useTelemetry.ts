@@ -3,10 +3,30 @@ import type { Channel, TelemetryEvent, TelemetryEventsPage, TelemetrySummary } f
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const PAGE = 100;
-export function utcDay(offsetDays = 0): string {
+
+/** Browser-local calendar day, YYYY-MM-DD. Telemetry is viewed in
+ * local time; the server only uses UTC partitions internally. */
+export function localDay(offsetDays = 0): string {
   const d = new Date();
-  d.setUTCDate(d.getUTCDate() + offsetDays);
-  return d.toISOString().slice(0, 10);
+  d.setDate(d.getDate() + offsetDays);
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const date = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${month}-${date}`;
+}
+
+/** Local-midnight to next-local-midnight instants for a local day.
+ * Constructing both ends as local dates handles DST transitions. */
+function localDayRange(day: string): { from: string; to: string } {
+  const [year = 1970, month = 1, date = 1] = day.split("-").map(Number);
+  return {
+    from: new Date(year, month - 1, date).toISOString(),
+    to: new Date(year, month - 1, date + 1).toISOString(),
+  };
+}
+
+function dayParams(day: string): URLSearchParams {
+  const { from, to } = localDayRange(day);
+  return new URLSearchParams({ day, from, to });
 }
 
 function eventParams(
@@ -17,7 +37,9 @@ function eventParams(
   botId: string,
   search: string,
 ): URLSearchParams {
-  const params = new URLSearchParams({ day, limit: String(PAGE), offset: String(offset) });
+  const params = dayParams(day);
+  params.set("limit", String(PAGE));
+  params.set("offset", String(offset));
   if (category === "audit") params.set("audit", "1");
   else if (category !== "all") params.set("category", category);
   if (outcome !== "all") params.set("outcome", outcome);
@@ -31,7 +53,7 @@ function eventParams(
 }
 
 export function useTelemetry(token: string, connected: boolean, channels: Channel[]) {
-  const [day, setDay] = useState(() => utcDay());
+  const [day, setDay] = useState(() => localDay());
   const [summary, setSummary] = useState<TelemetrySummary | null>(null);
   const [events, setEvents] = useState<TelemetryEvent[]>([]);
   const [total, setTotal] = useState(0);
@@ -64,7 +86,7 @@ export function useTelemetry(token: string, connected: boolean, channels: Channe
       );
       try {
         const [sum, page] = await Promise.all([
-          api<TelemetrySummary>(token, `/api/telemetry/summary?day=${nextDay}`),
+          api<TelemetrySummary>(token, `/api/telemetry/summary?${dayParams(nextDay).toString()}`),
           api<TelemetryEventsPage>(token, `/api/telemetry/events?${params.toString()}`),
         ]);
         setSummary(sum);
@@ -88,7 +110,7 @@ export function useTelemetry(token: string, connected: boolean, channels: Channe
   useEffect(() => {
     if (!connected || booted.current) return;
     booted.current = true;
-    void load(utcDay());
+    void load(localDay());
   }, [connected, load]);
 
   const pickDay = (next: string) => {

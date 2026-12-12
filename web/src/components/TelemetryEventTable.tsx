@@ -17,6 +17,13 @@ function categoryLabel(category: TelemetryEvent["category"]): string {
   return category === "http" ? "API" : category === "db" ? "DB" : category;
 }
 
+/** Expanded detail in local time; the internal UTC partition day is
+ * not shown. */
+function displayEvent(event: TelemetryEvent): Record<string, unknown> {
+  const { day: _partitionDay, ...rest } = event;
+  return { ...rest, created_at: new Date(event.created_at).toLocaleString() };
+}
+
 interface TelemetryEventTableProps {
   events: TelemetryEvent[];
   loading: boolean;
@@ -115,7 +122,7 @@ export function TelemetryEventTable({
                     <Collapsible open>
                       <CollapsibleContent>
                         <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-all">
-                          {JSON.stringify(event, null, 2)}
+                          {JSON.stringify(displayEvent(event), null, 2)}
                         </pre>
                       </CollapsibleContent>
                     </Collapsible>

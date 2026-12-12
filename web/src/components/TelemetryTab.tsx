@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { useTelemetry, utcDay } from "@/hooks/useTelemetry";
+import { localDay, useTelemetry } from "@/hooks/useTelemetry";
 import type { Channel } from "@/lib/types";
 
 const CATEGORIES = [
@@ -25,8 +25,8 @@ interface TelemetryTabProps {
 }
 
 function dayToggleValue(day: string): string {
-  if (day === utcDay()) return "today";
-  if (day === utcDay(-1)) return "yesterday";
+  if (day === localDay()) return "today";
+  if (day === localDay(-1)) return "yesterday";
   return "";
 }
 
@@ -74,19 +74,19 @@ export function TelemetryTab({ token, connected, channels }: TelemetryTabProps) 
             <ToggleGroup
               type="single"
               value={dayToggleValue(day)}
-              onValueChange={(v) => v && pickDay(v === "today" ? utcDay() : utcDay(-1))}
+              onValueChange={(v) => v && pickDay(v === "today" ? localDay() : localDay(-1))}
               aria-label="Day"
             >
               <ToggleGroupItem value="today">Today</ToggleGroupItem>
               <ToggleGroupItem value="yesterday">Yesterday</ToggleGroupItem>
             </ToggleGroup>
             <div className="space-y-1">
-              <Label htmlFor="telemetry-day">Day (UTC)</Label>
+              <Label htmlFor="telemetry-day">Day</Label>
               <Input
                 id="telemetry-day"
                 type="date"
                 value={day}
-                max={utcDay()}
+                max={localDay()}
                 onChange={(e) => e.target.value && pickDay(e.target.value)}
                 className="w-44"
               />
@@ -222,7 +222,7 @@ export function TelemetryTab({ token, connected, channels }: TelemetryTabProps) 
             </Button>
           ) : total > 0 ? (
             <p className="text-sm text-muted-foreground">
-              Showing {events.length} of {total} events for {day} (UTC).
+              Showing {events.length} of {total} events for {day} (local time).
             </p>
           ) : null}
         </CardContent>
