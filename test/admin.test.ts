@@ -58,7 +58,7 @@ async function call(
 }
 
 describe("admin dashboard (GET / and /admin)", () => {
-  it("serves the same HTML page at / and /admin, with all six tabs", async () => {
+  it("serves the same React app at / and /admin, with all six tabs", async () => {
     const env = await makeTestEnv(16);
     const routerEnv = routerEnvFor(env);
     const factory: Factory = (token: string) => env.mock.clientFor(token);
@@ -66,55 +66,47 @@ describe("admin dashboard (GET / and /admin)", () => {
       const res = await call(routerEnv, factory, "GET", path);
       expect(res.status).toBe(200);
       expect(res.headers.get("Content-Type")).toContain("text/html");
+      // The page is a React root plus one inlined bundle; tab labels and
+      // UI copy live in that bundle as string literals.
+      expect(res.text).toContain('<div id="root">');
       for (const tab of ["Overview", "Upload", "Download", "API", "MCP", "Settings"]) {
         expect(res.text).toContain(tab);
       }
       expect(res.text).toContain("Admin API token");
       // Pool interaction: one "Add bot" button, per-row "Edit bot", one
-      // pool "Refresh" that health-checks every bot. Both forms are
-      // hidden until opened, and there is no per-channel Check button.
+      // pool "Refresh" that health-checks every bot. Both forms live in
+      // Dialogs that open only on demand.
       expect(res.text).toContain("Add bot");
       expect(res.text).toContain("Edit bot");
       expect(res.text).toContain("Refresh");
-      expect(res.text).toContain('id="addCard" style="display:none"');
-      expect(res.text).toContain('id="editCard" style="display:none"');
-      expect(res.text).not.toContain(">Check<");
+      expect(res.text).toContain("Priority (1–1000, default 100)");
+      expect(res.text).toContain("Priority (1–1000)");
       // Labels in the operator's words: bot, not destination; the
       // internal ch_… ID is not shown in the pool rows.
       expect(res.text).toContain("Each bot posts to one private channel.");
       expect(res.text).not.toContain("Destination name");
-      expect(res.text).not.toContain(">Channel</th><th>Bot</th>");
-      // Priority lives in both forms: default 100 on add, pre-filled
-      // with the current value on edit.
-      expect(res.text).toContain('id="chPriority" value="100"');
-      expect(res.text).toContain('id="edPriority"');
       // Filetype-agnostic files: one primary "Open" action per file (the
       // browser plays video/audio/PDF/images inline and downloads the
       // rest). No Watch/Listen buttons, no in-page player.
-      expect(res.text).toContain('textContent = "Open"');
-      expect(res.text).not.toContain('textContent = "Watch"');
-      expect(res.text).not.toContain('textContent = "Listen"');
-      expect(res.text).not.toContain('id="playerOverlay"');
-      expect(res.text).not.toContain('id="playerVideo"');
-      // The Download button forces an attachment with ?download=1.
-      expect(res.text).toContain('"&download=1"');
-      // Regression test for the 2026-12-11 site outage: the dashboard's
-      // inline script must actually parse. Biome only lints the TS
-      // template literal as a string, so a broken regex escape inside it
-      // ("/^https?:\\/\\//i" cooked to "/^https?:///i", whose "//"
-      // commented out the rest of the line and left the IIFE unclosed)
-      // passed `npm run check` and shipped a dead page. Parsing the
-      // rendered script here makes that impossible to miss again.
-      const script = res.text.match(/<script>([\s\S]*?)<\/script>/);
-      expect(script).not.toBeNull();
-      expect(() => new vm.Script(script?.[1] ?? "")).not.toThrow();
-      // Signed URLs are absolute (the API returns the full origin), so
-      // the player and Copy-signed-link must use them as-is: prepending
-      // the origin again produced a doubled
-      // "https://storage.ansung.devhttps://storage.ansung.dev/…" URL.
-      expect(res.text).toContain("function absUrl(u)");
-      expect(res.text).toContain("absUrl(res.download_url)");
-      expect(res.text).not.toContain("window.location.origin + res.download_url");
+      expect(res.text).toContain("Copy signed link");
+      expect(res.text).not.toContain('"Watch"');
+      expect(res.text).not.toContain('"Listen"');
+      expect(res.text).not.toContain("playerOverlay");
+      // The Download action forces an attachment with ?download=1.
+      expect(res.text).toContain("&download=1");
+      // Regression test for the 2026-12-11 site outage: the served
+      // inline script must actually parse. The old dashboard embedded
+      // its JS in a TS template literal, which Biome only lints as a
+      // string — a broken regex escape inside it passed `npm run check`
+      // and shipped a dead page. Parsing the rendered script here makes
+      // that impossible to miss again, for the React build too.
+      const blocks = [...res.text.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)];
+      expect(blocks.length).toBeGreaterThan(0);
+      const appScript = blocks
+        .map((b) => b[1] ?? "")
+        .reduce((a, b) => (a.length >= b.length ? a : b), "");
+      expect(appScript.length).toBeGreaterThan(100_000);
+      expect(() => new vm.Script(appScript)).not.toThrow();
       expect(res.text).not.toContain("mock-bot-token");
     }
   });

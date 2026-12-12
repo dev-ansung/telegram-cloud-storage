@@ -12,7 +12,7 @@ import { TEST_BOT_ID, TEST_BOT_TOKEN, TEST_CHAT_ID, makeTestEnv } from "./test-c
 
 describe("validateChatId", () => {
   it("accepts a numeric Telegram channel ID and a @username", () => {
-    expect(validateChatId("-1005831784371")).toBe("-1005831784371");
+    expect(validateChatId("-1001234567890")).toBe("-1001234567890");
     expect(validateChatId("12345")).toBe("12345");
     expect(validateChatId("@some_channel")).toBe("@some_channel");
     expect(validateChatId("  -1001  ")).toBe("-1001");

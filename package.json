@@ -7,13 +7,15 @@
   "scripts": {
     "lint": "biome check .",
     "format": "biome check --write .",
-    "check": "npm run lint && npm run typecheck && npm test",
+    "check": "npm run lint && npm run typecheck && npm run check:web && npm test",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:unit": "vitest run test/unit.test.ts test/chunk-math.test.ts",
     "test:integration": "vitest run test/integration.test.ts test/router.test.ts",
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "build:web": "npm --prefix web run build:admin",
+    "check:web": "node scripts/check-web-fresh.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "1.9.4",

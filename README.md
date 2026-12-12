@@ -334,9 +334,28 @@ depends on it.
 
 The Worker serves a single-page admin dashboard at `GET /` and
 `GET /admin` (same page on both paths; the root is the entry point).
-It is a self-contained HTML page with no external assets, built on
-exactly the management APIs above, and it is live-only — every number
-and list comes from the Worker, never mock data.
+It is a React + shadcn/ui app (Vite, Tailwind CSS) built to one
+self-contained HTML file — JS and CSS inlined, no external assets —
+and served by the Worker exactly like the API. It is live-only —
+every number and list comes from the Worker, never mock data.
+
+The dashboard source lives in `web/` (`src/App.tsx` shell, one
+component per tab in `src/components/`, one hook per concern in
+`src/hooks/`, API client and token handling in `src/lib/`). No code
+file in the dashboard is longer than 300 lines. Build it with:
+
+``` text
+npm run build:web        # web typecheck + Vite build, then regenerates src/http/admin-html.ts
+```
+
+`src/http/admin-html.ts` is the built output, committed to the repo
+so GitHub and API-script deploys work without running Vite at deploy
+time. `npm run check` fails if that committed file is stale relative
+to `web/` (`scripts/check-web-fresh.mjs` rebuilds and compares), so
+always run `npm run build:web` after changing the dashboard and
+commit the regenerated file with the change. The built HTML is about
+436 KB (about 131 KB gzipped); the whole Worker bundle stays well
+under the 1 MB compressed script limit.
 
 The page itself is unauthenticated HTML. The admin API token is
 entered by the operator in the page, stored only in the browser's
