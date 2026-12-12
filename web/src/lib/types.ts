@@ -49,12 +49,20 @@ export interface FilesPage {
   next_cursor: string | null;
 }
 
+/** One part's assigned bot in a striped upload session. */
+export interface PartAssignment {
+  part_number: number;
+  channel_id: string;
+  channel: string;
+}
+
 export interface CreateUploadResponse {
   upload_id: string;
   upload_url: string;
   chunk_size: number;
   total_chunks: number;
   channel: string | null;
+  part_assignments: PartAssignment[];
   expires_at: string;
 }
 
@@ -68,6 +76,7 @@ export interface UploadStatusResponse {
   status: string;
   uploaded_chunks: number[];
   missing_chunks: number[];
+  part_assignments: PartAssignment[];
   capability: string;
   upload_url: string;
 }

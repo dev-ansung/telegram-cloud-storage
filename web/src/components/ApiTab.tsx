@@ -11,13 +11,21 @@ import {
 const ROWS: Array<[string, string, string]> = [
   ["GET", "/healthz", "Health check, no auth"],
   ["GET", "/ , /admin", "This dashboard (HTML, no auth)"],
-  ["POST", "/api/uploads", "Create an upload session (uploads:create)"],
-  ["GET", "/api/uploads/:id", "Upload status, accepted/missing parts (uploads:read)"],
+  [
+    "POST",
+    "/api/uploads",
+    "Create a striped upload session; response carries part_assignments (uploads:create)",
+  ],
+  [
+    "GET",
+    "/api/uploads/:id",
+    "Upload status, accepted/missing parts, part_assignments (uploads:read)",
+  ],
   ["POST", "/api/uploads/:id/complete", "Complete an upload (uploads:complete)"],
   ["DELETE", "/api/uploads/:id", "Cancel an upload (uploads:cancel)"],
   [
     "PUT",
-    "/transfer/uploads/:uploadId/:part?token=…",
+    "/transfer/uploads/:uploadId/:part?token=<redacted>",
     "Upload one 16 MiB part (signed capability)",
   ],
   ["GET", "/api/files", "Cursor-paginated file list (files:read)"],
@@ -30,7 +38,7 @@ const ROWS: Array<[string, string, string]> = [
   ["POST", "/api/files/:id/download-url", "Short-lived signed download URL (files:download)"],
   [
     "GET, HEAD",
-    "/transfer/downloads/:fileId?token=…",
+    "/transfer/downloads/:fileId?token=<redacted>",
     "Signed content access (capability). Playable types (video, audio, image, PDF, text) are served inline so a signed link plays in the browser; ?download=1 forces a download instead.",
   ],
   ["DELETE", "/api/files/:id", "Logical delete, creates a cleanup job (files:delete)"],
@@ -60,7 +68,7 @@ export function ApiTab() {
         <p className="text-sm text-muted-foreground">
           Management endpoints need a scoped bearer token (
           <code className="rounded bg-muted px-1 py-0.5 text-xs">
-            Authorization: Bearer &lt;token&gt;
+            {"Authorization: Bearer <token>"}
           </code>
           ). Transfer endpoints use a short-lived signed capability in the URL. Errors use the{" "}
           <code className="rounded bg-muted px-1 py-0.5 text-xs">

@@ -727,6 +727,10 @@ export async function findIdempotencyKey(
   return first<IdempotencyRow>(db, "SELECT * FROM idempotency_keys WHERE key = ?", key);
 }
 
+export async function deleteIdempotencyKey(db: D1Database, key: string): Promise<void> {
+  await run(db, "DELETE FROM idempotency_keys WHERE key = ?", key);
+}
+
 export async function insertIdempotencyKey(db: D1Database, row: IdempotencyRow): Promise<boolean> {
   try {
     await run(

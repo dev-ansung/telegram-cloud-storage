@@ -183,6 +183,8 @@ async function putUploadPart({ request, ctx, params, url }: HandlerArgs): Promis
     size_bytes: accepted.size_bytes,
     sha256: accepted.sha256,
     status: accepted.status,
+    channel_id: accepted.channel_id,
+    ...(accepted.part_assignments ? { part_assignments: accepted.part_assignments } : {}),
   });
 }
 
@@ -228,6 +230,7 @@ async function createUploadRoute({ request, ctx }: HandlerArgs): Promise<Respons
       chunk_size: info.chunk_size,
       total_chunks: info.total_chunks,
       channel: info.channel,
+      part_assignments: info.part_assignments,
       expires_at: info.expires_at,
     },
     201,

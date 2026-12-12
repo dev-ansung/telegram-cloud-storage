@@ -6,6 +6,7 @@
 
 import type { AppContext } from "../context";
 import { newId, nowIso } from "../context";
+import { deletePartAssignments } from "../db/assignments";
 import {
   type CleanupJobItemRow,
   type CleanupJobRow,
@@ -283,6 +284,7 @@ async function finalizeJob(
   if (jobStatus === "completed" && job.upload_id) {
     await deleteUploadParts(ctx.db, job.upload_id);
     await deleteUploadCandidates(ctx.db, job.upload_id);
+    await deletePartAssignments(ctx.db, job.upload_id);
   }
 }
 

@@ -99,10 +99,12 @@ async function fetchAndVerifyChunk(ctx: AppContext, chunk: FileChunkRow): Promis
 }
 
 /**
- * Stream a file (or one range of it) in chunk order. Chunks are fetched
- * sequentially inside pull() — bounded concurrency of one in-flight
- * Telegram download per stream (§9.3 conservative default) — and each
- * chunk is verified before emission.
+ * Stream a file (or one range of it) in chunk order. Each chunk is
+ * fetched from its own bot (striped files span the pool) and verified
+ * before emission. The next chunk is prefetched while the current one
+ * streams, so switching bots between chunks does not stall playback;
+ * at most two chunks are held in memory. A dead bot errors the stream
+ * — there is no second copy of a chunk.
  */
 export function streamFileContent(
   ctx: AppContext,
@@ -115,19 +117,29 @@ export function streamFileContent(
   const needed = chunks.filter((c) => c.part_number >= first && c.part_number <= last);
   let index = 0;
   let cancelled = false;
+  let prefetched: Promise<Uint8Array> | null = null;
+  const startPrefetch = (): void => {
+    const chunk = needed[index];
+    if (cancelled || chunk === undefined || prefetched !== null) return;
+    prefetched = fetchAndVerifyChunk(ctx, chunk);
+    // A cancelled stream must not surface as an unhandled rejection;
+    // the pull() await below still observes the real outcome.
+    prefetched.catch(() => {});
+  };
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       if (cancelled) return;
-      if (index >= needed.length) {
-        controller.close();
-        return;
-      }
-      const chunk = needed[index++];
+      const chunk = needed[index];
       if (chunk === undefined) {
         controller.close();
         return;
       }
-      const bytes = await fetchAndVerifyChunk(ctx, chunk);
+      startPrefetch();
+      const pending = prefetched ?? fetchAndVerifyChunk(ctx, chunk);
+      prefetched = null;
+      index += 1;
+      const bytes = await pending;
+      startPrefetch();
       let slice = bytes;
       if (plan.range) {
         const local = chunkRangeForPart(plan.range, chunk.part_number, plan.chunkSize);

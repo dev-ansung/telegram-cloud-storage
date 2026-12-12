@@ -4,7 +4,7 @@ import type {
   CreateUploadResponse,
   UploadStatusResponse,
 } from "@/lib/types";
-import { type PartPlan, isResumable, uploadParts } from "@/lib/upload-parts";
+import { type PartPlan, assignmentMap, isResumable, uploadParts } from "@/lib/upload-parts";
 import { forgetUpload, rememberUpload, rememberedUploadId } from "@/lib/upload-resume";
 import { useCallback, useRef, useState } from "react";
 
@@ -200,6 +200,7 @@ export function useUpload(token: string, onComplete: () => Promise<void>): Runne
         totalParts: created.total_chunks,
         parts,
         capability: cap,
+        assignments: assignmentMap(created.part_assignments),
       });
     },
     [token, runPlan],
@@ -268,6 +269,7 @@ export function useUpload(token: string, onComplete: () => Promise<void>): Runne
         totalParts: status.total_chunks,
         parts: [...status.missing_chunks].sort((a, b) => a - b),
         capability: status.capability,
+        assignments: assignmentMap(status.part_assignments),
       });
     },
     [token, runPlan],

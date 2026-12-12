@@ -121,7 +121,7 @@ describe("admin dashboard (GET / and /admin)", () => {
       // not the actual stored distribution, which the API does not
       // expose per bot.
       expect(res.text).toContain("Load balancing");
-      expect(res.text).toContain("share of new uploads");
+      expect(res.text).toContain("share of new chunks");
       expect(res.text).toContain("priority ");
       expect(res.text).toContain("#808080");
       expect(res.text).toContain("placement weight, not where files");

@@ -176,7 +176,7 @@ export function SettingsTab({
         <CardContent className="space-y-4">
           <p className="text-sm text-muted-foreground">
             New uploads are placed by bot priority — each slice is that bot&apos;s share of new
-            uploads.
+            chunks — uploads are striped across bots, one part in flight per bot.
           </p>
           {channels.length === 0 ? (
             <p className="text-sm text-muted-foreground">No channels yet.</p>

@@ -19,8 +19,9 @@ differ, this document governs implementation details.
     jobs.
 -   Support multiple Telegram bot identities and private channels in a
     configurable storage pool.
--   Route new uploads using consistent hashing, support explicit
-    destination selection, and persist session-level failover decisions.
+-   Stripe new uploads' chunks across the pool by weighted
+    round-robin, support explicit destination selection, and persist
+    the per-part assignment and failover decisions.
 -   Track the exact destination and credential version for every stored
     chunk.
 -   Support chunked, resumable, idempotent uploads.
@@ -135,8 +136,9 @@ Cron Trigger --> durable cleanup/reconciliation service
   `src/crypto/envelope.ts`            AES-GCM encryption/decryption and
                                       key-version handling
 
-  `src/pool/router.ts`                Consistent-hash ring and candidate
-                                      ordering
+  `src/pool/router.ts`                Consistent-hash candidate ordering
+  `src/pool/striping.ts`              Weighted round-robin chunk placement
+  `src/storage/part-placement.ts`     Assignment snapshot + bot failover
 
   `src/pool/service.ts`               Destination CRUD, health,
                                       enable/disable
@@ -255,60 +257,78 @@ risk.
 
 ## 5. Routing and failover
 
-### 5.1 Consistent hashing
+### 5.1 Striped placement
 
-Build a deterministic ring from enabled, eligible pool entries. Use a
-documented hash function and a stable canonical representation of
-destination IDs. Virtual nodes may be used to distribute load.
-`priority` must have one precise meaning: either a weight in
-virtual-node count or a deterministic tie-breaker. Do not ambiguously
-use it for both.
+Chunks of one upload are striped across the enabled bots. `priority`
+has exactly one meaning: the placement weight. At session creation the
+service assigns every part to a bot by smooth weighted round-robin
+over the candidate order (consistent-hash order of the enabled pool,
+so part 0 lands where single-destination placement would have put the
+file), and persists the part→bot map in `upload_part_assignments`
+together with the ordered candidate snapshot in
+`upload_session_candidates`. Equal priorities spread a file as evenly
+as possible (10 parts over 4 bots land 3/3/2/2); a bot with twice the
+priority receives twice the chunks over a long file. A one-chunk file
+naturally lands on one bot, and a one-bot pool behaves exactly like
+single-destination placement.
 
 For each new upload:
 
 1.  Generate a cryptographically random `upload_id`.
-2.  Snapshot the eligible pool entry IDs and routing configuration
-    version.
-3.  Compute the primary destination from the ring using `upload_id`.
-4.  Persist the primary and ordered fallback candidates in the upload
-    session.
-5.  If the caller explicitly selects a destination, validate it and make
-    it the preferred first candidate. An explicit selection must not
-    silently route elsewhere unless the API contract explicitly allows
-    failover; the default contract should return a clear failure for an
-    explicitly pinned destination unless the caller opts into failover.
+2.  Snapshot the eligible pool entries and routing configuration
+    version (`stripe-v1`).
+3.  Compute the per-part assignment by weighted round-robin.
+4.  Persist the candidates and the assignment map in the session.
+5.  Return the assignment as `part_assignments` in the create and
+    status responses (additive fields; existing fields keep their
+    meaning, and `channel` remains the part-0 destination).
 
-Persist enough information to reproduce the candidate order without
-consulting the current ring. A canonical JSON snapshot or a normalized
-`upload_session_candidates` table is acceptable. The normalized table is
-preferred when operational inspection is important.
+Clients schedule **one part in flight per bot** from the assignment
+map; parallelism comes only from multiple bots, never from concurrent
+parts to one bot. Resume reuses the persisted map. Changing the pool
+later must not silently reroute an existing session. Sessions created
+before striping have no assignment rows and fall back to their active
+channel for every part.
 
-### 5.2 Session-level failover
+If the caller explicitly selects a destination (`channel`), every
+chunk is assigned to it. Re-placement onto other bots then happens
+only when the caller opted in with `allow_failover: true`; without
+the opt-in a pinned destination's failure is a clear error.
 
-Failover changes the destination for future, not-yet-accepted parts of a
-session.
+### 5.2 Mid-upload re-placement
 
--   A candidate is marked failed for that session after a classified
-    retryable or destination-specific failure.
--   The service selects the next persisted eligible candidate.
--   `active_pool_entry_id` is updated with a
-    compare-and-swap/state-version check to prevent concurrent requests
-    from racing.
--   Every accepted part records its actual origin.
--   Already accepted parts are never moved or rewritten.
--   Failover is bounded by the candidate list; no unbounded retry loop
-    is permitted.
--   Rate limiting (`retry_after`) should normally delay/retry the same
-    bot rather than immediately declaring the bot unhealthy. Fail over
-    only when policy and retry budget permit it.
--   Authentication, permission, invalid-channel, and malformed-request
-    errors are not transient network failures. Classify them explicitly.
+When a part PUT hits a hard failure from its assigned bot
+(authentication, permission, invalid-resource, or permanent Telegram
+errors), the service marks that candidate failed for the session,
+re-places the bot's unlanded chunks across the remaining healthy
+candidates by weighted round-robin, updates the persisted assignment
+map, and retries the part inside the same PUT request. The client
+sees one slow part, not an error; the PUT response carries the
+updated `part_assignments` so the client can re-schedule remaining
+parts. Already accepted parts are never moved or rewritten, and each
+accepted part records its actual origin.
 
-Concurrent chunk uploads require a session-level coordination strategy.
-The initial implementation should either serialize part acceptance per
-session or use leases/reservations and compare-and-swap updates. It must
-not allow two requests to select different active destinations based on
-stale session state without recording their actual origins.
+-   Transient failures (Telegram 5xx, network) retry the same bot
+    with bounded backoff first; only after those retries are
+    exhausted does re-placement trigger.
+-   Rate limiting (`retry_after`) never triggers re-placement; the
+    PUT fails and the client retries the part later.
+-   Re-placement is bounded by the persisted candidate snapshot; no
+    unbounded retry loop is permitted. When no healthy candidate
+    remains, the PUT fails with a clear error, assignments are left
+    untouched, and the session can be resumed later.
+-   A failed part PUT releases its part reservation, and an expired
+    reservation never blocks a resume retry.
+
+Concurrent part uploads are coordinated by the per-part reservation
+and the persisted assignment map; two requests must not record
+different origins for the same part.
+
+Downloads fetch each chunk from its own bot using the recorded
+credential version, prefetching the next chunk while the current one
+streams. Cleanup deletes each chunk's message through its own bot.
+There is no replication: a striped file needs every bot holding a
+chunk to be reachable at download time.
 
 ### 5.3 Pool health
 
@@ -493,6 +513,16 @@ CREATE TABLE upload_session_candidates (
   FOREIGN KEY (storage_channel_id) REFERENCES storage_channels(id)
 );
 
+CREATE TABLE upload_part_assignments (
+  upload_id TEXT NOT NULL,
+  part_number INTEGER NOT NULL CHECK (part_number >= 0),
+  storage_channel_id TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (upload_id, part_number),
+  FOREIGN KEY (upload_id) REFERENCES upload_sessions(id),
+  FOREIGN KEY (storage_channel_id) REFERENCES storage_channels(id)
+);
+
 CREATE TABLE upload_parts (
   upload_id TEXT NOT NULL,
   part_number INTEGER NOT NULL CHECK (part_number >= 0),
@@ -585,6 +615,9 @@ CREATE INDEX idx_upload_expiry
 
 CREATE INDEX idx_upload_parts_session
   ON upload_parts(upload_id, part_number);
+
+CREATE INDEX idx_part_assignments_channel
+  ON upload_part_assignments(storage_channel_id);
 
 CREATE INDEX idx_cleanup_due
   ON cleanup_jobs(status, available_at);
@@ -711,23 +744,27 @@ external side effect.
 
 ### 8.4 Failover policy
 
--   Fail over only to candidates in the persisted session snapshot.
+-   Re-place only onto candidates in the persisted session snapshot
+    that are still enabled and not marked failed for the session.
 -   Record candidate failure code and timestamp.
 -   Preserve every previously accepted part's origin.
--   Retry transient errors with bounded exponential backoff and jitter.
--   Respect Telegram `retry_after`; do not hammer a rate-limited bot.
--   Do not fail over on invalid payload, expired session, or
-    authorization failure.
+-   Retry transient errors with bounded exponential backoff and jitter
+    on the same bot before re-placing.
+-   Respect Telegram `retry_after`; do not hammer a rate-limited bot,
+    and never re-place because of rate limiting.
+-   Do not re-place on invalid payload, expired session, or
+    authorization failure of the API caller.
 -   On explicit pinned-channel uploads, default to no failover. If a
     caller opts into failover, return and persist that policy.
--   When candidates are exhausted, mark the session failed and expose a
-    stable error code.
+-   When no healthy candidate remains, fail the PUT with a clear
+    error and leave the session resumable; do not mark it failed.
 
 ### 8.5 Status and completion
 
 `GET /api/uploads/{upload_id}` returns: - `status` - `total_chunks` -
-sorted `uploaded_chunks` - sorted `missing_chunks` - active
-destination - expiry - optional safe failure information
+sorted `uploaded_chunks` - sorted `missing_chunks` - `part_assignments`
+(the current per-part bot map) - expiry - optional safe failure
+information
 
 Completion algorithm:
 
@@ -1217,9 +1254,9 @@ reconciliation - Telegram Bot API outage or rate limiting
 -   Chunk-count and expected-length math, including final partial chunk.
 -   Range parsing, normalization, suffix ranges, malformed and
     multi-range rejection.
--   Consistent-hash stability and candidate ordering.
+-   Weighted round-robin striping distribution (equal and weighted).
 -   Routing snapshot behavior after pool changes.
--   Session failover and compare-and-swap conflict behavior.
+-   Mid-upload re-placement and candidate failure behavior.
 -   SHA-256 verification.
 -   HMAC signing, expiry, scope, method, and tamper rejection.
 -   AES-256-GCM round trips, wrong key, modified ciphertext, nonce
@@ -1232,8 +1269,8 @@ reconciliation - Telegram Bot API outage or rate limiting
 Use a deterministic mock Telegram Bot API to test: - `getMe` identity
 validation and channel permission validation. - Multiple bots and
 channels. - Credential rotation without changing historical chunk
-origin. - Explicit channel selection. - Consistent-hash placement and
-failover. - Concurrent duplicate part uploads. - Telegram accepted / D1
+origin. - Explicit channel selection. - Striped placement and
+mid-upload re-placement. - Concurrent duplicate part uploads. - Telegram accepted / D1
 write failed recovery. - Resume after Worker termination. - Completion
 transaction and repeated completion. - Per-chunk-origin download and
 deletion. - Range reads spanning chunk boundaries. - Logical deletion
@@ -1250,7 +1287,7 @@ Cloudflare environment:
 -   Compare downloaded bytes and SHA-256 with the source.
 -   Read a range contained in one chunk and a range spanning multiple
     chunks.
--   Trigger destination failover.
+-   Trigger mid-upload bot failure and re-placement.
 -   Rotate a credential and verify historical reads still use the
     original credential version.
 -   Delete a file and observe cleanup job completion/partial status.

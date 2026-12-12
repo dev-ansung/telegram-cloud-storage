@@ -29,9 +29,14 @@ export interface StoredMessage {
 
 export class MockTelegramServer {
   readonly #bots = new Map<string, MockBot>();
-  readonly #channels = new Map<string, number>(); // chat_id -> admin bot id
+  readonly #channels = new Map<string, Set<number>>(); // chat_id -> admin bot ids
   readonly #messages = new Map<number, StoredMessage>();
   readonly #files = new Map<string, StoredMessage>();
+  readonly #sendFailures = new Map<number, { kind: string; remaining: number }>();
+  /** Every sendDocument attempt that reached a bot, in order. */
+  readonly sendCalls: Array<{ bot_id: number; filename: string }> = [];
+  /** Every deleteMessage call, in order. */
+  readonly deleteCalls: Array<{ bot_id: number; message_id: number }> = [];
   #nextMessageId = 1;
   #nextFileId = 1;
 
@@ -40,7 +45,18 @@ export class MockTelegramServer {
   }
 
   registerChannel(chatId: string, botId: number): void {
-    this.#channels.set(chatId, botId);
+    const admins = this.#channels.get(chatId) ?? new Set<number>();
+    admins.add(botId);
+    this.#channels.set(chatId, admins);
+  }
+
+  /** Make a bot's next `times` sendDocument calls fail with `kind`. */
+  failSend(botId: number, kind: string, times = Number.POSITIVE_INFINITY): void {
+    this.#sendFailures.set(botId, { kind, remaining: times });
+  }
+
+  clearSendFailure(botId: number): void {
+    this.#sendFailures.delete(botId);
   }
 
   clientFor(token: string): TelegramApi {
@@ -53,19 +69,28 @@ export class MockTelegramServer {
       },
       async getChat(chatId: string): Promise<BotChat> {
         if (!bot) throw new TelegramError("authentication", "Unauthorized", 401);
-        const admin = server.#channels.get(chatId);
-        if (admin === undefined)
+        const admins = server.#channels.get(chatId);
+        if (admins === undefined)
           throw new TelegramError("invalid_resource", "Bad Request: chat not found", 400);
-        if (admin !== bot.id)
+        if (!admins.has(bot.id))
           throw new TelegramError("permission", "Forbidden: bot is not a member of the chat", 403);
         return { id: Number(chatId) || 0, type: "channel", title: "Mock Channel" };
       },
       async sendDocument(chatId: string, bytes: Uint8Array, filename: string): Promise<BotMessage> {
         if (!bot) throw new TelegramError("authentication", "Unauthorized", 401);
-        const admin = server.#channels.get(chatId);
-        if (admin === undefined)
+        server.sendCalls.push({ bot_id: bot.id, filename });
+        const failure = server.#sendFailures.get(bot.id);
+        if (failure && failure.remaining > 0) {
+          failure.remaining -= 1;
+          throw new TelegramError(
+            failure.kind as ConstructorParameters<typeof TelegramError>[0],
+            `Mock ${failure.kind} failure`,
+          );
+        }
+        const admins = server.#channels.get(chatId);
+        if (admins === undefined)
           throw new TelegramError("invalid_resource", "Bad Request: chat not found", 400);
-        if (admin !== bot.id)
+        if (!admins.has(bot.id))
           throw new TelegramError("permission", "Forbidden: bot is not a member of the chat", 403);
         const messageId = server.#nextMessageId++;
         const fileId = `mockfile_${server.#nextFileId++}`;
@@ -107,6 +132,7 @@ export class MockTelegramServer {
         return new Uint8Array(stored.bytes);
       },
       async deleteMessage(chatId: string, messageId: number): Promise<boolean> {
+        if (bot) server.deleteCalls.push({ bot_id: bot.id, message_id: messageId });
         const stored = server.#messages.get(messageId);
         if (!stored || stored.chat_id !== chatId) return false;
         server.#messages.delete(messageId);
@@ -114,6 +140,12 @@ export class MockTelegramServer {
         return true;
       },
     };
+  }
+
+  messageCountByBot(botId: number): number {
+    let count = 0;
+    for (const m of this.#messages.values()) if (m.bot_id === botId) count++;
+    return count;
   }
 
   messageCount(chatId?: string): number {

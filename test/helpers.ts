@@ -5,7 +5,7 @@
 // parameterized queries from src/ run against a real SQL engine in
 // tests. It is test-only: production code uses the Workers D1 binding.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -94,14 +94,18 @@ export class FakeD1 {
   }
 }
 
-/** Fresh in-memory D1 with the real 0001 migration applied. */
+/** Fresh in-memory D1 with every real migration applied in order. */
 export function createTestDb(): D1Database {
   const fake = new FakeD1();
-  const here = dirname(fileURLToPath(import.meta.url));
-  const migration = readFileSync(join(here, "..", "migrations", "0001_init.sql"), "utf-8");
-  for (const statement of migration.split(";")) {
-    const trimmed = statement.trim();
-    if (trimmed) fake.exec(trimmed);
+  const dir = join(dirname(fileURLToPath(import.meta.url)), "..", "migrations");
+  for (const file of readdirSync(dir)
+    .filter((f) => f.endsWith(".sql"))
+    .sort()) {
+    const migration = readFileSync(join(dir, file), "utf-8");
+    for (const statement of migration.split(";")) {
+      const trimmed = statement.trim();
+      if (trimmed) fake.exec(trimmed);
+    }
   }
   return fake as unknown as D1Database;
 }

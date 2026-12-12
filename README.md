@@ -1,4 +1,4 @@
-> **Implementation status — Phase 1 done:** The core Worker is implemented: config validation, scoped API tokens, HMAC-signed transfer capabilities, AES-256-GCM credential envelope, D1 repositories, consistent-hash pool routing with persisted candidate snapshots, credential rotation/retirement, a typed Telegram Bot API client (classified errors, `retry_after`, bounded retries), resumable chunked uploads (idempotent parts, completion, cancel/expire), streaming downloads with single-range support and per-chunk SHA-256 verification, file listing/metadata/logical deletion, and durable cleanup jobs run by the cron trigger — all behind the REST route matrix in TECHNICAL.md §11.1. It is still **not production-ready**: the §18.4 release gates are not all met (no live end-to-end verification against a real Telegram channel and Cloudflare deployment yet, no load testing, no operational runbooks), and the MCP endpoint is Phase 3 (`src/mcp/*` are still stubs). License: MIT (see [LICENSE](./LICENSE)).
+> **Implementation status — Phase 1 done:** The core Worker is implemented: config validation, scoped API tokens, HMAC-signed transfer capabilities, AES-256-GCM credential envelope, D1 repositories, chunk striping across the bot pool (weighted round-robin placement, persisted per-part assignment snapshots, transparent mid-upload re-placement on bot failure), credential rotation/retirement, a typed Telegram Bot API client (classified errors, `retry_after`, bounded retries), resumable chunked uploads (idempotent parts, completion, cancel/expire), streaming downloads with single-range support and per-chunk SHA-256 verification, file listing/metadata/logical deletion, and durable cleanup jobs run by the cron trigger — all behind the REST route matrix in TECHNICAL.md §11.1. It is still **not production-ready**: the §18.4 release gates are not all met (no live end-to-end verification against a real Telegram channel and Cloudflare deployment yet, no load testing, no operational runbooks), and the MCP endpoint is Phase 3 (`src/mcp/*` are still stubs). License: MIT (see [LICENSE](./LICENSE)).
 
 # Telegram Cloud Storage
 
@@ -25,12 +25,16 @@ resumable; downloads support streaming and HTTP byte ranges.
     sessions, R2, S3, or other object-storage backend.
 -   **Multi-bot storage pool.** Each storage destination pairs a
     Telegram bot identity with a private channel.
--   **Consistent-hash placement.** New uploads are assigned to a
-    destination using a persisted routing snapshot; callers may
-    explicitly select a destination.
--   **Session-level failover.** A failed destination can be replaced for
-    subsequent chunks without rewriting the origin of chunks already
-    stored.
+-   **Chunk striping.** An upload's chunks are striped across the
+    enabled bots by weighted round-robin (`priority` is the weight),
+    with the per-part assignment persisted as the session's routing
+    snapshot. Clients send one part in flight per bot, so parallelism
+    comes from the pool size — never from concurrent parts to one bot.
+    Callers may explicitly pin a destination instead.
+-   **Mid-upload re-placement.** When a bot hard-fails mid-upload, its
+    unlanded chunks are re-placed onto the remaining healthy bots and
+    the part retries inside the same request, without rewriting the
+    origin of chunks already stored.
 -   **Immutable chunk provenance.** Every chunk records its destination
     and credential version, so downloads and cleanup use the original
     Telegram identity.
@@ -116,16 +120,19 @@ archive.tar (100 MiB; 16 MiB chunks)
   |
   +-- part 0 -> Bot A / Channel A / credential version 3
   +-- part 1 -> Bot A / Channel A / credential version 3
-  +-- part 2 -> Bot B / Channel B / credential version 1  <- failover
+  +-- part 2 -> Bot B / Channel B / credential version 1  <- striped
   +-- part 3 -> Bot B / Channel B / credential version 1
   ...
   |
   +-- file metadata and immutable chunk map -> D1
 ```
 
-The normal path keeps all chunks of an upload on one destination. If
-failover occurs, already accepted chunks remain where they are. Each
-chunk's recorded origin is authoritative for reads and deletion.
+The normal path stripes an upload's chunks across the enabled bots.
+If a bot fails mid-upload, its unlanded chunks are re-placed onto the
+remaining bots; already accepted chunks remain where they are. Each
+chunk's recorded origin is authoritative for reads and deletion. A
+striped file needs every bot holding a chunk to be reachable at
+download time — there is no replication.
 
 Telegram is not a conventional object-storage service. This design
 depends on Bot API behavior, channel permissions, file-size limits, rate
@@ -233,15 +240,25 @@ Example response:
   "chunk_size": 16777216,
   "total_chunks": 7,
   "channel": "destination-a",
+  "part_assignments": [
+    { "part_number": 0, "channel_id": "ch_...", "channel": "destination-a" },
+    { "part_number": 1, "channel_id": "ch_...", "channel": "destination-b" }
+  ],
   "expires_at": "2026-12-10T18:00:00Z"
 }
 ```
 
-The `channel` field is optional. Without it, the service selects a
-destination using consistent hashing. The selected destination and
-ordered fallback candidates are persisted for the lifetime of the
-session. Changing the pool later must not silently reroute an existing
-session.
+The `channel` field is optional. Without it, the service stripes the
+upload's chunks across the enabled bots by weighted round-robin
+(`priority` is the weight) and returns the per-part assignment as
+`part_assignments`; clients schedule one part in flight per bot from
+that map. With `channel` set, every chunk goes to that destination;
+`allow_failover: true` additionally permits re-placement onto other
+bots if it fails mid-upload. The assignment snapshot and ordered
+fallback candidates are persisted for the lifetime of the session.
+Changing the pool later must not silently reroute an existing session.
+When a part PUT re-places chunks after a bot failure, its response
+carries the updated `part_assignments` so clients can re-schedule.
 
 Chunk requests use `Content-Type: application/octet-stream`. The final
 part may be smaller than `CHUNK_SIZE`; every part must have its exact
@@ -250,7 +267,8 @@ existing result. Repeating the same part with different bytes returns
 `409 Conflict`.
 
 The status endpoint returns the session state, total part count,
-accepted parts, missing parts, active destination, and expiration time.
+accepted parts, missing parts, the current `part_assignments` map, and
+expiration time.
 
 ### Files
 

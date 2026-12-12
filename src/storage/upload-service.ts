@@ -11,9 +11,11 @@ import { mintUploadCapability } from "../auth/signing";
 import type { AppContext } from "../context";
 import { newId, nowIso } from "../context";
 import { sha256Hex } from "../crypto/utils";
+import { deletePartAssignments, insertPartAssignments } from "../db/assignments";
 import {
   type UploadPartRow,
   type UploadSessionRow,
+  deleteIdempotencyKey,
   deleteUploadCandidates,
   deleteUploadParts,
   findChannelById,
@@ -47,19 +49,23 @@ import {
 } from "../http/errors";
 import { sanitizeFilename } from "../http/errors";
 import { selectCandidates } from "../pool/router";
-import { buildChannelClient } from "../pool/service";
-import { TelegramError } from "../telegram/client";
-import { uploadDocument } from "../telegram/upload";
+import { assignParts } from "../pool/striping";
 import { expectedChunkSize, totalChunks } from "./chunk-math";
 import { createCleanupJobForParts } from "./cleanup-service";
+import {
+  type PartAssignmentInfo,
+  type UploadedPart,
+  currentAssignments,
+  uploadPartWithFailover,
+} from "./part-placement";
 
 export interface CreateUploadInput {
   filename: string;
   mime_type?: string;
   size: number;
-  /** Destination name or ID; omitted means consistent-hash placement. */
+  /** Destination name or ID; omitted means striped placement. */
   channel?: string;
-  /** Opt in to failover when a pinned destination fails (default: false, §5.1). */
+  /** Opt in to re-placement when a pinned destination fails (default: false, §5.1). */
   allow_failover?: boolean;
   idempotencyKey?: string | null;
 }
@@ -73,6 +79,9 @@ export interface UploadSessionInfo {
   status: string;
   uploaded_chunks: number[];
   missing_chunks: number[];
+  /** Per-part assigned bot (striping snapshot); schedule one part in
+   * flight per bot from this map. */
+  part_assignments: PartAssignmentInfo[];
   capability: string;
 }
 
@@ -161,19 +170,30 @@ async function persistSession(
   ctx: AppContext,
   session: UploadSessionRow,
   candidates: Array<{ id: string; name: string; priority: number }>,
+  assignments: string[],
   input: CreateUploadInput,
   fingerprint: string,
   nowStr: string,
 ): Promise<void> {
   await insertUploadSession(ctx.db, session);
+  const assigned = new Set(assignments);
   await insertUploadCandidates(
     ctx.db,
     candidates.map((c, i) => ({
       upload_id: session.id,
       ordinal: i,
       storage_channel_id: c.id,
-      state: i === 0 ? "active" : "pending",
+      state: assigned.has(c.id) ? "active" : "pending",
       failure_code: null,
+      updated_at: nowStr,
+    })),
+  );
+  await insertPartAssignments(
+    ctx.db,
+    assignments.map((channelId, part) => ({
+      upload_id: session.id,
+      part_number: part,
+      storage_channel_id: channelId,
       updated_at: nowStr,
     })),
   );
@@ -205,8 +225,8 @@ export async function createUpload(
   const idempotent = await findIdempotentSession(ctx, input, fingerprint);
   if (idempotent) return idempotent;
 
-  // Routing snapshot (§5.1): persisted candidates; pool changes affect
-  // new sessions only.
+  // Routing snapshot (§5.1): persisted candidates plus the per-part
+  // striping assignment; pool changes affect new sessions only.
   const enabled = await listEnabledChannels(ctx.db);
   if (enabled.length === 0) {
     throw unprocessable("No enabled storage destination is available", "no_destination");
@@ -221,6 +241,12 @@ export async function createUpload(
   if (primary === undefined) {
     throw unprocessable("No enabled storage destination is available", "no_destination");
   }
+  // Striping: unpinned uploads spread chunks across the enabled bots
+  // by weighted round-robin. An explicitly pinned destination keeps
+  // every chunk (failover, when opted in, only re-places on failure).
+  const assignments = preferredChannelId
+    ? Array.from({ length: total }, () => primary.id)
+    : assignParts(candidates, total);
   const expiresAt = new Date(now.getTime() + ctx.config.uploadTtlSeconds * 1000).toISOString();
   const session: UploadSessionRow = {
     id: uploadId,
@@ -232,15 +258,15 @@ export async function createUpload(
     chunk_size: chunkSize,
     total_chunks: total,
     preferred_channel_id: preferredChannelId,
-    active_channel_id: primary.id,
-    routing_version: "ring-v1",
+    active_channel_id: assignments[0] ?? primary.id,
+    routing_version: "stripe-v1",
     status: "created",
     version: 0,
     created_at: nowStr,
     expires_at: expiresAt,
     completed_at: null,
   };
-  await persistSession(ctx, session, candidates, input, fingerprint, nowStr);
+  await persistSession(ctx, session, candidates, assignments, input, fingerprint, nowStr);
   return sessionInfo(ctx, session);
 }
 
@@ -275,6 +301,7 @@ async function sessionInfo(ctx: AppContext, session: UploadSessionRow): Promise<
     status: session.status,
     uploaded_chunks: uploaded,
     missing_chunks: missing,
+    part_assignments: await currentAssignments(ctx, session),
     capability,
   };
 }
@@ -284,6 +311,11 @@ export interface AcceptedPart {
   size_bytes: number;
   sha256: string;
   status: string;
+  /** Bot that actually stored the part. */
+  channel_id: string;
+  /** Updated assignment map, present only when this PUT re-placed
+   * chunks after a bot failure; clients re-schedule from it. */
+  part_assignments?: PartAssignmentInfo[];
 }
 
 function sleep(ms: number): Promise<void> {
@@ -311,6 +343,7 @@ async function handleCompletedSessionPart(
         size_bytes: existing.size_bytes,
         sha256: existing.sha256,
         status: session.status,
+        channel_id: existing.storage_channel_id,
       };
     }
   }
@@ -360,6 +393,7 @@ async function checkExistingPart(
       size_bytes: existing.size_bytes,
       sha256: existing.sha256,
       status,
+      channel_id: existing.storage_channel_id,
     };
   }
   throw conflict("This part was already uploaded with different content.");
@@ -379,6 +413,11 @@ async function reservePart(
   status: string,
 ): Promise<AcceptedPart | null> {
   const reservationKey = `part:${uploadId}:${partNumber}`;
+  const prior = await findIdempotencyKey(ctx.db, reservationKey);
+  if (prior && new Date(prior.expires_at).getTime() <= ctx.now().getTime()) {
+    // A crashed/failed attempt's reservation must not block resume.
+    await deleteIdempotencyKey(ctx.db, reservationKey);
+  }
   const reserved = await insertIdempotencyKey(ctx.db, {
     key: reservationKey,
     operation: "upload:part",
@@ -400,46 +439,12 @@ async function reservePart(
         size_bytes: committed.size_bytes,
         sha256: committed.sha256,
         status,
+        channel_id: committed.storage_channel_id,
       };
     }
     throw conflict("This part was already uploaded with different content.");
   }
   throw conflict("This part is already being uploaded by another request", "part_in_progress");
-}
-
-interface UploadedPart {
-  channel: { id: string; chat_id: string };
-  credential: { id: string };
-  fileId: string;
-  messageId: number;
-}
-
-/** Upload one part to Telegram, outside any D1 transaction (§7.3). */
-async function uploadPartToTelegram(
-  ctx: AppContext,
-  session: UploadSessionRow,
-  partNumber: number,
-  bytes: Uint8Array,
-): Promise<UploadedPart> {
-  const { channel, credential, client } = await buildChannelClient(ctx, session.active_channel_id);
-  try {
-    const uploaded = await uploadDocument(
-      client,
-      channel.chat_id,
-      bytes,
-      `${session.filename}.part${partNumber}`,
-    );
-    return { channel, credential, fileId: uploaded.fileId, messageId: uploaded.messageId };
-  } catch (error) {
-    if (error instanceof TelegramError) {
-      // Classify: auth/permission/invalid errors are not transient and
-      // must not trigger failover (§5.2). Phase 1 records the failure on
-      // the candidate and surfaces a stable upstream error; session-level
-      // failover to the next candidate is Phase 2.
-      throw upstreamError(`Telegram upload failed (${error.kind})`);
-    }
-    throw error;
-  }
 }
 
 /**
@@ -484,7 +489,14 @@ async function recordAcceptedPart(
   if (session.status === "created") {
     await setSessionStatus(ctx.db, session.id, "uploading", session.version);
   }
-  return { part_number: partNumber, size_bytes: bytes.length, sha256: digest, status: "uploading" };
+  return {
+    part_number: partNumber,
+    size_bytes: bytes.length,
+    sha256: digest,
+    status: "uploading",
+    channel_id: uploaded.channel.id,
+    ...(uploaded.reassigned ? { part_assignments: await currentAssignments(ctx, session) } : {}),
+  };
 }
 
 /**
@@ -515,8 +527,14 @@ export async function acceptPart(
   if (existing) return existing;
   const raced = await reservePart(ctx, uploadId, partNumber, digest, session.status);
   if (raced) return raced;
-  const uploaded = await uploadPartToTelegram(ctx, session, partNumber, bytes);
-  return recordAcceptedPart(ctx, session, partNumber, bytes, digest, uploaded);
+  try {
+    const uploaded = await uploadPartWithFailover(ctx, session, partNumber, bytes);
+    return await recordAcceptedPart(ctx, session, partNumber, bytes, digest, uploaded);
+  } catch (error) {
+    // Release the reservation so the client can retry/resume this part.
+    await deleteIdempotencyKey(ctx.db, `part:${uploadId}:${partNumber}`);
+    throw error;
+  }
 }
 
 export interface CompletedFile {
@@ -616,6 +634,7 @@ export async function completeUpload(ctx: AppContext, uploadId: string): Promise
   // by the staging parts; the file_chunks rows keep the real ones.
   await deleteUploadParts(ctx.db, uploadId);
   await deleteUploadCandidates(ctx.db, uploadId);
+  await deletePartAssignments(ctx.db, uploadId);
   return {
     file_id: fileId,
     filename: session.filename,
@@ -673,7 +692,7 @@ export async function reclaimExpiredUploads(ctx: AppContext): Promise<number> {
   return expired.length;
 }
 
-/** Failover hook for Phase 2 (§5.2): mark a candidate failed for a session. */
+/** Mark a candidate failed for a session (§5.2); used by re-placement. */
 export async function markCandidateFailed(
   ctx: AppContext,
   uploadId: string,
