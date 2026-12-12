@@ -58,6 +58,20 @@ export interface CreateUploadResponse {
   expires_at: string;
 }
 
+/** GET /api/uploads/:id — session status plus a fresh transfer capability. */
+export interface UploadStatusResponse {
+  upload_id: string;
+  chunk_size: number;
+  total_chunks: number;
+  channel: string;
+  expires_at: string;
+  status: string;
+  uploaded_chunks: number[];
+  missing_chunks: number[];
+  capability: string;
+  upload_url: string;
+}
+
 export interface CompleteUploadResponse {
   file_id: string;
   filename: string;

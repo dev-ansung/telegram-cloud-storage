@@ -140,6 +140,14 @@ describe("admin dashboard (GET / and /admin)", () => {
       // sections exist and the old prominent copy is gone.
       expect(res.text).toContain("Drop a file here, or click to pick one");
       expect(res.text).toContain("Interrupted uploads");
+      // Upload resume (2026-12-11): picking a file that matches a
+      // remembered session (same browser, name + size + lastModified,
+      // within the 1-hour session window) prompts to Resume — sending
+      // only the missing parts — with a quiet Start over beside it.
+      expect(res.text).toContain("Interrupted upload found");
+      expect(res.text).toContain("parts already uploaded");
+      expect(res.text).toContain("Resume");
+      expect(res.text).toContain("Start over");
       expect(res.text).toContain("Advanced");
       expect(res.text).toContain("View in Download");
       // The old prominent lookup card and main-flow internals are gone:

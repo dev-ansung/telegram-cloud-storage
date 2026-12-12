@@ -8,7 +8,7 @@ import { Progress } from "@/components/ui/progress";
 import { useUpload } from "@/hooks/useUpload";
 import { api } from "@/lib/api";
 import type { Channel } from "@/lib/types";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 interface UploadTabProps {
@@ -34,16 +34,25 @@ export function UploadTab({
   const [lookupOut, setLookupOut] = useState<string | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
 
-  const { state, start, cancel, reset } = useUpload(token, async () => {
-    await onUploaded();
-    toast.success("Upload complete");
-  });
+  const { state, start, checkResume, resume, startOver, cancel, reset } = useUpload(
+    token,
+    async () => {
+      await onUploaded();
+      toast.success("Upload complete");
+    },
+  );
 
   const pickFile = (picked: File | null) => {
     if (!picked) return;
     if (!state.running) reset();
     setFile(picked);
   };
+
+  // Picking a file that matches a remembered interrupted session (same
+  // browser, within the session's 1-hour window) offers Resume.
+  useEffect(() => {
+    if (file && connected) void checkResume(file);
+  }, [file, connected, checkResume]);
 
   const startUpload = () => {
     if (!file) return;
@@ -110,14 +119,46 @@ export function UploadTab({
               "Drop a file here, or click to pick one"
             )}
           </label>
-          <div className="flex flex-wrap gap-2">
-            <Button onClick={startUpload} disabled={!file || !connected || state.running}>
-              Upload
-            </Button>
-            <Button variant="secondary" onClick={cancel} disabled={!state.running}>
-              Cancel
-            </Button>
-          </div>
+          {state.resume && file && !state.running ? (
+            <div className="space-y-3 rounded-lg border p-3">
+              <p className="text-sm">
+                Interrupted upload found — {state.resume.uploadedCount} of {state.resume.totalParts}{" "}
+                parts already uploaded.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button onClick={() => void resume(file)} disabled={!connected}>
+                  Resume
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="text-muted-foreground underline"
+                  onClick={() => void startOver(file, channel || undefined, allowFailover)}
+                  disabled={!connected}
+                >
+                  Start over
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button onClick={startUpload} disabled={!file || !connected || state.running}>
+                Upload
+              </Button>
+              <Button variant="secondary" onClick={cancel} disabled={!state.running}>
+                Cancel
+              </Button>
+              {state.canStartOver && file && !state.running ? (
+                <Button
+                  variant="ghost"
+                  className="text-muted-foreground underline"
+                  onClick={() => void startOver(file, channel || undefined, allowFailover)}
+                  disabled={!connected}
+                >
+                  Start over
+                </Button>
+              ) : null}
+            </div>
+          )}
           {state.running || state.progress > 0 ? (
             <div className="space-y-1.5">
               <div className="flex justify-between gap-2 text-sm">
