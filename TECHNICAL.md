@@ -163,7 +163,12 @@ Cron Trigger --> durable cleanup/reconciliation service
   `src/config.ts`                     Runtime configuration parsing and
                                       validation
 
-  `src/http/router.ts`                REST route registration
+  `src/http/router.ts`                REST route table and dispatch
+
+  `src/http/route-helpers.ts`         Shared route auth/body helpers
+  `src/http/transfer-routes.ts`       Signed transfer routes
+  `src/http/file-routes.ts`           Upload/file/cleanup/stats routes
+  `src/http/channel-routes.ts`        Channel/credential routes
 
   `src/http/errors.ts`                Stable error mapping and response
                                       envelope
