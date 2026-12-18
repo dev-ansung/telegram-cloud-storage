@@ -9,6 +9,7 @@
 // best-effort deletes the forwarded copy. Chunk provenance is never
 // mutated: failover repeats per download while the own bot is down.
 
+import { CancelledError, isCancelled, sleep, throwIfCancelled } from "../cancellation";
 import type { AppContext } from "../context";
 import { sha256Hex } from "../crypto/utils";
 import {
@@ -24,10 +25,6 @@ import { type TelegramApi, TelegramError } from "../telegram/client";
 import { downloadFile } from "../telegram/download";
 
 const HARD_FAILURES = new Set(["authentication", "permission", "invalid_resource", "permanent"]);
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 /** Classify a fetch failure; a missing channel/credential is a hard
  * failure, anything unclassified is transient. */
@@ -55,7 +52,11 @@ async function verifyChunk(chunk: FileChunkRow, bytes: Uint8Array): Promise<Uint
  * thrown failure means. A missing/unusable credential is thrown as
  * an invalid_resource TelegramError so it counts as a hard failure.
  */
-async function fetchViaOwnBot(ctx: AppContext, chunk: FileChunkRow): Promise<Uint8Array> {
+async function fetchViaOwnBot(
+  ctx: AppContext,
+  chunk: FileChunkRow,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
   let token: string;
   try {
     ({ token } = await decryptCredentialById(ctx, chunk.credential_version_id));
@@ -68,13 +69,14 @@ async function fetchViaOwnBot(ctx: AppContext, chunk: FileChunkRow): Promise<Uin
   let transientRetries = 0;
   for (;;) {
     try {
-      return await downloadFile(client, chunk.telegram_file_id);
+      return await downloadFile(client, chunk.telegram_file_id, signal);
     } catch (error) {
+      if (isCancelled(signal, error)) throw new CancelledError();
       if (failureKind(error) !== "transient" || transientRetries >= ctx.config.maxPartRetries) {
         throw error;
       }
       transientRetries += 1;
-      await sleep(Math.min(100 * 2 ** transientRetries, 1000));
+      await sleep(Math.min(100 * 2 ** transientRetries, 1000), signal);
     }
   }
 }
@@ -110,20 +112,24 @@ async function fetchViaSibling(
   ctx: AppContext,
   chunk: FileChunkRow,
   sibling: StorageChannelRow,
+  signal?: AbortSignal,
 ): Promise<Uint8Array> {
   const { client } = await buildChannelClient(ctx, sibling.id);
   const forwarded = await client.forwardMessage(
     sibling.chat_id,
     sibling.chat_id,
     chunk.telegram_message_id,
+    signal,
   );
   try {
     const fileId = forwarded.document?.file_id;
     if (!fileId) {
       throw new TelegramError("invalid_resource", "Forwarded chunk has no document");
     }
-    return await downloadFile(client, fileId);
+    return await downloadFile(client, fileId, signal);
   } finally {
+    // Deliberately not the stream signal: a known copy is cleaned up
+    // even when the consumer has gone away.
     await deleteForwardedCopy(client, sibling.chat_id, forwarded.message_id);
   }
 }
@@ -146,6 +152,7 @@ async function fetchViaSiblings(
   chunk: FileChunkRow,
   origin: StorageChannelRow,
   ownKind: string,
+  signal?: AbortSignal,
 ): Promise<Uint8Array> {
   const siblings = await siblingChannels(ctx, origin);
   if (siblings.length === 0) {
@@ -157,8 +164,9 @@ async function fetchViaSiblings(
   for (const sibling of siblings) {
     let bytes: Uint8Array;
     try {
-      bytes = await fetchViaSibling(ctx, chunk, sibling);
+      bytes = await fetchViaSibling(ctx, chunk, sibling, signal);
     } catch (error) {
+      if (isCancelled(signal, error)) throw new CancelledError();
       // Any sibling failure moves to the next sibling; the pool is
       // bounded, so this cannot loop.
       lastKind = failureKind(error);
@@ -185,13 +193,16 @@ async function fetchViaSiblings(
 export async function fetchChunkWithFailover(
   ctx: AppContext,
   chunk: FileChunkRow,
+  signal?: AbortSignal,
 ): Promise<Uint8Array> {
+  throwIfCancelled(signal);
   const origin = await findChannelById(ctx.db, chunk.storage_channel_id);
   if (!origin) throw upstreamError("Chunk origin channel is unavailable");
   let bytes: Uint8Array;
   try {
-    bytes = await fetchViaOwnBot(ctx, chunk);
+    bytes = await fetchViaOwnBot(ctx, chunk, signal);
   } catch (error) {
+    if (isCancelled(signal, error)) throw new CancelledError();
     const kind = failureKind(error);
     if (kind === "rate_limited") {
       throw upstreamError("Telegram download failed (rate_limited)");
@@ -199,7 +210,8 @@ export async function fetchChunkWithFailover(
     if (kind !== "transient" && !HARD_FAILURES.has(kind)) {
       throw upstreamError(`Telegram download failed (${kind})`);
     }
-    return fetchViaSiblings(ctx, chunk, origin, kind);
+    return fetchViaSiblings(ctx, chunk, origin, kind, signal);
   }
+  throwIfCancelled(signal);
   return verifyChunk(chunk, bytes);
 }

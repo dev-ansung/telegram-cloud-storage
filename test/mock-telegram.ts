@@ -1,11 +1,7 @@
-// Deterministic in-memory mock of the Telegram Bot API (TECHNICAL.md §18.2).
-// Implements the TelegramApi interface used by the services: getMe,
-// getChat, sendDocument, getFile, downloadFileBytes, forwardMessage,
-// deleteMessage. file_ids are per-bot, as on Telegram: only the bot
-// that obtained a file_id (by sending or forwarding) can download it.
-// No network is used. Tokens, bot ids, and channel ids here are synthetic
-// test fixtures only.
+// Deterministic in-memory mock of the Telegram Bot API (§18.2).
+// file_ids are per-bot, as on Telegram. No network; synthetic fixtures.
 
+import { throwIfCancelled } from "../src/cancellation";
 import type { TelegramAttemptObserver } from "../src/telegram/client";
 import { TelegramError } from "../src/telegram/errors";
 import type { BotChat, BotFile, BotMe, BotMessage, TelegramApi } from "../src/telegram/types";
@@ -33,11 +29,8 @@ export class MockTelegramServer {
   readonly #downloadFailures = new Map<number, { kind: string; remaining: number }>();
   readonly #forwardFailures = new Map<number, { kind: string; remaining: number }>();
   readonly #deleteFailures = new Map<number, { kind: string; remaining: number }>();
-  /** Every sendDocument attempt that reached a bot, in order. */
   readonly sendCalls: Array<{ bot_id: number; filename: string }> = [];
-  /** Every forwardMessage attempt that reached a bot, in order. */
   readonly forwardCalls: Array<{ bot_id: number; message_id: number }> = [];
-  /** Every deleteMessage call, in order. */
   readonly deleteCalls: Array<{ bot_id: number; message_id: number }> = [];
   #nextMessageId = 1;
   #nextFileId = 1;
@@ -52,7 +45,6 @@ export class MockTelegramServer {
     this.#channels.set(chatId, admins);
   }
 
-  /** Make a bot's next `times` sendDocument calls fail with `kind`. */
   failSend(botId: number, kind: string, times = Number.POSITIVE_INFINITY): void {
     this.#sendFailures.set(botId, { kind, remaining: times });
   }
@@ -61,17 +53,14 @@ export class MockTelegramServer {
     this.#sendFailures.delete(botId);
   }
 
-  /** Make a bot's next `times` downloadFileBytes calls fail with `kind`. */
   failDownload(botId: number, kind: string, times = Number.POSITIVE_INFINITY): void {
     this.#downloadFailures.set(botId, { kind, remaining: times });
   }
 
-  /** Make a bot's next `times` forwardMessage calls fail with `kind`. */
   failForward(botId: number, kind: string, times = Number.POSITIVE_INFINITY): void {
     this.#forwardFailures.set(botId, { kind, remaining: times });
   }
 
-  /** Make a bot's next `times` deleteMessage calls fail with `kind`. */
   failDelete(botId: number, kind: string, times = Number.POSITIVE_INFINITY): void {
     this.#deleteFailures.set(botId, { kind, remaining: times });
   }
@@ -167,7 +156,8 @@ export class MockTelegramServer {
           },
         };
       },
-      async getFile(fileId: string): Promise<BotFile> {
+      async getFile(fileId: string, signal?: AbortSignal): Promise<BotFile> {
+        throwIfCancelled(signal);
         if (!bot) throw new TelegramError("authentication", "Unauthorized", 401);
         const stored = server.#files.get(fileId);
         // file_ids are per-bot: another bot's file_id is unusable.
@@ -180,7 +170,8 @@ export class MockTelegramServer {
           file_size: stored.bytes.length,
         };
       },
-      async downloadFileBytes(fileId: string): Promise<Uint8Array> {
+      async downloadFileBytes(fileId: string, signal?: AbortSignal): Promise<Uint8Array> {
+        throwIfCancelled(signal);
         if (!bot) throw new TelegramError("authentication", "Unauthorized", 401);
         const failure = server.#downloadFailures.get(bot.id);
         if (failure && failure.remaining > 0) {
@@ -199,7 +190,9 @@ export class MockTelegramServer {
         chatId: string,
         fromChatId: string,
         messageId: number,
+        signal?: AbortSignal,
       ): Promise<BotMessage> {
+        throwIfCancelled(signal);
         if (!bot) throw new TelegramError("authentication", "Unauthorized", 401);
         server.forwardCalls.push({ bot_id: bot.id, message_id: messageId });
         const failure = server.#forwardFailures.get(bot.id);
@@ -218,8 +211,7 @@ export class MockTelegramServer {
         const original = server.#messages.get(messageId);
         if (!original || original.chat_id !== fromChatId)
           throw new TelegramError("invalid_resource", "Bad Request: message not found", 400);
-        // The forwarded copy is a new message with a fresh file_id
-        // valid for the forwarding bot, carrying the same bytes.
+        // New message, fresh file_id valid for the forwarding bot.
         const copyId = server.#nextMessageId++;
         const fileId = `mockfile_${server.#nextFileId++}`;
         const copy: StoredMessage = {
@@ -270,15 +262,15 @@ export class MockTelegramServer {
           () => api.sendDocument(chatId, bytes, filename),
           () => bytes.length,
         ),
-      getFile: (fileId) => wrap("getFile", () => api.getFile(fileId)),
-      downloadFileBytes: (fileId) =>
+      getFile: (fileId, signal) => wrap("getFile", () => api.getFile(fileId, signal)),
+      downloadFileBytes: (fileId, signal) =>
         wrap(
           "downloadFileBytes",
-          () => api.downloadFileBytes(fileId),
+          () => api.downloadFileBytes(fileId, signal),
           (b) => b.length,
         ),
-      forwardMessage: (chatId, fromChatId, messageId) =>
-        wrap("forwardMessage", () => api.forwardMessage(chatId, fromChatId, messageId)),
+      forwardMessage: (chatId, fromChatId, messageId, signal) =>
+        wrap("forwardMessage", () => api.forwardMessage(chatId, fromChatId, messageId, signal)),
       deleteMessage: (chatId, messageId) =>
         wrap("deleteMessage", () => api.deleteMessage(chatId, messageId)),
     };

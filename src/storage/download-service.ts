@@ -6,7 +6,9 @@
 // client receives one continuous stream and never sees chunk boundaries.
 
 import { mintDownloadCapability } from "../auth/signing";
+import { isCancelled } from "../cancellation";
 import type { AppContext } from "../context";
+import { listFileChunksInRange } from "../db/file-chunks";
 import { type FileChunkRow, findFileById, listFileChunks } from "../db/repositories";
 import { HttpError, contentDisposition, notFound, upstreamError } from "../http/errors";
 import { fetchChunkWithFailover } from "./download-failover";
@@ -70,6 +72,17 @@ export async function planDownload(
  * switching bots between chunks does not stall playback; at most two
  * chunks are held in memory.
  */
+/** The part of one chunk this response emits, or null if none. */
+function sliceForPlan(
+  plan: DownloadPlan,
+  chunk: FileChunkRow,
+  bytes: Uint8Array,
+): Uint8Array | null {
+  if (!plan.range) return bytes;
+  const local = chunkRangeForPart(plan.range, chunk.part_number, plan.chunkSize);
+  return local ? bytes.slice(local.start, local.end + 1) : null;
+}
+
 export function streamFileContent(
   ctx: AppContext,
   plan: DownloadPlan,
@@ -80,40 +93,45 @@ export function streamFileContent(
     : { first: 0, last: chunks.length - 1 };
   const needed = chunks.filter((c) => c.part_number >= first && c.part_number <= last);
   let index = 0;
-  let cancelled = false;
+  // One controller per stream: cancelling aborts the in-flight and
+  // prefetched Telegram reads and any backoff wait (§9.1).
+  const abort = new AbortController();
+  const cancelled = () => abort.signal.aborted;
   let prefetched: Promise<Uint8Array> | null = null;
   const startPrefetch = (): void => {
     const chunk = needed[index];
-    if (cancelled || chunk === undefined || prefetched !== null) return;
-    prefetched = fetchChunkWithFailover(ctx, chunk);
+    if (cancelled() || chunk === undefined || prefetched !== null) return;
+    prefetched = fetchChunkWithFailover(ctx, chunk, abort.signal);
     // A cancelled stream must not surface as an unhandled rejection;
     // the pull() await below still observes the real outcome.
     prefetched.catch(() => {});
   };
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
-      if (cancelled) return;
+      if (cancelled()) return;
       const chunk = needed[index];
       if (chunk === undefined) {
         controller.close();
         return;
       }
       startPrefetch();
-      const pending = prefetched ?? fetchChunkWithFailover(ctx, chunk);
+      const pending = prefetched ?? fetchChunkWithFailover(ctx, chunk, abort.signal);
       prefetched = null;
       index += 1;
-      const bytes = await pending;
-      startPrefetch();
-      let slice = bytes;
-      if (plan.range) {
-        const local = chunkRangeForPart(plan.range, chunk.part_number, plan.chunkSize);
-        if (!local) return; // should not happen for needed parts
-        slice = bytes.slice(local.start, local.end + 1);
+      let bytes: Uint8Array;
+      try {
+        bytes = await pending;
+      } catch (error) {
+        if (isCancelled(abort.signal, error)) return; // consumer gone: normal
+        throw error;
       }
-      controller.enqueue(slice);
+      if (cancelled()) return; // never enqueue into a cancelled stream
+      startPrefetch();
+      const slice = sliceForPlan(plan, chunk, bytes);
+      if (slice) controller.enqueue(slice);
     },
     cancel() {
-      cancelled = true;
+      abort.abort();
     },
   });
 }
@@ -132,6 +150,27 @@ export function downloadResponseHeaders(plan: DownloadPlan): Record<string, stri
     headers["Content-Range"] = `bytes ${plan.range.start}-${plan.range.end}/${plan.fileSize}`;
   }
   return headers;
+}
+
+/**
+ * Chunk rows this response needs, validated before streaming. A range
+ * queries only its intersecting parts (§9.2); a full read keeps the
+ * whole-map completeness check. Either way the rows must be exactly
+ * the expected contiguous absolute part numbers.
+ */
+async function loadChunks(ctx: AppContext, plan: DownloadPlan): Promise<FileChunkRow[]> {
+  const total = Math.ceil(plan.fileSize / plan.chunkSize);
+  const { first, last } = plan.range
+    ? partsForRange(plan.range, plan.chunkSize)
+    : { first: 0, last: total - 1 };
+  const chunks = plan.range
+    ? await listFileChunksInRange(ctx.db, plan.fileId, first, last)
+    : await listFileChunks(ctx.db, plan.fileId);
+  const complete =
+    chunks.length === last - first + 1 &&
+    chunks.every((chunk, i) => chunk.part_number === first + i);
+  if (total > 0 && !complete) throw upstreamError("File chunk map is incomplete");
+  return chunks;
 }
 
 /** Build the full/range download Response (HEAD returns headers only). */
@@ -166,10 +205,7 @@ export async function serveDownload(
     }
     throw error;
   }
-  const chunks = await listFileChunks(ctx.db, fileId);
-  if (chunks.length !== Math.ceil(plan.fileSize / plan.chunkSize)) {
-    throw upstreamError("File chunk map is incomplete");
-  }
+  const chunks = await loadChunks(ctx, plan);
   const headers = downloadResponseHeaders(plan);
   if (method === "HEAD") {
     return new Response(null, { status: plan.status, headers });
@@ -204,6 +240,6 @@ export async function downloadFileContent(
   fileId: string,
 ): Promise<ReadableStream<Uint8Array>> {
   const plan = await planDownload(ctx, fileId, null);
-  const chunks = await listFileChunks(ctx.db, fileId);
+  const chunks = await loadChunks(ctx, plan);
   return streamFileContent(ctx, plan, chunks);
 }

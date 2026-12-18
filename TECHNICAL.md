@@ -890,7 +890,13 @@ Cancelling an already cancelled or completed session is a no-op;
 -   Fetch the Telegram file URL server-side only.
 -   Verify byte count and SHA-256 before emitting the bounded chunk.
 -   Stream chunks in order through a `ReadableStream`.
--   Respect downstream cancellation and abort upstream fetches.
+-   Respect downstream cancellation and abort upstream fetches. One
+    `AbortController` per stream covers the in-flight and prefetched
+    chunks, `getFile`, the file-body read, sibling forward-retrieval,
+    and backoff waits, combined with the request timeouts. Caller
+    cancellation is terminal and normal: never retried, failed over,
+    enqueued after, or classified as a bot failure. Best-effort
+    deletion of an already-known forwarded copy still runs.
 -   Bound concurrent Telegram operations globally/per bot and per
     request.
 -   Never expose Telegram's internal file URL to the caller.
@@ -926,7 +932,11 @@ first_part = floor(start / chunk_size)
 last_part  = floor(end / chunk_size)
 ```
 
-Fetch only those parts. For each fetched part, calculate the
+Fetch only those parts, metadata included: the chunk-map query is
+bounded to `part_number BETWEEN first_part AND last_part`, and the
+rows are validated as exactly that contiguous interval before
+streaming. A full read keeps the whole-map completeness check. For
+each fetched part, calculate the
 intersection between the requested range and that part's absolute byte
 interval, then emit only the intersecting bytes.
 

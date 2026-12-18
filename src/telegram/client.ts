@@ -5,6 +5,7 @@
 // Retries are bounded exponential backoff with jitter; `retry_after` is
 // always respected. Per-bot concurrency is bounded by a semaphore.
 
+import { CancelledError, isCancelled, sleep, throwIfCancelled, withTimeout } from "../cancellation";
 import { TelegramError, classifyTelegramError, sanitizeTelegramDescription } from "./errors";
 import { Semaphore } from "./semaphore";
 import type {
@@ -44,10 +45,6 @@ export interface TelegramApiResponse<T> {
   description?: string;
   error_code?: number;
   parameters?: { retry_after?: number };
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function backoffDelayMs(attempt: number, retryAfterSeconds?: number): number {
@@ -130,7 +127,9 @@ export class TelegramClient implements TelegramApi {
     isMultipart = false,
     attempt = 0,
     bytes: number | null = null,
+    signal?: AbortSignal,
   ): Promise<T> {
+    throwIfCancelled(signal);
     const started = Date.now();
     const url = `${this.#apiBase}/bot${this.#token}/${method}`;
     let response: Response;
@@ -139,13 +138,18 @@ export class TelegramClient implements TelegramApi {
         method: "POST",
         headers: isMultipart ? undefined : { "Content-Type": "application/json" },
         body: isMultipart ? (params as FormData) : JSON.stringify(params),
-        signal: AbortSignal.timeout(this.#timeoutMs),
+        signal: withTimeout(signal, this.#timeoutMs),
       });
-    } catch {
+    } catch (error) {
+      if (isCancelled(signal, error)) {
+        this.#attempt(method, attempt, started, "error", "cancelled", null, null, bytes);
+        throw new CancelledError();
+      }
       this.#attempt(method, attempt, started, "error", "transient", null, null, bytes);
       throw new TelegramError("transient", "Telegram request failed");
     }
     const parsed = (await response.json().catch(() => null)) as TelegramApiResponse<T> | null;
+    throwIfCancelled(signal);
     if (!response.ok || !parsed || parsed.ok !== true) {
       const errorCode = parsed?.error_code ?? response.status;
       const retryAfter = parsed?.parameters?.retry_after;
@@ -167,18 +171,21 @@ export class TelegramClient implements TelegramApi {
     params: Record<string, unknown> | FormData,
     isMultipart = false,
     bytes: number | null = null,
+    signal?: AbortSignal,
   ): Promise<T> {
+    throwIfCancelled(signal);
     const release = await this.#semaphore.acquire();
     try {
       let lastError: TelegramError | undefined;
       for (let attempt = 0; attempt <= this.#maxRetries; attempt++) {
         try {
-          return await this.#attemptCall<T>(method, params, isMultipart, attempt, bytes);
+          return await this.#attemptCall<T>(method, params, isMultipart, attempt, bytes, signal);
         } catch (error) {
+          if (isCancelled(signal, error)) throw new CancelledError();
           if (!(error instanceof TelegramError)) throw error;
           lastError = error;
           if (error.isRetryable && attempt < this.#maxRetries) {
-            await sleep(backoffDelayMs(attempt, error.retryAfterSeconds));
+            await sleep(backoffDelayMs(attempt, error.retryAfterSeconds), signal);
             continue;
           }
           throw error;
@@ -211,12 +218,12 @@ export class TelegramClient implements TelegramApi {
     return this.#call<BotMessage>("sendDocument", form, true, bytes.length);
   }
 
-  async getFile(fileId: string): Promise<BotFile> {
-    return this.#call<BotFile>("getFile", { file_id: fileId });
+  async getFile(fileId: string, signal?: AbortSignal): Promise<BotFile> {
+    return this.#call<BotFile>("getFile", { file_id: fileId }, false, null, signal);
   }
 
-  async downloadFileBytes(fileId: string): Promise<Uint8Array> {
-    const file = await this.getFile(fileId);
+  async downloadFileBytes(fileId: string, signal?: AbortSignal): Promise<Uint8Array> {
+    const file = await this.getFile(fileId, signal);
     const started = Date.now();
     if (!file.file_path) {
       this.#attempt("downloadFileBytes", 0, started, "error", "invalid_resource");
@@ -226,8 +233,12 @@ export class TelegramClient implements TelegramApi {
     const url = `${this.#apiBase}/file/bot${this.#token}/${file.file_path}`;
     let response: Response;
     try {
-      response = await fetch(url, { signal: AbortSignal.timeout(this.#timeoutMs) });
-    } catch {
+      response = await fetch(url, { signal: withTimeout(signal, this.#timeoutMs) });
+    } catch (error) {
+      if (isCancelled(signal, error)) {
+        this.#attempt("downloadFileBytes", 0, started, "error", "cancelled");
+        throw new CancelledError();
+      }
       this.#attempt("downloadFileBytes", 0, started, "error", "transient");
       throw new TelegramError("transient", "Telegram file download failed");
     }
@@ -235,17 +246,34 @@ export class TelegramClient implements TelegramApi {
       this.#attempt("downloadFileBytes", 0, started, "error", "transient", response.status);
       throw new TelegramError("transient", "Telegram file download failed", response.status);
     }
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    let bytes: Uint8Array;
+    try {
+      bytes = new Uint8Array(await response.arrayBuffer());
+    } catch (error) {
+      if (isCancelled(signal, error)) {
+        this.#attempt("downloadFileBytes", 0, started, "error", "cancelled");
+        throw new CancelledError();
+      }
+      this.#attempt("downloadFileBytes", 0, started, "error", "transient");
+      throw new TelegramError("transient", "Telegram file download failed");
+    }
     this.#attempt("downloadFileBytes", 0, started, "ok", null, null, null, bytes.length);
     return bytes;
   }
 
-  async forwardMessage(chatId: string, fromChatId: string, messageId: number): Promise<BotMessage> {
-    return this.#call<BotMessage>("forwardMessage", {
-      chat_id: chatId,
-      from_chat_id: fromChatId,
-      message_id: messageId,
-    });
+  async forwardMessage(
+    chatId: string,
+    fromChatId: string,
+    messageId: number,
+    signal?: AbortSignal,
+  ): Promise<BotMessage> {
+    return this.#call<BotMessage>(
+      "forwardMessage",
+      { chat_id: chatId, from_chat_id: fromChatId, message_id: messageId },
+      false,
+      null,
+      signal,
+    );
   }
 
   async deleteMessage(chatId: string, messageId: number): Promise<boolean> {

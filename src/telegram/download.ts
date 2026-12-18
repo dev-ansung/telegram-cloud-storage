@@ -4,6 +4,10 @@
 
 import type { TelegramApi } from "./client";
 
-export async function downloadFile(client: TelegramApi, fileId: string): Promise<Uint8Array> {
-  return client.downloadFileBytes(fileId);
+export async function downloadFile(
+  client: TelegramApi,
+  fileId: string,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  return client.downloadFileBytes(fileId, signal);
 }

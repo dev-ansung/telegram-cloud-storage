@@ -38,12 +38,17 @@ export interface TelegramApi {
   getMe(): Promise<BotMe>;
   getChat(chatId: string): Promise<BotChat>;
   sendDocument(chatId: string, bytes: Uint8Array, filename: string): Promise<BotMessage>;
-  getFile(fileId: string): Promise<BotFile>;
+  getFile(fileId: string, signal?: AbortSignal): Promise<BotFile>;
   /** Server-side file bytes for one chunk (bounded by the chunk size). */
-  downloadFileBytes(fileId: string): Promise<Uint8Array>;
+  downloadFileBytes(fileId: string, signal?: AbortSignal): Promise<Uint8Array>;
   /** Forward a channel message; the returned Message's document
    *  file_id is valid for THIS bot (§9.4 sibling retrieval). */
-  forwardMessage(chatId: string, fromChatId: string, messageId: number): Promise<BotMessage>;
+  forwardMessage(
+    chatId: string,
+    fromChatId: string,
+    messageId: number,
+    signal?: AbortSignal,
+  ): Promise<BotMessage>;
   /** True when Telegram confirms deletion; false when already gone. */
   deleteMessage(chatId: string, messageId: number): Promise<boolean>;
 }
