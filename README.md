@@ -1,15 +1,26 @@
 # Telegram Cloud Storage
 
 Self-hosted file storage with Telegram as the only file-content
-backend. A **Cloudflare Worker** serves the API, web pages, and MCP
-endpoint; **Cloudflare D1** stores metadata; a pool of **Telegram
-bots** stores file bytes as document messages in one private
-channel. No R2, S3, MTProto, or Telegram user sessions.
+backend. No R2, S3, MTProto, or Telegram user sessions.
 
-Files are split into 16 MiB chunks striped across the bots, so a
-client that sends one part per bot in parallel uploads faster with
-more bots. Uploads are resumable, downloads stream with HTTP Range,
-and a surviving sibling bot can usually retrieve a dead bot's chunks.
+![The simple files page: drop a file, then open, download, copy a signed link, or delete](docs/screenshots/files.png)
+
+```mermaid
+flowchart LR
+  Web["/ and /dashboard"] --> W
+  API[REST clients] --> W
+  MCP[MCP agents] --> W
+  W["Cloudflare Worker<br/>auth · striping · dedup · telemetry"]
+  W --> D1[("D1<br/>metadata only")]
+  W --> Pool
+  subgraph Pool [Bot pool]
+    B1[Bot 1]
+    B2[Bot 2]
+    B3[Bot 3]
+    B4[Bot 4]
+  end
+  Pool --> CH[("One private Telegram channel<br/>file bytes as documents")]
+```
 
 **Status:** implemented and running a real deployment, but not
 production-hardened — no load testing, alerting, or runbooks
@@ -22,40 +33,34 @@ production-hardened — no load testing, alerting, or runbooks
 > creator. Only hand tokens to people and agents you trust with the
 > whole instance. Details: TECHNICAL.md §12.
 
-## What it does
+## How an upload works
 
-- **Striped, resumable uploads.** Chunks are assigned to enabled
-  bots by weighted round-robin (`priority`, default 100, is the
-  weight). Status reports accepted/missing parts; re-sending
-  identical bytes is a no-op. Sessions expire after 1 hour by
-  default and are not extended.
-- **Bot failure mid-upload.** A hard failure (dead token, kicked,
-  permission lost) re-places that bot's unlanded chunks onto the
-  session's remaining bots and retries inside the same request, if
-  one remains.
-- **Streaming downloads.** Chunks are fetched in order, SHA-256
-  verified, and streamed with one chunk prefetched. A single
-  `Range` fetches only the chunks it touches, so video seeking
-  works. Signed links last 15 minutes by default.
-- **Bot failure at download.** Telegram `file_id`s are per-bot, so
-  an enabled sibling bot in the same channel forwards the chunk
-  message to get a `file_id` valid for itself (TECHNICAL.md §9.4).
-  This needs that sibling to still be a channel admin.
-- **Chunk deduplication.** An unpinned upload whose chunk bytes
-  match a live, still-referenced chunk reuses that Telegram
-  document. Clients still upload every byte — there is no hash
-  preflight — and some duplicates survive races or predate dedup
-  (§8.7).
-- **Scoped tokens, signed transfers.** API tokens are stored as
-  SHA-256 hashes; file bytes move through short-lived HMAC-signed
-  URLs; bot tokens are AES-256-GCM encrypted in D1 and managed at
-  runtime.
-- **Local telemetry, REST, and MCP** (§15, §17). No phone-home.
+```mermaid
+flowchart LR
+  F[File] --> C[16 MiB chunks] --> D{Chunk already<br/>stored?}
+  D -- yes --> R[Reuse the<br/>Telegram document]
+  D -- no --> S["Stripe across bots<br/>one part in flight per bot"]
+  R --> P[Atomic publish]
+  S --> P
+```
 
-Telegram is not object storage: Bot API limits, channel
-permissions, and the bots/channel continuing to exist bound this
-design. Each chunk exists once — keep independent backups of
-irreplaceable data.
+- **Resumable.** Status reports accepted/missing parts; re-sending
+  identical bytes is a no-op. Sessions expire after 1 hour.
+- **Bot dies mid-upload?** Its unlanded chunks move to the remaining
+  bots inside the same request.
+- **Bot dies later?** A sibling bot in the same channel forwards the
+  chunk message to read it (§9.4), if it's still a channel admin.
+- **Downloads stream.** SHA-256 verified, HTTP `Range` fetches only
+  the chunks it touches, so video seeking works. Signed links last
+  15 minutes by default.
+- **Dedup is server-side.** Clients still upload every byte — no hash
+  preflight — and some duplicates survive races or predate dedup (§8.7).
+- **Scoped tokens, signed transfers, local telemetry, REST, MCP.**
+  No phone-home.
+
+Telegram is not object storage: Bot API limits, channel permissions,
+and the bots/channel continuing to exist bound this design. Each chunk
+exists once — keep independent backups of irreplaceable data.
 
 ## Quick start
 
@@ -145,18 +150,21 @@ Then open `https://storage.example.com/` and drop a file.
 
 ## Using it
 
-- **`/`** — the simple page: sign in with any valid token, upload,
-  list, open/download/delete as its scopes allow. Small separate
-  build, phone-friendly.
-- **`/dashboard`** (`/admin` redirects there) — admin only: it
-  requires a full 12-scope token and sends limited tokens to `/`.
-  Overview, Telemetry, Upload, Download (paginated, with a chunk
-  Details drawer), API, MCP, and Settings (bots, tokens,
-  load-balancing priority, cleanup lookup).
+`/` is the simple page above — any valid token, phone-friendly.
+`/dashboard` is admin only (full 12-scope token; `/admin` redirects
+there). Both are unauthenticated HTML; the token you paste stays in
+that origin's localStorage and is sent only as a Bearer token to
+same-origin `/api/*`.
 
-Both pages are unauthenticated HTML; the token you paste stays in
-that origin's localStorage, is shared by both pages, and is sent
-only as a Bearer header to same-origin `/api/*`.
+Every file's chunk map is inspectable — which bot holds each chunk,
+its hash, message id, and whether another file shares it:
+
+![Admin file details drawer showing 11 chunks striped across four bots, with hashes and shared chunks](docs/screenshots/file-details.png)
+
+Bots, tokens, load-balancing priority, and telemetry live in the
+same dashboard:
+
+![Admin settings showing four reachable storage bots in one private channel](docs/screenshots/settings.png)
 
 ### API in five steps
 
