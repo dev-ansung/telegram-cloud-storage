@@ -2,6 +2,7 @@ import { DownloadTab } from "@/components/DownloadTab";
 import { UploadCard } from "@/components/UploadCard";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Toaster } from "@/components/ui/sonner";
@@ -12,8 +13,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
  * The simple page at /: drop a file, see your files. Any valid token
- * works; /api/me says what it may do, so Delete only exists when the
- * token has files:delete and the drop zone only when it can upload.
+ * works; /api/me says what it may do, and every control is gated on the
+ * exact scope behind it — no button that can only ever 403.
  * The saved token is the dashboard's own key — sign in once per device.
  * This page never calls /api/channels or /api/stats.
  */
@@ -126,6 +127,14 @@ export default function RootApp() {
     );
   }
 
+  // Exact scopes, not near misses: an upload that cannot complete is a
+  // drop zone that only ever fails at the end, so create AND complete
+  // gate it. The rest of the flow is best-effort: the resume lookup on
+  // file pick and cancel both swallow a refusal, so missing uploads:read
+  // or uploads:cancel degrades the flow instead of breaking it.
+  const canUpload = me.scopes.includes("uploads:create") && me.scopes.includes("uploads:complete");
+  const canList = me.scopes.includes("files:read");
+
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-4">
       <header className="mb-4 flex items-start justify-between gap-4">
@@ -140,10 +149,8 @@ export default function RootApp() {
         </div>
       </header>
       <div className="space-y-4">
-        {me.scopes.includes("uploads:create") ? (
-          <UploadCard token={token} connected onUploaded={refresh} />
-        ) : null}
-        {me.scopes.includes("files:read") ? (
+        {canUpload ? <UploadCard token={token} connected onUploaded={refresh} /> : null}
+        {canList ? (
           <DownloadTab
             token={token}
             files={files}
@@ -152,12 +159,28 @@ export default function RootApp() {
             onRefresh={() => void refresh()}
             onNextPage={() => void loadFiles(token)}
             onFilesChanged={refresh}
+            canDownload={me.scopes.includes("files:download")}
             canDelete={me.scopes.includes("files:delete")}
             simple
           />
-        ) : (
+        ) : null}
+        {canUpload && !canList ? (
           <p className="text-sm text-muted-foreground">This token cannot list files.</p>
-        )}
+        ) : null}
+        {!canUpload && !canList ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>This token can&apos;t upload or list files</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                It&apos;s valid, but its scopes don&apos;t cover anything on this page. Use a
+                different token to upload or see files.
+              </p>
+              <Button onClick={signOut}>Use a different token</Button>
+            </CardContent>
+          </Card>
+        ) : null}
       </div>
       <Toaster />
     </div>

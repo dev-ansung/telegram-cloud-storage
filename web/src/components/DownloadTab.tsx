@@ -28,6 +28,8 @@ interface DownloadTabProps {
   onRefresh: () => void;
   onNextPage: () => void;
   onFilesChanged: () => Promise<void>;
+  /** False when the token lacks files:download — listing only, no signed links. */
+  canDownload?: boolean;
   /** False when the token lacks files:delete — the button simply does not exist. */
   canDelete?: boolean;
   /** Root page: plain "Files" heading, no admin explanation. */
@@ -42,6 +44,7 @@ export function DownloadTab({
   onRefresh,
   onNextPage,
   onFilesChanged,
+  canDownload = true,
   canDelete = true,
   simple = false,
 }: DownloadTabProps) {
@@ -166,6 +169,7 @@ export function DownloadTab({
                           <FileActions
                             token={token}
                             file={f}
+                            canDownload={canDownload}
                             canDelete={canDelete}
                             onFilesChanged={onFilesChanged}
                           />

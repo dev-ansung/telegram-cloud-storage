@@ -79,8 +79,11 @@ export const uploadOutput = z
   .object({
     upload_id: id,
     status: z.string().max(64),
-    upload_url: z.string().url().max(4096),
-    part_url_template: z.string().max(4096),
+    // Set only for a completed upload whose file record exists.
+    file_id: id.nullable(),
+    // Null unless the session still accepts parts (created/uploading).
+    upload_url: z.string().url().max(4096).nullable(),
+    part_url_template: z.string().max(4096).nullable(),
     part_upload_method: z.literal("PUT"),
     chunk_size: z.number().int().positive(),
     total_chunks: z.number().int().min(0),

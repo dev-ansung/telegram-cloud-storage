@@ -68,7 +68,9 @@ export function registerChannelTools(server: McpServer, deps: McpToolDeps): void
       title: "Update channel",
       description:
         "Update a bot destination's name, chat ID, priority (placement weight), or enabled " +
-        "state. Changing chat_id calls Telegram getChat to verify access first. " +
+        "state. Changing chat_id calls Telegram getChat to verify access first, and is " +
+        "refused (409) while the destination still stores chunks, upload parts, or " +
+        "pending cleanup in its current chat. " +
         "Requires channels:write.",
       inputSchema: updateChannelInput,
       outputSchema: channelInfoOutput,

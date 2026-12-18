@@ -38,13 +38,33 @@ const UPLOAD_INSTRUCTION =
   "Send one part in flight per bot (see part_assignments); parallelize only across bots. " +
   "Then call complete_upload.";
 
+/** What to do next, by session state: only an active session takes parts. */
+function uploadInstruction(info: UploadSessionInfo): string {
+  if (info.capability !== null) return UPLOAD_INSTRUCTION;
+  if (info.status === "completed") {
+    return info.file_id
+      ? "This upload is already completed; no parts are accepted. file_id is the file " +
+          "it became (get_file_info / get_download_url while it is active)."
+      : "This upload is completed but its file record is missing; no parts are accepted.";
+  }
+  if (info.status === "finalizing") {
+    return "This upload is finalizing and accepts no parts; call complete_upload to finish it.";
+  }
+  if (info.status === "cancelling") {
+    return "This upload is cancelling and accepts no parts; call cancel_upload to finish it.";
+  }
+  return `This upload is ${info.status} and accepts no parts; create a new upload.`;
+}
+
 function uploadResult(deps: McpToolDeps, info: UploadSessionInfo) {
   const base = `${deps.origin}/transfer/uploads/${info.upload_id}`;
   return {
     upload_id: info.upload_id,
     status: info.status,
-    upload_url: `${base}?token=${info.capability}`,
-    part_url_template: `${base}/{part_number}?token=${info.capability}`,
+    file_id: info.file_id,
+    upload_url: info.capability === null ? null : `${base}?token=${info.capability}`,
+    part_url_template:
+      info.capability === null ? null : `${base}/{part_number}?token=${info.capability}`,
     part_upload_method: "PUT" as const,
     chunk_size: info.chunk_size,
     total_chunks: info.total_chunks,
@@ -53,7 +73,7 @@ function uploadResult(deps: McpToolDeps, info: UploadSessionInfo) {
     missing_chunks: info.missing_chunks,
     part_assignments: info.part_assignments,
     expires_at: info.expires_at,
-    instruction: UPLOAD_INSTRUCTION,
+    instruction: uploadInstruction(info),
   };
 }
 
@@ -91,8 +111,10 @@ export function registerFileTools(server: McpServer, deps: McpToolDeps): void {
     {
       title: "Get upload status",
       description:
-        "Get upload session status, uploaded/missing chunks, part assignments, and a fresh " +
-        "signed part URL template for resuming over HTTP. Requires uploads:read.",
+        "Get upload session status, uploaded/missing chunks, part assignments, and, while " +
+        "the session still accepts parts, a fresh signed part URL template for resuming " +
+        "over HTTP (null once completed or terminal; file_id is set when completed). " +
+        "Requires uploads:read.",
       inputSchema: uploadIdInput,
       outputSchema: uploadOutput,
       annotations: annotations({ readOnly: true, idempotent: true }),

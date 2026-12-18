@@ -828,13 +828,19 @@ export async function listDueCleanupJobs(
   now: string,
   limit: number,
 ): Promise<CleanupJobRow[]> {
+  // A `running` job whose lease has expired belonged to a worker that
+  // died mid-run: it is due again regardless of available_at (its
+  // items keep their own statuses/backoff, so finished work is not
+  // redone and a retry_wait item is not run early).
   return all<CleanupJobRow>(
     db,
     `SELECT * FROM cleanup_jobs
-     WHERE status IN ('queued', 'retry_wait')
-       AND available_at <= ?
-       AND (lease_until IS NULL OR lease_until <= ?)
+     WHERE (status IN ('queued', 'retry_wait')
+              AND available_at <= ?
+              AND (lease_until IS NULL OR lease_until <= ?))
+        OR (status = 'running' AND lease_until IS NOT NULL AND lease_until <= ?)
      ORDER BY available_at ASC LIMIT ?`,
+    now,
     now,
     now,
     limit,
@@ -847,14 +853,20 @@ export async function claimCleanupJob(
   now: string,
   leaseUntil: string,
 ): Promise<boolean> {
+  // One conditional UPDATE, so concurrent claimants get one winner. A
+  // live lease is never stolen: `running` is claimable only once its
+  // lease has expired, and terminal jobs never match.
   const result = await run(
     db,
     `UPDATE cleanup_jobs SET status = 'running', lease_until = ?, updated_at = ?
-     WHERE id = ? AND status IN ('queued', 'retry_wait')
-       AND (lease_until IS NULL OR lease_until <= ?)`,
+     WHERE id = ?
+       AND ((status IN ('queued', 'retry_wait')
+               AND (lease_until IS NULL OR lease_until <= ?))
+            OR (status = 'running' AND lease_until IS NOT NULL AND lease_until <= ?))`,
     leaseUntil,
     now,
     id,
+    now,
     now,
   );
   return (result.meta?.changes ?? 0) === 1;

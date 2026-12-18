@@ -96,7 +96,7 @@ export function AddBotDialog({ open, onOpenChange, token, onSaved }: AddBotDialo
             <Label htmlFor="chName">Bot name</Label>
             <Input
               id="chName"
-              placeholder="an_muse2_bot"
+              placeholder="my_storage_bot"
               autoComplete="off"
               value={name}
               onChange={(e) => setName(e.target.value)}

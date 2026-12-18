@@ -66,7 +66,11 @@ export interface CreateUploadResponse {
   expires_at: string;
 }
 
-/** GET /api/uploads/:id — session status plus a fresh transfer capability. */
+/**
+ * GET /api/uploads/:id — session status. A fresh transfer capability is
+ * minted only while the session is still open (created/uploading); a
+ * completed or terminal session returns null for both transfer fields.
+ */
 export interface UploadStatusResponse {
   upload_id: string;
   chunk_size: number;
@@ -77,8 +81,10 @@ export interface UploadStatusResponse {
   uploaded_chunks: number[];
   missing_chunks: number[];
   part_assignments: PartAssignment[];
-  capability: string;
-  upload_url: string;
+  capability: string | null;
+  upload_url: string | null;
+  /** The finished file's id, or null before completion. */
+  file_id: string | null;
 }
 
 export interface CompleteUploadResponse {

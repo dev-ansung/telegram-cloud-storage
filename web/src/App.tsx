@@ -6,6 +6,8 @@ import { SettingsTab } from "@/components/SettingsTab";
 import { TelemetryTab } from "@/components/TelemetryTab";
 import { TokenBar } from "@/components/TokenBar";
 import { UploadTab } from "@/components/UploadTab";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Toaster } from "@/components/ui/sonner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDashboard } from "@/hooks/useDashboard";
@@ -23,6 +25,36 @@ function savedTab(): TabName {
     // Storage may be unavailable; fall back to Overview.
   }
   return "overview";
+}
+
+/**
+ * A valid token at the wrong door. No tabs, no half-loaded dashboard:
+ * one primary action back to the page this token does work on, and a
+ * quiet way out. The token bar above stays usable either way.
+ */
+function NotAdminCard({ onUseDifferentToken }: { onUseDifferentToken: () => void }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>This token isn&apos;t an admin token</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <p className="text-sm text-muted-foreground">
+          It&apos;s valid, and it stays saved in this browser for the files page. The dashboard
+          needs an admin token, with every scope — paste one above, or use this token where it
+          works.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild>
+            <a href="/">Go to your files</a>
+          </Button>
+          <Button variant="ghost" onClick={onUseDifferentToken}>
+            Use a different token
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
 }
 
 export default function App() {
@@ -58,73 +90,86 @@ export default function App() {
           onDisconnect={dash.disconnect}
         />
 
-        <Tabs value={tab} onValueChange={(v) => setTab(v as TabName)}>
-          <TabsList className="sticky top-0 z-10 flex w-full justify-start overflow-x-auto">
-            <TabsTrigger value="overview">Overview</TabsTrigger>
-            <TabsTrigger value="telemetry">Telemetry</TabsTrigger>
-            <TabsTrigger value="upload">Upload</TabsTrigger>
-            <TabsTrigger value="download">Download</TabsTrigger>
-            <TabsTrigger value="api">API</TabsTrigger>
-            <TabsTrigger value="mcp">MCP</TabsTrigger>
-            <TabsTrigger value="settings">Settings</TabsTrigger>
-          </TabsList>
-          <TabsContent value="overview">
-            <OverviewTab
-              stats={dash.stats}
-              statsError={dash.statsError}
-              connected={dash.connected}
-              onRefresh={() => void dash.refreshAll()}
-            />
-          </TabsContent>
-          <TabsContent value="telemetry">
-            <TelemetryTab token={dash.token} connected={dash.connected} channels={dash.channels} />
-          </TabsContent>
-          <TabsContent value="upload">
-            <UploadTab
-              token={dash.token}
-              connected={dash.connected}
-              channels={dash.channels}
-              onUploaded={async () => {
-                dash.resetFiles();
-                await dash.loadFiles();
-                await dash.loadStats();
-              }}
-              onViewDownload={() => setTab("download")}
-            />
-          </TabsContent>
-          <TabsContent value="download">
-            <AdminDownloadTab
-              token={dash.token}
-              onChanged={async () => {
-                dash.resetFiles();
-                await dash.loadFiles();
-                await dash.loadStats();
-              }}
-            />
-          </TabsContent>
-          <TabsContent value="api">
-            <ApiTab />
-          </TabsContent>
-          <TabsContent value="mcp">
-            <McpTab />
-          </TabsContent>
-          <TabsContent value="settings">
-            <SettingsTab
-              token={dash.token}
-              channels={dash.channels}
-              channelsError={dash.channelsError}
-              health={dash.health}
-              poolStatus={dash.poolStatus}
-              refreshingPool={dash.refreshingPool}
-              onRefreshPool={() => void dash.refreshPool()}
-              onToggleChannel={dash.toggleChannel}
-              onPoolChanged={async () => {
-                await dash.loadChannels();
-                await dash.loadStats();
-              }}
-            />
-          </TabsContent>
-        </Tabs>
+        {dash.notAdmin ? (
+          <NotAdminCard
+            onUseDifferentToken={() => {
+              dash.disconnect();
+              document.getElementById("token")?.focus();
+            }}
+          />
+        ) : (
+          <Tabs value={tab} onValueChange={(v) => setTab(v as TabName)}>
+            <TabsList className="sticky top-0 z-10 flex w-full justify-start overflow-x-auto">
+              <TabsTrigger value="overview">Overview</TabsTrigger>
+              <TabsTrigger value="telemetry">Telemetry</TabsTrigger>
+              <TabsTrigger value="upload">Upload</TabsTrigger>
+              <TabsTrigger value="download">Download</TabsTrigger>
+              <TabsTrigger value="api">API</TabsTrigger>
+              <TabsTrigger value="mcp">MCP</TabsTrigger>
+              <TabsTrigger value="settings">Settings</TabsTrigger>
+            </TabsList>
+            <TabsContent value="overview">
+              <OverviewTab
+                stats={dash.stats}
+                statsError={dash.statsError}
+                connected={dash.connected}
+                onRefresh={() => void dash.refreshAll()}
+              />
+            </TabsContent>
+            <TabsContent value="telemetry">
+              <TelemetryTab
+                token={dash.token}
+                connected={dash.connected}
+                channels={dash.channels}
+              />
+            </TabsContent>
+            <TabsContent value="upload">
+              <UploadTab
+                token={dash.token}
+                connected={dash.connected}
+                channels={dash.channels}
+                onUploaded={async () => {
+                  dash.resetFiles();
+                  await dash.loadFiles();
+                  await dash.loadStats();
+                }}
+                onViewDownload={() => setTab("download")}
+              />
+            </TabsContent>
+            <TabsContent value="download">
+              <AdminDownloadTab
+                token={dash.token}
+                onChanged={async () => {
+                  dash.resetFiles();
+                  await dash.loadFiles();
+                  await dash.loadStats();
+                }}
+              />
+            </TabsContent>
+            <TabsContent value="api">
+              <ApiTab />
+            </TabsContent>
+            <TabsContent value="mcp">
+              <McpTab />
+            </TabsContent>
+            <TabsContent value="settings">
+              <SettingsTab
+                token={dash.token}
+                channels={dash.channels}
+                channelsError={dash.channelsError}
+                health={dash.health}
+                poolStatus={dash.poolStatus}
+                refreshingPool={dash.refreshingPool}
+                onRefreshPool={() => void dash.refreshPool()}
+                onToggleChannel={dash.toggleChannel}
+                onPoolChanged={async () => {
+                  await dash.loadChannels();
+                  await dash.loadStats();
+                }}
+              />
+            </TabsContent>
+          </Tabs>
+        )}
       </div>
       <Toaster />
     </div>

@@ -1,11 +1,15 @@
 import { api, connectFailure } from "@/lib/api";
-import { TOKEN_KEY, cleanToken } from "@/lib/tokens";
-import type { Channel, ChannelHealth, FileInfo, HealthMap, Stats } from "@/lib/types";
+import { isAdminScopes } from "@/lib/token-presets";
+import { cleanToken, saveToken, savedToken } from "@/lib/tokens";
+import type { Channel, ChannelHealth, FileInfo, HealthMap, Me, Stats } from "@/lib/types";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export interface Dashboard {
   token: string;
   connected: boolean;
+  /** A valid token without every admin scope: saved for the files page,
+   *  but no dashboard data is loaded for it. */
+  notAdmin: boolean;
   connNote: string;
   connError: string | null;
   stats: Stats | null;
@@ -39,6 +43,7 @@ export function useDashboard(): Dashboard {
   const [tokenInput, setTokenInput] = useState("");
   const [token, setToken] = useState("");
   const [connected, setConnected] = useState(false);
+  const [notAdmin, setNotAdmin] = useState(false);
   const [connNote, setConnNote] = useState("Not connected.");
   const [connError, setConnError] = useState<string | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -100,6 +105,19 @@ export function useDashboard(): Dashboard {
     setFilesCursor(null);
     setFiles([]);
   }, []);
+
+  // Drop everything the previous token loaded, so a token switch (or a
+  // failed one) never leaves another token's numbers on screen.
+  const clearData = useCallback(() => {
+    setStats(null);
+    setStatsError(null);
+    setChannels([]);
+    setChannelsError(null);
+    setHealth({});
+    setPoolStatus("");
+    setFilesError(null);
+    resetFiles();
+  }, [resetFiles]);
 
   const refreshAll = useCallback(async () => {
     await loadStats();
@@ -168,6 +186,9 @@ export function useDashboard(): Dashboard {
     [loadChannels],
   );
 
+  // The probe is /api/me, never a data endpoint: a custom token holding
+  // one dashboard scope (stats:read, say) must not walk into a dashboard
+  // where every other tab 403s. Only a full-scope admin token connects.
   const connect = useCallback(
     async (raw: string) => {
       const cleaned = cleanToken(raw);
@@ -178,80 +199,63 @@ export function useDashboard(): Dashboard {
         );
         return;
       }
-      tokenRef.current = cleaned;
-      setToken(cleaned);
       setTokenInput(cleaned);
+      setNotAdmin(false);
+      // Nothing from the previous token survives a switch, whatever the
+      // probe answers; the new token is only armed once it is an admin.
+      tokenRef.current = "";
+      setToken("");
+      setConnected(false);
+      setConnNote("Connecting…");
+      clearData();
+      let me: Me;
       try {
-        await api<Stats>(cleaned, "/api/stats");
+        me = await api<Me>(cleaned, "/api/me");
       } catch (e) {
         const failure = connectFailure(e);
-        tokenRef.current = "";
-        setToken("");
-        if (failure.forget) {
-          try {
-            localStorage.removeItem(TOKEN_KEY);
-          } catch {
-            // Storage may be unavailable; the token is simply not saved.
-          }
-        }
-        setConnError(failure.message);
-        setConnected(false);
+        if (failure.forget) saveToken("");
         setConnNote("Not connected.");
+        setConnError(failure.message);
         return;
       }
-      try {
-        localStorage.setItem(TOKEN_KEY, cleaned);
-      } catch {
-        // Storage may be unavailable; the session still works.
+      // Valid either way, so it stays saved: a limited token still works
+      // on the files page, it just never loads dashboard data here.
+      saveToken(cleaned);
+      if (!isAdminScopes(me.scopes)) {
+        setConnNote("Not connected.");
+        setNotAdmin(true);
+        return;
       }
+      tokenRef.current = cleaned;
+      setToken(cleaned);
       setConnected(true);
       setConnNote(`Connected to ${window.location.host}.`);
       await refreshAll();
     },
-    [refreshAll],
+    [refreshAll, clearData],
   );
 
   const disconnect = useCallback(() => {
     tokenRef.current = "";
     setToken("");
     setTokenInput("");
-    try {
-      localStorage.removeItem(TOKEN_KEY);
-    } catch {
-      // Nothing to clear.
-    }
+    saveToken("");
     setConnected(false);
+    setNotAdmin(false);
+    setConnError(null);
     setConnNote("Not connected.");
-    setStats(null);
-    setChannels([]);
-    setFiles([]);
-    setFilesCursor(null);
-    setHealth({});
-  }, []);
+    clearData();
+  }, [clearData]);
 
   // Auto-reconnect once from the saved token, exactly like the old page.
   useEffect(() => {
     if (booted.current) return;
     booted.current = true;
-    let saved = "";
-    try {
-      saved = localStorage.getItem(TOKEN_KEY) ?? "";
-    } catch {
-      saved = "";
-    }
+    const saved = savedToken();
     if (!saved) return;
     const cleaned = cleanToken(saved);
-    if (cleaned && cleaned !== saved) {
-      try {
-        localStorage.setItem(TOKEN_KEY, cleaned);
-      } catch {
-        // Storage may be unavailable.
-      }
-    }
+    if (cleaned && cleaned !== saved) saveToken(cleaned);
     if (cleaned) {
-      setTokenInput(cleaned);
-      setConnected(true);
-      setConnNote("Reconnecting…");
       void connect(cleaned);
     }
   }, [connect]);
@@ -259,6 +263,7 @@ export function useDashboard(): Dashboard {
   return {
     token,
     connected,
+    notAdmin,
     connNote,
     connError,
     stats,

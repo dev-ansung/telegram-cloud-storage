@@ -23,8 +23,20 @@ export interface DownloadPlan {
   range: ByteRange | null;
   status: 200 | 206;
   contentLength: number;
+  /** Strong ETag for this file's immutable content. */
+  etag: string;
   /** True when `?download=1`: force an attachment disposition. */
   forceDownload: boolean;
+}
+
+/**
+ * Strong ETag: a file ID names one immutable byte sequence (content
+ * is never rewritten in place), so the ID itself is the validator.
+ * IDs are server-generated (`upl_<uuid>`); percent-encoding keeps a
+ * stray quote, backslash, or space from breaking the quoted form.
+ */
+function fileEtag(fileId: string): string {
+  return `"${encodeURIComponent(fileId)}"`;
 }
 
 export async function planDownload(
@@ -32,13 +44,19 @@ export async function planDownload(
   fileId: string,
   rangeHeader: string | null,
   forceDownload = false,
+  ifRange: string | null = null,
 ): Promise<DownloadPlan> {
   const file = await findFileById(ctx.db, fileId);
   if (!file || file.status !== "active") throw notFound("File not found or not visible");
+  const etag = fileEtag(file.id);
   let range: ByteRange | null = null;
   let status: 200 | 206 = 200;
   let contentLength = file.size_bytes;
-  if (rangeHeader !== null) {
+  // If-Range (RFC 9110 §13.1.5): honor Range only on an exact strong
+  // ETag match. A weak validator, a date (we send no Last-Modified),
+  // or anything else means the client's copy may differ, so Range is
+  // ignored entirely and the full 200 is served — never a 416.
+  if (rangeHeader !== null && (ifRange === null || ifRange.trim() === etag)) {
     range = parseRange(rangeHeader, file.size_bytes);
     if (!range) {
       throw new HttpError(
@@ -59,6 +77,7 @@ export async function planDownload(
     range,
     status,
     contentLength,
+    etag,
     forceDownload,
   };
 }
@@ -141,6 +160,7 @@ export function downloadResponseHeaders(plan: DownloadPlan): Record<string, stri
     "Content-Type": plan.mimeType,
     "Content-Length": String(plan.contentLength),
     "Accept-Ranges": "bytes",
+    ETag: plan.etag,
     "Content-Disposition": contentDisposition(plan.filename, {
       mimeType: plan.mimeType,
       download: plan.forceDownload,
@@ -180,10 +200,11 @@ export async function serveDownload(
   rangeHeader: string | null,
   method: string,
   forceDownload = false,
+  ifRange: string | null = null,
 ): Promise<Response> {
   let plan: DownloadPlan;
   try {
-    plan = await planDownload(ctx, fileId, rangeHeader, forceDownload);
+    plan = await planDownload(ctx, fileId, rangeHeader, forceDownload, ifRange);
   } catch (error) {
     if (error instanceof HttpError && error.status === 416) {
       // Unsatisfiable range: 416 with Content-Range: bytes */{file_size} (§9.2).
@@ -199,7 +220,11 @@ export async function serveDownload(
         }),
         {
           status: 416,
-          headers: { "Content-Type": "application/json", "Content-Range": `bytes */${size}` },
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Range": `bytes */${size}`,
+            ...(file ? { ETag: fileEtag(file.id) } : {}),
+          },
         },
       );
     }

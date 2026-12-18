@@ -67,20 +67,21 @@ export async function mintDownloadUrl(
   });
 }
 
-/** Why the stats probe failed. A limited token (403) stays saved: it is
- *  valid on the root page, it just cannot open the dashboard. */
+/**
+ * Why the /api/me connect probe failed. Only a 401 forgets the saved
+ * token: any other answer (or no answer) says nothing about the token
+ * itself, and a valid-but-limited token never lands here at all — the
+ * probe succeeds and its scopes decide where it belongs.
+ */
 export function connectFailure(e: unknown): { message: string; forget: boolean } {
-  if (e instanceof ApiError && e.status === 403) {
-    return {
-      message: "That token cannot open the dashboard. Use an admin token here.",
-      forget: false,
-    };
-  }
   if (e instanceof ApiError && e.status === 401) {
     return {
       message: "Token rejected by the server. Check the token and try again.",
       forget: true,
     };
+  }
+  if (e instanceof ApiError) {
+    return { message: `Connection check failed: ${e.httpText}`, forget: false };
   }
   return {
     message: `Network error reaching this Worker: ${e instanceof Error ? e.message : String(e)}`,

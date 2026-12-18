@@ -5,6 +5,7 @@
 
 import type { AppContext } from "../context";
 import { newId, nowIso } from "../context";
+import { channelHasLiveReferences } from "../db/channel-references";
 import {
   type StorageChannelRow,
   findBotIdentityById,
@@ -16,7 +17,7 @@ import {
   listStorageChannels,
   updateChannelSettings,
 } from "../db/repositories";
-import { HttpError, badRequest, notFound } from "../http/errors";
+import { HttpError, badRequest, conflict, notFound } from "../http/errors";
 import { validateChatId } from "./chat-id";
 import { decryptChannelCredential, encryptAndStoreCredential } from "./credentials";
 
@@ -179,6 +180,13 @@ async function resolveUpdateName(
  * Validate a new chat ID and, when it differs from the stored one,
  * verify access with the channel's current credential before saving.
  * A Telegram failure propagates and the router maps it by kind.
+ *
+ * A channel that still holds live chunks, staging parts, or pending
+ * cleanup cannot move at all: those rows name this channel and a
+ * Telegram message ID, and reads/forwards/deletes resolve the chat
+ * through the channel's current chat_id, so re-pointing it would
+ * orphan them. Add the new chat as a new destination instead. The
+ * guard runs before any Telegram call; the same chat_id is a no-op.
  */
 async function resolveUpdateChatId(
   ctx: AppContext,
@@ -188,6 +196,14 @@ async function resolveUpdateChatId(
   if (rawChatId === undefined) return undefined;
   const chatId = validateChatId(rawChatId);
   if (chatId !== row.chat_id) {
+    if (await channelHasLiveReferences(ctx.db, row.id)) {
+      throw conflict(
+        "This destination still stores file chunks, upload parts, or pending cleanup " +
+          "in its current chat, so its chat_id cannot be changed; add the new chat as " +
+          "a new destination instead",
+        "channel_in_use",
+      );
+    }
     const { client } = await buildChannelClient(ctx, row.id);
     await client.getChat(chatId);
   }

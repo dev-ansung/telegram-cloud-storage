@@ -25,9 +25,15 @@ export function assignmentMap(
  * and only for the file it was created for. The status response has no
  * expected-size field, so the size check is via total_chunks (the
  * localStorage fingerprint already pins name + size + lastModified).
+ * Only an open session carries a transfer capability, so a resumable
+ * status always has one to send parts with.
  */
-export function isResumable(status: UploadStatusResponse, file: File): boolean {
+export function isResumable(
+  status: UploadStatusResponse,
+  file: File,
+): status is UploadStatusResponse & { capability: string } {
   if (status.status !== "created" && status.status !== "uploading") return false;
+  if (!status.capability) return false;
   if (new Date(status.expires_at).getTime() <= Date.now()) return false;
   if (!status.chunk_size || status.chunk_size <= 0) return false;
   if (status.total_chunks !== Math.ceil(file.size / status.chunk_size)) return false;

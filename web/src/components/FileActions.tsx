@@ -8,6 +8,9 @@ import { toast } from "sonner";
 interface FileActionsProps {
   token: string;
   file: FileInfo;
+  /** False when the token lacks files:download — no signed link can be
+   *  minted, so Open / Download / Copy simply do not exist. */
+  canDownload?: boolean;
   canDelete?: boolean;
   onFilesChanged: () => Promise<void>;
 }
@@ -18,6 +21,7 @@ interface FileActionsProps {
 export function FileActions({
   token,
   file: f,
+  canDownload = true,
   canDelete = true,
   onFilesChanged,
 }: FileActionsProps) {
@@ -74,22 +78,26 @@ export function FileActions({
 
   return (
     <>
-      <Button size="sm" onClick={() => void open(false)} disabled={busy}>
-        Open
-      </Button>
-      <Button size="sm" variant="secondary" onClick={() => void open(true)} disabled={busy}>
-        Download
-      </Button>
-      <Button size="sm" variant="secondary" onClick={() => void copyLink()} disabled={busy}>
-        {copied ? (
-          "Copied"
-        ) : (
-          <>
-            <span className="sm:hidden">Copy link</span>
-            <span className="hidden sm:inline">Copy signed link</span>
-          </>
-        )}
-      </Button>
+      {canDownload ? (
+        <>
+          <Button size="sm" onClick={() => void open(false)} disabled={busy}>
+            Open
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => void open(true)} disabled={busy}>
+            Download
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => void copyLink()} disabled={busy}>
+            {copied ? (
+              "Copied"
+            ) : (
+              <>
+                <span className="sm:hidden">Copy link</span>
+                <span className="hidden sm:inline">Copy signed link</span>
+              </>
+            )}
+          </Button>
+        </>
+      ) : null}
       {canDelete ? (
         <Button size="sm" variant="destructive" onClick={remove} disabled={busy}>
           Delete

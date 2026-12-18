@@ -20,6 +20,7 @@ import {
   deleteIdempotencyKey,
   findChannelById,
   findChannelByName,
+  findFileById,
   findIdempotencyKey,
   findUploadPart,
   findUploadSession,
@@ -77,7 +78,12 @@ export interface UploadSessionInfo {
   /** Per-part assigned bot (striping snapshot); schedule one part in
    * flight per bot from this map. */
   part_assignments: PartAssignmentInfo[];
-  capability: string;
+  /** Signed part-upload capability; null unless the session still
+   * accepts parts (`created`/`uploading`). */
+  capability: string | null;
+  /** The published file (same ID as the upload) once `completed` and
+   * its file record exists; null otherwise. */
+  file_id: string | null;
 }
 
 const MIME_RE = /^[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]{0,126}\/[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]{0,126}$/;
@@ -276,18 +282,32 @@ export async function getUploadStatus(
 }
 
 async function sessionInfo(ctx: AppContext, session: UploadSessionRow): Promise<UploadSessionInfo> {
-  const parts = await listUploadParts(ctx.db, session.id);
-  const uploaded = parts.map((p) => p.part_number).sort((a, b) => a - b);
+  // Completion deletes the staging parts, so a completed session reads
+  // its parts from the published chunk map (the actual rows, never an
+  // assumed full set) and reports the file only if its record exists.
+  // Every other state reports the staging rows as recorded.
+  const completed = session.status === "completed";
+  const recorded = completed
+    ? await listFileChunks(ctx.db, session.id)
+    : await listUploadParts(ctx.db, session.id);
+  const uploaded = recorded.map((p) => p.part_number).sort((a, b) => a - b);
   const uploadedSet = new Set(uploaded);
   const missing: number[] = [];
   for (let i = 0; i < session.total_chunks; i++) if (!uploadedSet.has(i)) missing.push(i);
   const channel = await findChannelById(ctx.db, session.active_channel_id);
-  const capability = await mintUploadCapability(
-    session.id,
-    session.chunk_size,
-    ctx.config.uploadTtlSeconds,
-    ctx.signingSecret,
-  );
+  // Only a session still accepting parts gets a capability: terminal
+  // and in-transition (finalizing/cancelling) sessions must not hand
+  // out a fresh part-upload credential.
+  const capability =
+    session.status === "created" || session.status === "uploading"
+      ? await mintUploadCapability(
+          session.id,
+          session.chunk_size,
+          ctx.config.uploadTtlSeconds,
+          ctx.signingSecret,
+        )
+      : null;
+  const file = completed ? await findFileById(ctx.db, session.id) : null;
   return {
     upload_id: session.id,
     chunk_size: session.chunk_size,
@@ -299,6 +319,7 @@ async function sessionInfo(ctx: AppContext, session: UploadSessionRow): Promise<
     missing_chunks: missing,
     part_assignments: await currentAssignments(ctx, session),
     capability,
+    file_id: file?.id ?? null,
   };
 }
 

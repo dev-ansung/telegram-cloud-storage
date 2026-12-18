@@ -5,6 +5,7 @@ import { getCleanupJobStatus } from "../storage/cleanup-service";
 import { createDownloadUrl, serveDownload } from "../storage/download-service";
 import { deleteFile, getFileInfo, getStorageStats, listFiles } from "../storage/file-service";
 import {
+  type UploadSessionInfo,
   cancelUpload,
   completeUpload,
   createUpload,
@@ -20,6 +21,13 @@ import {
   routeParam,
 } from "./route-helpers";
 
+/** Signed part-upload URL, or null when the session accepts no parts. */
+function uploadUrl(request: Request, info: UploadSessionInfo): string | null {
+  return info.capability === null
+    ? null
+    : absoluteUrl(request, `/transfer/uploads/${info.upload_id}?token=${info.capability}`);
+}
+
 export async function createUploadRoute({ request, ctx }: HandlerArgs): Promise<Response> {
   await requireAuth(request, ctx, "uploads:create");
   const body = await readJsonBody(request);
@@ -33,13 +41,14 @@ export async function createUploadRoute({ request, ctx }: HandlerArgs): Promise<
     allow_failover: body.allow_failover as boolean | undefined,
     idempotencyKey: request.headers.get("Idempotency-Key"),
   });
+  // An idempotent replay can return a completed/terminal session:
+  // upload_url is then null, and status/file_id say what it became.
   return jsonResponse(
     {
       upload_id: info.upload_id,
-      upload_url: absoluteUrl(
-        request,
-        `/transfer/uploads/${info.upload_id}?token=${info.capability}`,
-      ),
+      upload_url: uploadUrl(request, info),
+      status: info.status,
+      file_id: info.file_id,
       chunk_size: info.chunk_size,
       total_chunks: info.total_chunks,
       channel: info.channel,
@@ -53,13 +62,7 @@ export async function createUploadRoute({ request, ctx }: HandlerArgs): Promise<
 export async function getUploadRoute({ request, ctx, params }: HandlerArgs): Promise<Response> {
   await requireAuth(request, ctx, "uploads:read");
   const info = await getUploadStatus(ctx, routeParam(params, "id"));
-  return jsonResponse({
-    ...info,
-    upload_url: absoluteUrl(
-      request,
-      `/transfer/uploads/${info.upload_id}?token=${info.capability}`,
-    ),
-  });
+  return jsonResponse({ ...info, upload_url: uploadUrl(request, info) });
 }
 
 export async function completeUploadRoute({
@@ -96,7 +99,14 @@ export async function getFileRoute({ request, ctx, params }: HandlerArgs): Promi
 
 export async function fileContentRoute({ request, ctx, params }: HandlerArgs): Promise<Response> {
   await requireAuth(request, ctx, "files:read");
-  return serveDownload(ctx, routeParam(params, "id"), request.headers.get("Range"), request.method);
+  return serveDownload(
+    ctx,
+    routeParam(params, "id"),
+    request.headers.get("Range"),
+    request.method,
+    false,
+    request.headers.get("If-Range"),
+  );
 }
 
 export async function createDownloadUrlRoute({

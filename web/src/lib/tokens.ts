@@ -46,7 +46,7 @@ export function cleanBotToken(raw: string): string {
   return s.replace(/[^\x20-\x7E]/g, "");
 }
 
-// The API returns absolute URLs (https://storage.ansung.dev/transfer/…).
+// The API returns absolute URLs (https://storage.example.com/transfer/…).
 // Never prepend the origin to one — that produced doubled-origin links.
 // Plain indexOf on purpose: no regex, nothing for a build pipeline to
 // mangle (a regex with escaped slashes once broke the whole dashboard).

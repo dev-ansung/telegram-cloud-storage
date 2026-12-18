@@ -62,5 +62,12 @@ export async function getTransferDownload({
   // `?download=1` forces an attachment disposition; the capability token
   // is the separate `token` param and is verified above, unaffected.
   const forceDownload = url.searchParams.get("download") === "1";
-  return serveDownload(ctx, fileId, request.headers.get("Range"), request.method, forceDownload);
+  return serveDownload(
+    ctx,
+    fileId,
+    request.headers.get("Range"),
+    request.method,
+    forceDownload,
+    request.headers.get("If-Range"),
+  );
 }
