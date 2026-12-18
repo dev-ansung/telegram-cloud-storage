@@ -249,7 +249,7 @@ describe("credential rotation (TECHNICAL.md §4.3)", () => {
   it("rotates the credential while historical chunks still download via the original version", async () => {
     const { ctx, mock } = await makeTestEnv(16);
     const channel = await makeTestChannel(ctx);
-    const data = utf8("0123456789abcdef0123456789abcdef");
+    const data = utf8("0123456789abcdefghijklmnopqrstuv");
     const info = await createUpload(ctx, { filename: "rot.bin", size: data.length });
     await uploadBuffer(ctx, info.upload_id, data, 16);
     const file = await completeUpload(ctx, info.upload_id);
@@ -267,9 +267,11 @@ describe("credential rotation (TECHNICAL.md §4.3)", () => {
     expect(Buffer.from(await readResponse(response)).toString()).toBe(Buffer.from(data).toString());
     expect(mock.messageCount(TEST_CHAT_ID)).toBe(2);
 
-    // New uploads use the rotated credential.
-    const info2 = await createUpload(ctx, { filename: "rot2.bin", size: data.length });
-    await uploadBuffer(ctx, info2.upload_id, data, 16);
+    // New uploads use the rotated credential. Different bytes, or
+    // deduplication (issue #7) would reuse the historical chunks.
+    const data2 = utf8("ABCDEFGHIJKLMNOPQRSTUVWXYZ012345");
+    const info2 = await createUpload(ctx, { filename: "rot2.bin", size: data2.length });
+    await uploadBuffer(ctx, info2.upload_id, data2, 16);
     await completeUpload(ctx, info2.upload_id);
     const chunks2 = await listFileChunks(ctx.db, info2.upload_id); // file id == upload id
     expect(firstChunk(chunks2).credential_version_id).toBe(rotated.id);
@@ -296,7 +298,7 @@ describe("logical deletion + cleanup (TECHNICAL.md §10)", () => {
   it("deletes logically at once and physically via the cleanup worker", async () => {
     const { ctx, mock } = await makeTestEnv(16);
     await makeTestChannel(ctx);
-    const data = utf8("0123456789abcdef0123456789abcdef");
+    const data = utf8("0123456789abcdefghijklmnopqrstuv");
     const info = await createUpload(ctx, { filename: "del.bin", size: data.length });
     await uploadBuffer(ctx, info.upload_id, data, 16);
     const file = await completeUpload(ctx, info.upload_id);

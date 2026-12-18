@@ -85,7 +85,8 @@ describe("striping placement (§5.1)", () => {
   it("stripes a 10-part upload across 4 bots and records per-chunk origins", async () => {
     const env = await makeTestEnv(16);
     const bots = await makeBots(env, 4);
-    const data = utf8("0123456789".repeat(16));
+    // Distinct chunks: repeated bytes would deduplicate (issue #7).
+    const data = Uint8Array.from({ length: 160 }, (_, i) => i);
     const info = await createUpload(env.ctx, { filename: "stripe.bin", size: data.length });
     expect(info.total_chunks).toBe(10);
     expect(info.part_assignments).toHaveLength(10);
@@ -258,7 +259,8 @@ describe("striped download, cleanup, resume", () => {
   it("cleanup deletes each chunk through its own bot", async () => {
     const env = await makeTestEnv(16);
     const bots = await makeBots(env, 4);
-    const data = utf8("0123456789".repeat(16));
+    // Distinct chunks: repeated bytes would deduplicate (issue #7).
+    const data = Uint8Array.from({ length: 160 }, (_, i) => i);
     const info = await createUpload(env.ctx, { filename: "clean.bin", size: data.length });
     await uploadBuffer(env.ctx, info.upload_id, data, 16);
     const file = await completeUpload(env.ctx, info.upload_id);
@@ -281,7 +283,8 @@ describe("striped download, cleanup, resume", () => {
   it("resume of a striped session reuses the same assignment map", async () => {
     const env = await makeTestEnv(16);
     await makeBots(env, 4);
-    const data = utf8("0123456789".repeat(16));
+    // Distinct chunks: repeated bytes would deduplicate (issue #7).
+    const data = Uint8Array.from({ length: 160 }, (_, i) => i);
     const info = await createUpload(env.ctx, { filename: "resume.bin", size: data.length });
     await acceptPart(env.ctx, info.upload_id, 0, data.slice(0, 16));
     await acceptPart(env.ctx, info.upload_id, 5, data.slice(80, 96));

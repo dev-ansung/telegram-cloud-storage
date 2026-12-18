@@ -13,7 +13,6 @@ import {
   claimCleanupJob,
   deleteUploadCandidates,
   deleteUploadParts,
-  findChannelById,
   findCleanupJob,
   insertCleanupJob,
   insertCleanupJobItems,
@@ -24,9 +23,7 @@ import {
   updateCleanupJobItem,
 } from "../db/repositories";
 import { type HttpError, notFound } from "../http/errors";
-import { decryptCredentialById } from "../pool/credentials";
-import { type TelegramApi, TelegramError } from "../telegram/client";
-import { deleteMessage } from "../telegram/delete";
+import { processCleanupItem } from "./cleanup-item";
 
 export interface CleanupPartRef {
   storage_channel_id: string;
@@ -124,48 +121,6 @@ function retryDelayMs(attempts: number): number {
   return Math.min(5_000 * 2 ** attempts, 300_000);
 }
 
-/** Process one cleanup item. Returns the terminal/transient outcome. */
-async function processItem(
-  ctx: AppContext,
-  item: CleanupJobItemRow,
-): Promise<{ status: CleanupJobItemRow["status"]; errorCode: string | null }> {
-  const now = nowIso(ctx);
-  const channel = await findChannelById(ctx.db, item.storage_channel_id);
-  if (!channel) return { status: "unavailable", errorCode: "channel_missing" };
-  let client: TelegramApi;
-  try {
-    const { token } = await decryptCredentialById(ctx, item.credential_version_id);
-    client = ctx.telegramFactory(token, ctx.config.maxConcurrentTelegramOperations, {
-      channelId: item.storage_channel_id,
-    });
-  } catch {
-    return { status: "unavailable", errorCode: "credential_unavailable" };
-  }
-  try {
-    await deleteMessage(client, channel.chat_id, item.telegram_message_id);
-    // deleteMessage returns false when Telegram says the message is
-    // already gone: the goal (message absent) is achieved either way.
-    return { status: "deleted", errorCode: null };
-  } catch (error) {
-    if (error instanceof TelegramError) {
-      if (
-        error.kind === "authentication" ||
-        error.kind === "permission" ||
-        error.kind === "invalid_resource"
-      ) {
-        // "message to delete not found" arrives as invalid_resource from
-        // some clients; treat a missing message as already deleted.
-        if (error.kind === "invalid_resource") return { status: "deleted", errorCode: null };
-        return { status: "unavailable", errorCode: error.kind };
-      }
-      return { status: "retry_wait", errorCode: error.kind };
-    }
-    return { status: "retry_wait", errorCode: "transient" };
-  } finally {
-    void now;
-  }
-}
-
 interface ItemOutcomeResult {
   deleted: boolean;
   failed: boolean;
@@ -237,7 +192,7 @@ async function processJobItems(
     const actionable =
       (item.status === "pending" || item.status === "retry_wait") && item.available_at <= nowStr;
     if (!actionable) continue;
-    const outcome = await processItem(ctx, item);
+    const outcome = await processCleanupItem(ctx, item);
     const result = await persistItemOutcome(ctx, item, outcome, item.attempts + 1, nowStr);
     if (result.deleted) itemsDeleted++;
     if (result.failed) itemsFailed++;

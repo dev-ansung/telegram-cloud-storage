@@ -9,7 +9,7 @@
 // batch whose claim was lost writes nothing at all.
 
 import { batch, run } from "./index";
-import type { UploadPartRow, UploadSessionRow } from "./repositories";
+import type { UploadSessionRow } from "./repositories";
 
 type SessionStatus = UploadSessionRow["status"];
 
@@ -100,10 +100,10 @@ export async function publishUpload(
     [
       `INSERT INTO file_chunks (file_id, part_number, storage_channel_id,
          credential_version_id, telegram_file_id, telegram_message_id,
-         size_bytes, sha256, created_at)
+         size_bytes, sha256, created_at, physical_chunk_id)
        SELECT upload_id, part_number, storage_channel_id,
          credential_version_id, telegram_file_id, telegram_message_id,
-         size_bytes, sha256, ?
+         size_bytes, sha256, ?, physical_chunk_id
        FROM upload_parts WHERE upload_id = ? AND ${guard.sql}`,
       [now, session.id, ...guard.params],
     ],
@@ -177,40 +177,4 @@ export async function terminateUploadWithCleanup(
     ],
   ]);
   return changes[changes.length - 1] === 1;
-}
-
-/**
- * Record an accepted part only while its session still accepts writes.
- * A Telegram send that finishes after cancellation, expiry, or the
- * finalizing claim inserts nothing (false), so the caller can queue that
- * one message for cleanup instead of reviving or corrupting the session.
- * Single-statement atomicity is what makes this airtight against the
- * termination batch: the part either lands before it (and is included
- * in its cleanup) or after it (and is rejected here).
- */
-export async function insertUploadPartIfActive(
-  db: D1Database,
-  row: UploadPartRow,
-): Promise<boolean> {
-  const result = await run(
-    db,
-    `INSERT INTO upload_parts
-       (upload_id, part_number, storage_channel_id, credential_version_id,
-        telegram_file_id, telegram_message_id, size_bytes, sha256, status, uploaded_at)
-     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-     WHERE EXISTS (SELECT 1 FROM upload_sessions
-                     WHERE id = ? AND status IN ('created', 'uploading'))`,
-    row.upload_id,
-    row.part_number,
-    row.storage_channel_id,
-    row.credential_version_id,
-    row.telegram_file_id,
-    row.telegram_message_id,
-    row.size_bytes,
-    row.sha256,
-    row.status,
-    row.uploaded_at,
-    row.upload_id,
-  );
-  return (result.meta?.changes ?? 0) === 1;
 }

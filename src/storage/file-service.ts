@@ -4,8 +4,9 @@
 // immediate and creates a durable cleanup job (§10.1).
 
 import type { AppContext } from "../context";
-import { nowIso } from "../context";
+import { newId, nowIso } from "../context";
 import { base64UrlDecode, base64UrlEncode, utf8Bytes, utf8String } from "../crypto/utils";
+import { deleteFileWithCleanup } from "../db/file-deletion";
 import {
   type FileRow,
   countActiveFiles,
@@ -13,12 +14,10 @@ import {
   findFileById,
   listActiveFilesPage,
   listEnabledChannels,
-  listFileChunks,
   listStorageChannels,
   setFileStatus,
 } from "../db/repositories";
 import { HttpError, badRequest, notFound } from "../http/errors";
-import { createCleanupJobForParts } from "./cleanup-service";
 
 export interface FileInfo {
   file_id: string;
@@ -117,18 +116,11 @@ export async function deleteFile(
   if (row.status === "deleting" || row.status === "deleted") {
     throw new HttpError(409, "conflict", `File is already ${row.status}`);
   }
-  const chunks = await listFileChunks(ctx.db, fileId);
-  const jobId = await createCleanupJobForParts(
-    ctx,
-    fileId,
-    null,
-    chunks.map((c) => ({
-      storage_channel_id: c.storage_channel_id,
-      credential_version_id: c.credential_version_id,
-      telegram_message_id: c.telegram_message_id,
-    })),
-  );
-  await setFileStatus(ctx.db, fileId, "deleting", nowIso(ctx));
+  const jobId = newId("job_");
+  if (!(await deleteFileWithCleanup(ctx.db, fileId, jobId, nowIso(ctx)))) {
+    const current = await findFileById(ctx.db, fileId);
+    throw new HttpError(409, "conflict", `File is already ${current?.status ?? "gone"}`);
+  }
   return { cleanup_job_id: jobId, status: "deleting" };
 }
 

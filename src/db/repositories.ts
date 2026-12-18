@@ -62,6 +62,7 @@ export interface FileChunkRow {
   size_bytes: number;
   sha256: string;
   created_at: string;
+  physical_chunk_id?: string | null;
 }
 
 export interface UploadSessionRow {
@@ -111,6 +112,7 @@ export interface UploadPartRow {
   sha256: string;
   status: "accepted" | "cleanup_pending";
   uploaded_at: string;
+  physical_chunk_id?: string | null;
 }
 
 export interface ApiTokenRow {

@@ -13,6 +13,7 @@ import type { AppContext } from "../context";
 import { newId, nowIso } from "../context";
 import { sha256Hex } from "../crypto/utils";
 import { insertPartAssignments } from "../db/assignments";
+import { insertFreshPartIfActive } from "../db/physical-chunks";
 import {
   type UploadPartRow,
   type UploadSessionRow,
@@ -32,7 +33,6 @@ import {
   setCandidateState,
   setSessionStatus,
 } from "../db/repositories";
-import { insertUploadPartIfActive } from "../db/upload-transitions";
 import {
   HttpError,
   badRequest,
@@ -46,6 +46,7 @@ import { selectCandidates } from "../pool/router";
 import { assignParts } from "../pool/striping";
 import { expectedChunkSize, totalChunks } from "./chunk-math";
 import { createCleanupJobForParts } from "./cleanup-service";
+import { acquireChunkContent } from "./dedup";
 import {
   type PartAssignmentInfo,
   type UploadedPart,
@@ -310,6 +311,8 @@ export interface AcceptedPart {
   /** Updated assignment map, present only when this PUT re-placed
    * chunks after a bot failure; clients re-schedule from it. */
   part_assignments?: PartAssignmentInfo[];
+  /** True when an identical stored chunk was reused (issue #7). */
+  deduplicated?: boolean;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -468,7 +471,7 @@ async function recordAcceptedPart(
   };
   let recorded: boolean;
   try {
-    recorded = await insertUploadPartIfActive(ctx.db, partRow);
+    recorded = await insertFreshPartIfActive(ctx.db, newId("phys_"), partRow);
   } catch {
     await createCleanupJobForParts(ctx, null, session.id, [
       {
@@ -536,13 +539,35 @@ export async function acceptPart(
   if (existing) return existing;
   const raced = await reservePart(ctx, uploadId, partNumber, digest, session.status);
   if (raced) return raced;
+  let releaseClaim = async (): Promise<void> => {};
   try {
+    // Dedup (§8.7): the digest is ours, computed from the received
+    // bytes. A pinned destination always sends fresh, by definition.
+    if (!session.preferred_channel_id) {
+      const outcome = await acquireChunkContent(ctx, uploadId, partNumber, digest, bytes.length);
+      releaseClaim = outcome.release;
+      if (outcome.reused) {
+        if (session.status === "created") {
+          await setSessionStatus(ctx.db, session.id, "uploading", session.version);
+        }
+        return {
+          part_number: partNumber,
+          size_bytes: bytes.length,
+          sha256: digest,
+          status: "uploading",
+          channel_id: outcome.reused.storage_channel_id,
+          deduplicated: true,
+        };
+      }
+    }
     const uploaded = await uploadPartWithFailover(ctx, session, partNumber, bytes);
     return await recordAcceptedPart(ctx, session, partNumber, bytes, digest, uploaded);
   } catch (error) {
     // Release the reservation so the client can retry/resume this part.
     await deleteIdempotencyKey(ctx.db, `part:${uploadId}:${partNumber}`);
     throw error;
+  } finally {
+    await releaseClaim();
   }
 }
 

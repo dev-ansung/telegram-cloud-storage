@@ -37,6 +37,7 @@ export async function putUploadPart({ request, ctx, params, url }: HandlerArgs):
     sha256: accepted.sha256,
     status: accepted.status,
     channel_id: accepted.channel_id,
+    ...(accepted.deduplicated ? { deduplicated: true } : {}),
     ...(accepted.part_assignments ? { part_assignments: accepted.part_assignments } : {}),
   });
 }

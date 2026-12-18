@@ -38,6 +38,13 @@ what it is, how to run your own instance, and where details live.
   at a time. Parallelism comes only from having more bots, never
   from concurrent parts to a single bot — that keeps each bot
   comfortably inside Telegram's rate limits.
+- **Deduplication.** A chunk whose exact bytes are already stored is
+  reused instead of sent to Telegram again — duplicate files, shared
+  chunks, and repeats inside one file all share one physical
+  document, with independent file IDs and deletion. A message is
+  physically deleted only when the last reference goes. Clients
+  still upload every byte; there is no hash preflight yet
+  (TECHNICAL.md §8.7).
 - **Resumable uploads.** Upload status reports which parts are
   accepted and which are missing. Re-sending a part with identical
   bytes is a no-op; different bytes for the same part conflict.

@@ -214,6 +214,8 @@ Cron Trigger --> durable cleanup/reconciliation service
                                       (one claim-the-session machine)
 
   `src/db/upload-transitions.ts`      Guarded atomic session transitions
+  `src/db/physical-chunks.ts`         Dedup reuse and retirement claims
+  `src/storage/dedup.ts`              Concurrent content claims
 
   `src/storage/download-service.ts`   File reconstruction and range reads
 
@@ -877,6 +879,46 @@ after the session closed is not recorded; that one message is queued
 for cleanup and the PUT conflicts, so the session is never revived.
 Cancelling an already cancelled or completed session is a no-op;
 `expired`/`failed` conflict.
+
+### 8.7 Chunk deduplication (Phase 1)
+
+One `physical_chunks` record per confirmed Telegram document (origin
+channel, credential version, message and file IDs, server-computed
+SHA-256, byte count); logical `file_chunks` and `upload_parts` rows
+point at it and keep the denormalized origin, so download, Range, and
+sibling failover are unchanged. After the server hashes the received
+bytes — a client-supplied digest is never trusted — an unpinned part
+first tries to reuse a `live` physical chunk with the same digest and
+length that an active file or a live session still references. A
+pinned destination always sends fresh. Reuse is reported as
+`deduplicated: true` on the part response. Stats remain logical.
+Digests never enter telemetry.
+
+There is no reference counter to drift: a live reference is the row
+itself. Reuse and retirement serialize on the physical row's status,
+each in one conditional statement. Reuse inserts the staging row by
+selecting an eligible `live` chunk while the session accepts writes;
+cleanup claims `live -> retiring` only when no live reference exists,
+before touching Telegram. Exactly one side wins — if reuse lands
+first, retirement sees the new reference and the cleanup item
+completes without deleting; if deletion or retirement lands first,
+reuse finds nothing eligible and sends fresh bytes. File deletion
+commits job, items, and `active -> deleting` in one guarded batch, so
+a cleanup job is never visible while the file is still a reference.
+A transient Telegram failure leaves the chunk `retiring`: the job can
+retry it and reuse can never select it again. The last reference to
+go queues its own cleanup job, and that job deletes the message.
+
+Concurrent uploads of new content claim the content key
+(`idempotency_keys`); others poll briefly for the confirmed chunk. If
+the claimant fails or is too slow, a caller sends its own copy — a
+duplicate physical document under a slow race is correct, just not
+perfectly deduplicated. Ambiguous sends record nothing and are never
+reused; orphans stay orphans (§10.3). Migration `0004` backfills
+active files and live staging parts only, merging and deleting
+nothing historical. Whole-file preflight (issue #7 Phase 2) is not
+implemented: clients still transfer every byte, dedup saves the
+Telegram send.
 
 ## 9. Download and HTTP Range behavior
 
