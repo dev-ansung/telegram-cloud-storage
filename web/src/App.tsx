@@ -1,5 +1,5 @@
+import { AdminDownloadTab } from "@/components/AdminDownloadTab";
 import { ApiTab } from "@/components/ApiTab";
-import { DownloadTab } from "@/components/DownloadTab";
 import { McpTab } from "@/components/McpTab";
 import { OverviewTab } from "@/components/OverviewTab";
 import { SettingsTab } from "@/components/SettingsTab";
@@ -93,17 +93,9 @@ export default function App() {
             />
           </TabsContent>
           <TabsContent value="download">
-            <DownloadTab
+            <AdminDownloadTab
               token={dash.token}
-              files={dash.files}
-              filesCursor={dash.filesCursor}
-              filesError={dash.filesError}
-              onRefresh={() => {
-                dash.resetFiles();
-                void dash.loadFiles();
-              }}
-              onNextPage={() => void dash.loadFiles()}
-              onFilesChanged={async () => {
+              onChanged={async () => {
                 dash.resetFiles();
                 await dash.loadFiles();
                 await dash.loadStats();

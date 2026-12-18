@@ -12,20 +12,20 @@ import {
   parseScopes,
   revokeToken,
 } from "../auth/api-tokens";
-import type { AuthContext } from "../auth/middleware";
-import type { AppContext } from "../context";
 import {
   type TokenListRow,
   findActiveToken,
   listActiveTokens,
   tokenHashExists,
 } from "../db/tokens";
-import { badRequest, conflict, forbidden, notFound } from "./errors";
+import { badRequest, conflict, notFound } from "./errors";
 import {
   type HandlerArgs,
   authRequest,
+  isFullScope,
   jsonResponse,
   readJsonBody,
+  requireRoot,
   routeParam,
 } from "./route-helpers";
 
@@ -43,20 +43,6 @@ export const TOKEN_PRESETS: Record<string, Scope[]> = {
   upload_download: [...UPLOAD_SCOPES, "files:read", "files:download"],
   read_only: ["files:read", "files:download"],
 };
-
-function isFullScope(scopes: string[]): boolean {
-  return SCOPES.every((scope) => scopes.includes(scope));
-}
-
-/** Authenticate and require the full scope set (see the header note). */
-async function requireAdmin(request: Request, ctx: AppContext): Promise<AuthContext> {
-  const auth = await authRequest(request, ctx);
-  ctx.telemetry.scope = "admin";
-  if (!isFullScope(auth.scopes)) {
-    throw forbidden("Managing tokens requires a full admin token");
-  }
-  return auth;
-}
 
 function tokenView(row: TokenListRow) {
   return {
@@ -76,7 +62,7 @@ export async function meRoute({ request, ctx }: HandlerArgs): Promise<Response> 
 }
 
 export async function listTokensRoute({ request, ctx }: HandlerArgs): Promise<Response> {
-  await requireAdmin(request, ctx);
+  await requireRoot(request, ctx);
   const rows = await listActiveTokens(ctx.db);
   return jsonResponse({ tokens: rows.map(tokenView) });
 }
@@ -118,7 +104,7 @@ function expiryFromBody(body: Record<string, unknown>): string | null {
 }
 
 export async function createTokenRoute({ request, ctx }: HandlerArgs): Promise<Response> {
-  await requireAdmin(request, ctx);
+  await requireRoot(request, ctx);
   const body = await readJsonBody(request);
   const name = typeof body.name === "string" ? body.name.trim() : "";
   const scopes = scopesFromBody(body);
@@ -149,7 +135,7 @@ export async function createTokenRoute({ request, ctx }: HandlerArgs): Promise<R
 }
 
 export async function revokeTokenRoute({ request, ctx, params }: HandlerArgs): Promise<Response> {
-  const auth = await requireAdmin(request, ctx);
+  const auth = await requireRoot(request, ctx);
   const id = routeParam(params, "id");
   const target = await findActiveToken(ctx.db, id);
   if (!target) throw notFound("API token not found");

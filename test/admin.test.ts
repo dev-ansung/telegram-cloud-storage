@@ -98,15 +98,17 @@ describe("admin dashboard (GET /dashboard)", () => {
       expect(res.text).not.toContain("playerOverlay");
       // The Download action forces an attachment with ?download=1.
       expect(res.text).toContain("&download=1");
-      // Download tab is a sortable file table (2026-12-11): columns Name
-      // (file-type icon + filename), Type, Size, Uploaded — no Owner
-      // column (the system records no uploader) and no Chunks column.
-      // Sorting is client-side over the loaded files only. The sort
+      // Download tab is a paginated admin file table (2026-12-18):
+      // Name, Type, Size, Chunks, Bots, Uploaded, server-side sort and
+      // filter, deleted toggle, and a Details drawer. No Owner column
+      // yet (ownership is designed, not built). The sort
       // buttons carry aria-labels "Sort by …" with the label filled in
       // at runtime, so only the shared "Sort by " prefix is assertable.
       expect(res.text).toContain("Uploaded");
       expect(res.text).toContain("Sort by ");
-      expect(res.text).not.toContain("Chunks");
+      expect(res.text).toContain("Chunks");
+      expect(res.text).toContain("Show deleted");
+      expect(res.text).toContain("Page ");
       // Load balancing is a real shadcn pie chart (2026-12-11): one
       // slice per bot, sized by placement weight (priority ÷ total
       // priority), labelled with the bot's share, every slice the

@@ -1096,6 +1096,37 @@ Keep enough operation metadata to reconcile uncertain Telegram side
 effects. Never delete an unknown Telegram message based only on a
 guessed message ID.
 
+### 10.4 Admin file metadata and pagination
+
+The dashboard Download tab is root-only data (full 12 scopes, like token
+management) and paginated for real. `GET /api/admin/files` takes
+`page`, `page_size` (1–100, dashboard uses 25), `sort`
+(`name|size|uploaded`, allowlisted columns only), `dir`, `q`
+(filename substring, LIKE wildcards literal), and `include_deleted`
+(0/1); it returns the page plus `total` and `total_pages`, with chunk
+count, bot summary, and latest cleanup job per row. Filter and sort
+apply across every file server-side. The cursor `GET /api/files` that
+limited tokens, MCP, and the simple page use is unchanged and carries
+none of these fields.
+
+`GET /api/files/{id}/metadata` (root only, deleted files included)
+returns file facts plus the chunk map: part, size, SHA-256, bot name
+and username, credential version, Telegram message id, physical chunk
+and its status, and live reference count. `telegram_file_id`, chat
+ids, and bot tokens are never selected. The drawer paginates chunks
+client-side (50 per page); copy-as-JSON always contains the full
+metadata.
+
+The **manifest hash** is SHA-256 of one `part:sha256:size` line per
+chunk, in part order, newline-joined with a trailing newline. It
+identifies the exact chunk map. It is not the file's SHA-256: parts
+arrive in separate requests, so the server never sees the file in
+order and cannot compute that without a full re-read.
+
+Upload sessions record `created_by_token_id` going forward
+(migration 0005); older files and system uploads such as telemetry
+archives have no creating token and show as unknown.
+
 ## 11. REST API contract
 
 ### 11.1 Route matrix
@@ -1127,6 +1158,12 @@ guessed message ID.
   `GET`, `HEAD`     `/transfer/downloads/{id}`                                Signed capability     Download content
 
   `DELETE`          `/api/files/{id}`                                         `files:delete`        Logical delete
+
+  `GET`             `/api/admin/files`                                        full admin            Paginated admin
+                                                                                                    file list (§10.4)
+
+  `GET`             `/api/files/{id}/metadata`                                full admin            Chunk map and
+                                                                                                    metadata (§10.4)
 
   `GET`             `/api/cleanup-jobs/{id}`                                  `files:read`          Cleanup status
 

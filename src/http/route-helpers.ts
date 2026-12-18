@@ -3,9 +3,10 @@
 // Domain route modules validate, authenticate, and call services;
 // router.ts owns only the route table and dispatch.
 
+import { SCOPES } from "../auth/api-tokens";
 import { type AuthContext, authenticate, requireScope } from "../auth/middleware";
 import type { AppContext } from "../context";
-import { HttpError, badRequest, notFound, tooLarge } from "./errors";
+import { HttpError, badRequest, forbidden, notFound, tooLarge } from "./errors";
 
 export function jsonResponse(body: unknown, status = 200): Response {
   return Response.json(body, { status });
@@ -87,6 +88,7 @@ export function routeParam(params: Record<string, string>, name: string): string
 export async function authRequest(request: Request, ctx: AppContext): Promise<AuthContext> {
   const context = await authenticate(request, ctx.db, ctx.now().toISOString());
   ctx.telemetry.actorTokenId = context.tokenId;
+  ctx.actor = context;
   ctx.telemetry.authType = "bearer";
   return context;
 }
@@ -101,6 +103,19 @@ export async function requireAuth(
   ctx.telemetry.scope = scope;
   requireScope(context, scope);
   return context;
+}
+
+export function isFullScope(scopes: string[]): boolean {
+  return SCOPES.every((scope) => scopes.includes(scope));
+}
+
+/** Root: the full 12-scope set. There is no separate admin scope, so
+ *  existing admin tokens keep working and limited ones cannot escalate. */
+export async function requireRoot(request: Request, ctx: AppContext): Promise<AuthContext> {
+  const auth = await authRequest(request, ctx);
+  ctx.telemetry.scope = "admin";
+  if (!isFullScope(auth.scopes)) throw forbidden("This requires a full admin token");
+  return auth;
 }
 
 export interface HandlerArgs {

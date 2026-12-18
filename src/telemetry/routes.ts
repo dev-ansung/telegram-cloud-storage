@@ -21,6 +21,7 @@ export interface TelemetryHandlerArgs {
 async function requireStatsRead(args: TelemetryHandlerArgs): Promise<void> {
   const auth = await authenticate(args.request, args.ctx.db, args.ctx.now().toISOString());
   args.ctx.telemetry.actorTokenId = auth.tokenId;
+  args.ctx.actor = auth;
   args.ctx.telemetry.authType = "bearer";
   args.ctx.telemetry.scope = "stats:read";
   requireScope(auth, "stats:read");

@@ -20,6 +20,7 @@ import {
   telemetryEventsRoute,
   telemetrySummaryRoute,
 } from "../telemetry/routes";
+import { adminFilesRoute, fileMetadataRoute } from "./admin-file-routes";
 import { adminPageResponse, rootPageResponse } from "./admin-ui";
 import {
   createChannelRoute,
@@ -88,6 +89,8 @@ const ROUTES: RouteEntry[] = [
     handler: createDownloadUrlRoute,
   },
   { methods: ["DELETE"], pattern: ["api", "files", ":id"], handler: deleteFileRoute },
+  { methods: ["GET"], pattern: ["api", "files", ":id", "metadata"], handler: fileMetadataRoute },
+  { methods: ["GET"], pattern: ["api", "admin", "files"], handler: adminFilesRoute },
   { methods: ["GET"], pattern: ["api", "cleanup-jobs", ":id"], handler: getCleanupJobRoute },
   { methods: ["GET"], pattern: ["api", "stats"], handler: getStatsRoute },
   { methods: ["GET"], pattern: ["api", "me"], handler: meRoute },

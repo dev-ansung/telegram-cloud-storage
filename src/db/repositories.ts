@@ -90,6 +90,7 @@ export interface UploadSessionRow {
   created_at: string;
   expires_at: string;
   completed_at: string | null;
+  created_by_token_id?: string | null;
 }
 
 export interface UploadCandidateRow {
@@ -484,8 +485,8 @@ export async function insertUploadSession(db: D1Database, row: UploadSessionRow)
     `INSERT INTO upload_sessions
        (id, idempotency_key, request_fingerprint, filename, mime_type, expected_size,
         chunk_size, total_chunks, preferred_channel_id, active_channel_id, routing_version,
-        status, version, created_at, expires_at, completed_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        status, version, created_at, expires_at, completed_at, created_by_token_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     row.id,
     row.idempotency_key,
     row.request_fingerprint,
@@ -502,6 +503,7 @@ export async function insertUploadSession(db: D1Database, row: UploadSessionRow)
     row.created_at,
     row.expires_at,
     row.completed_at,
+    row.created_by_token_id ?? null,
   );
 }
 

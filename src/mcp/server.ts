@@ -160,6 +160,7 @@ export async function handleMcpRequest(
     );
   }
   ctx.telemetry.actorTokenId = auth.tokenId;
+  ctx.actor = auth;
   ctx.telemetry.authType = "bearer";
 
   const contentLength = request.headers.get("Content-Length");

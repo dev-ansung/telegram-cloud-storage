@@ -1,3 +1,4 @@
+import { FileActions } from "@/components/FileActions";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
 import { SortHead, type SortState } from "@/components/SortHead";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -12,13 +13,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { api, mintDownloadUrl } from "@/lib/api";
 import { fileKind } from "@/lib/file-kind";
 import { fmtBytes, fmtDate } from "@/lib/format";
-import { absUrl } from "@/lib/tokens";
 import type { FileInfo } from "@/lib/types";
 import { useMemo, useState } from "react";
-import { toast } from "sonner";
 
 type SortKey = "name" | "size" | "uploaded";
 
@@ -48,8 +46,6 @@ export function DownloadTab({
   simple = false,
 }: DownloadTabProps) {
   const [query, setQuery] = useState("");
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
   const [sort, setSort] = useState<SortState<SortKey>>({ key: "uploaded", dir: "desc" });
 
   // Client-side sort over the files already loaded. The API is
@@ -76,65 +72,6 @@ export function DownloadTab({
     shown.length === files.length
       ? `${files.length} file${files.length === 1 ? "" : "s"}`
       : `${shown.length} of ${files.length} files`;
-
-  const withBusy = async (fileId: string, run: () => Promise<void>) => {
-    setBusyId(fileId);
-    try {
-      await run();
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  // Filetype-agnostic: Open opens the signed link in a new tab — the
-  // browser plays video/audio/PDF/images inline and downloads the rest.
-  const openFile = (f: FileInfo) =>
-    withBusy(f.file_id, async () => {
-      const res = await mintDownloadUrl(token, f.file_id);
-      window.open(absUrl(res.download_url), "_blank");
-    });
-
-  const downloadFile = (f: FileInfo) =>
-    withBusy(f.file_id, async () => {
-      const res = await mintDownloadUrl(token, f.file_id);
-      window.open(`${res.download_url}&download=1`, "_blank");
-    });
-
-  const copySignedLink = (f: FileInfo) =>
-    withBusy(f.file_id, async () => {
-      const res = await mintDownloadUrl(token, f.file_id);
-      const url = absUrl(res.download_url);
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(url);
-      } else {
-        window.prompt("Copy the signed link:", url);
-        return;
-      }
-      setCopiedId(f.file_id);
-      toast.success("Signed link copied");
-      window.setTimeout(() => setCopiedId((cur) => (cur === f.file_id ? null : cur)), 1500);
-    });
-
-  const deleteFile = (f: FileInfo) => {
-    if (
-      !window.confirm(
-        `Delete ${f.filename}? This is a logical delete; Telegram cleanup runs as a background job.`,
-      )
-    ) {
-      return;
-    }
-    void withBusy(f.file_id, async () => {
-      const res = await api<{ cleanup_job_id?: string }>(
-        token,
-        `/api/files/${encodeURIComponent(f.file_id)}`,
-        {
-          method: "DELETE",
-        },
-      );
-      toast.success(`Deleting. Cleanup job: ${res.cleanup_job_id ?? "?"}`);
-      await onFilesChanged();
-    });
-  };
 
   return (
     <Card>
@@ -226,46 +163,12 @@ export function DownloadTab({
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-wrap gap-1.5">
-                          <Button
-                            size="sm"
-                            onClick={() => void openFile(f)}
-                            disabled={busyId === f.file_id}
-                          >
-                            Open
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => void downloadFile(f)}
-                            disabled={busyId === f.file_id}
-                          >
-                            Download
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => void copySignedLink(f)}
-                            disabled={busyId === f.file_id}
-                          >
-                            {copiedId === f.file_id ? (
-                              "Copied"
-                            ) : (
-                              <>
-                                <span className="sm:hidden">Copy link</span>
-                                <span className="hidden sm:inline">Copy signed link</span>
-                              </>
-                            )}
-                          </Button>
-                          {canDelete ? (
-                            <Button
-                              size="sm"
-                              variant="destructive"
-                              onClick={() => deleteFile(f)}
-                              disabled={busyId === f.file_id}
-                            >
-                              Delete
-                            </Button>
-                          ) : null}
+                          <FileActions
+                            token={token}
+                            file={f}
+                            canDelete={canDelete}
+                            onFilesChanged={onFilesChanged}
+                          />
                         </div>
                       </TableCell>
                     </TableRow>

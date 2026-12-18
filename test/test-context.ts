@@ -52,6 +52,7 @@ export async function makeTestEnv(chunkSize = 16): Promise<TestEnv> {
     masterKeyBytes: master.bytes,
     masterKeyVersion: "1",
     telemetry,
+    actor: null,
     telegramFactory: (token, _maxConcurrent, options) =>
       mock.clientFor(token, options?.observer, options?.channelId ?? null),
     now: () => new Date(),

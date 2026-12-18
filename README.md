@@ -223,7 +223,7 @@ Disconnect or on a 401. No token is embedded in the page.
 | Overview | Live stats: files, bytes, bots, cleanup queue |
 | Telemetry | Local operational + audit logs by day: summary, filters, request timeline |
 | Upload | Browser uploader; resumable if interrupted |
-| Download | File list with search/sort, Open / Download / Copy signed link / Delete |
+| Download | Paginated file list (server-side search/sort, deleted toggle), Open / Download / Copy signed link / Delete, and a Details drawer with chunk map, bots, hashes, and uploader |
 | API | The REST contract, in-page |
 | MCP | Connect an MCP client: endpoint, commands, tool inventory |
 | Settings | Bot pool (Add bot / Edit bot / Refresh health), API tokens (create from presets, revoke), load-balancing pie with inline priority editing, cleanup-job lookup |
@@ -266,6 +266,8 @@ Other endpoints:
 | `POST` | `/api/files/{id}/download-url` | Mint a signed download URL |
 | `GET`, `HEAD` | `/transfer/downloads/{id}?token=...` | Signed download; supports `Range` |
 | `DELETE` | `/api/files/{id}` | Logical delete + cleanup job |
+| `GET` | `/api/admin/files` | Admin-only paginated file list (`page`, `page_size`, `sort`, `dir`, `q`, `include_deleted`) |
+| `GET` | `/api/files/{id}/metadata` | Admin-only chunk map, manifest hash, bots, uploader |
 | `GET` | `/api/cleanup-jobs/{id}` | Cleanup status |
 | `GET` | `/api/stats` | File/bot/cleanup statistics |
 | `GET` | `/api/me` | The calling token's name and scopes |

@@ -260,6 +260,7 @@ export async function createUpload(
     created_at: nowStr,
     expires_at: expiresAt,
     completed_at: null,
+    created_by_token_id: ctx.actor?.tokenId ?? null,
   };
   await persistSession(ctx, session, candidates, assignments, input, fingerprint, nowStr);
   return sessionInfo(ctx, session);

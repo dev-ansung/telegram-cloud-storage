@@ -5,6 +5,7 @@
 // and archive manifest), telemetry buffer, and a Telegram client
 // factory that reports every Bot API attempt to the buffer.
 
+import type { AuthContext } from "./auth/middleware";
 import {
   type AppConfig,
   importMasterKeyMaterial,
@@ -26,6 +27,9 @@ export interface AppContext {
   masterKeyVersion: string;
   telegramFactory: TelegramClientFactory;
   telemetry: TelemetryBuffer;
+  /** Authenticated token for this request; null for cron/system work.
+   *  Ownership will read the owner from here too when it lands. */
+  actor: AuthContext | null;
   /** Clock, injectable in tests; defaults to the real current time. */
   now: () => Date;
 }
@@ -94,6 +98,7 @@ export async function buildContext(env: Env, overrides?: ContextOverrides): Prom
     masterKeyVersion: "1",
     telegramFactory,
     telemetry,
+    actor: null,
     now,
   };
 }

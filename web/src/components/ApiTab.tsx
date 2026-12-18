@@ -51,6 +51,8 @@ const ROWS: Array<[string, string, string]> = [
     "Signed content access (capability). Playable types (video, audio, image, PDF, text) are served inline so a signed link plays in the browser; ?download=1 forces a download instead.",
   ],
   ["DELETE", "/api/files/:id", "Logical delete, creates a cleanup job (files:delete)"],
+  ["GET", "/api/admin/files", "Paginated admin file list (full admin only)"],
+  ["GET", "/api/files/:id/metadata", "Chunk map, manifest hash, bots, uploader (full admin only)"],
   ["GET", "/api/cleanup-jobs/:id", "Cleanup job status (files:read)"],
   ["GET", "/api/stats", "Storage and pool statistics (stats:read)"],
   ["GET", "/api/telemetry/events?day=YYYY-MM-DD", "Telemetry events for one day (stats:read)"],
