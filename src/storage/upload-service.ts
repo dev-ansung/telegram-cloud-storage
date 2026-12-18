@@ -1,4 +1,5 @@
-// Session creation, chunk acceptance, completion, cancellation (TECHNICAL.md §8).
+// Session creation and chunk acceptance (TECHNICAL.md §8); completion,
+// cancellation, and expiry are in upload-finalize.ts.
 //
 // Upload lifecycle: create -> PUT parts (signed capability) -> status ->
 // complete -> file. Retries are idempotent on identical bytes; a
@@ -11,34 +12,27 @@ import { mintUploadCapability } from "../auth/signing";
 import type { AppContext } from "../context";
 import { newId, nowIso } from "../context";
 import { sha256Hex } from "../crypto/utils";
-import { deletePartAssignments, insertPartAssignments } from "../db/assignments";
+import { insertPartAssignments } from "../db/assignments";
 import {
   type UploadPartRow,
   type UploadSessionRow,
   deleteIdempotencyKey,
-  deleteUploadCandidates,
-  deleteUploadParts,
   findChannelById,
   findChannelByName,
-  findFileById,
   findIdempotencyKey,
   findUploadPart,
   findUploadSession,
-  insertFile,
-  insertFileChunks,
   insertIdempotencyKey,
   insertUploadCandidates,
-  insertUploadPart,
   insertUploadSession,
   listEnabledChannels,
-  listExpiredUploadSessions,
   listFileChunks,
   listUploadCandidates,
   listUploadParts,
   setCandidateState,
   setSessionStatus,
-  setUploadPartsStatus,
 } from "../db/repositories";
+import { insertUploadPartIfActive } from "../db/upload-transitions";
 import {
   HttpError,
   badRequest,
@@ -472,8 +466,9 @@ async function recordAcceptedPart(
     status: "accepted",
     uploaded_at: nowIso(ctx),
   };
+  let recorded: boolean;
   try {
-    await insertUploadPart(ctx.db, partRow);
+    recorded = await insertUploadPartIfActive(ctx.db, partRow);
   } catch {
     await createCleanupJobForParts(ctx, null, session.id, [
       {
@@ -485,6 +480,20 @@ async function recordAcceptedPart(
     throw upstreamError(
       "Upload was accepted by Telegram but could not be recorded; retry the part",
     );
+  }
+  if (!recorded) {
+    // The session stopped accepting writes while Telegram stored this
+    // part (cancelled, expired, or claimed by completion). Queue the
+    // one message for cleanup; never revive the session (§8.6).
+    await createCleanupJobForParts(ctx, null, session.id, [
+      {
+        storage_channel_id: uploaded.channel.id,
+        credential_version_id: uploaded.credential.id,
+        telegram_message_id: uploaded.messageId,
+      },
+    ]);
+    const current = await findUploadSession(ctx.db, session.id);
+    throw conflict(`Upload session is ${current?.status ?? "closed"}`, "session_state");
   }
   if (session.status === "created") {
     await setSessionStatus(ctx.db, session.id, "uploading", session.version);
@@ -537,160 +546,14 @@ export async function acceptPart(
   }
 }
 
-export interface CompletedFile {
-  file_id: string;
-  filename: string;
-  mime_type: string;
-  size_bytes: number;
-  chunk_count: number;
-  status: string;
-  created_at: string;
-}
-
-/** Complete an upload (§8.5). Idempotent: repeating it returns the file. */
-export async function completeUpload(ctx: AppContext, uploadId: string): Promise<CompletedFile> {
-  const session = await findUploadSession(ctx.db, uploadId);
-  if (!session) throw notFound("Upload session not found");
-  if (session.status === "completed") {
-    // The file id equals the upload id (one file per session). Staging
-    // part rows were removed at completion (§8.5 step 7), so the file
-    // record itself is the idempotency source here.
-    const file = await findFileById(ctx.db, uploadId);
-    if (!file)
-      throw conflict("Upload session is completed but the file record is missing", "session_state");
-    return {
-      file_id: file.id,
-      filename: file.filename,
-      mime_type: file.mime_type,
-      size_bytes: file.size_bytes,
-      chunk_count: file.chunk_count,
-      status: file.status,
-      created_at: file.created_at,
-    };
-  }
-  if (session.status !== "created" && session.status !== "uploading") {
-    throw conflict(`Upload session is ${session.status}`, "session_state");
-  }
-  // Atomically transition uploading -> finalizing (CAS on version).
-  const moved = await setSessionStatus(ctx.db, uploadId, "finalizing", session.version);
-  if (!moved)
-    throw conflict("Upload session changed concurrently; retry completion", "session_conflict");
-
-  const parts = await listUploadParts(ctx.db, uploadId);
-  const byPart = new Map(parts.map((p) => [p.part_number, p]));
-  if (parts.length !== session.total_chunks) {
-    await setSessionStatus(ctx.db, uploadId, "uploading");
-    throw conflict("Upload is incomplete: not all parts have been uploaded", "incomplete_upload");
-  }
-  let total = 0;
-  for (let i = 0; i < session.total_chunks; i++) {
-    const part = byPart.get(i);
-    if (!part) {
-      await setSessionStatus(ctx.db, uploadId, "uploading");
-      throw conflict(`Upload is incomplete: part ${i} is missing`, "incomplete_upload");
-    }
-    const expected = expectedChunkSize(i, session.expected_size, session.chunk_size);
-    if (part.size_bytes !== expected) {
-      await setSessionStatus(ctx.db, uploadId, "failed");
-      throw conflict(`Part ${i} has an unexpected size`, "invalid_part");
-    }
-    total += part.size_bytes;
-  }
-  if (total !== session.expected_size) {
-    await setSessionStatus(ctx.db, uploadId, "failed");
-    throw conflict("Uploaded parts do not add up to the declared file size", "invalid_size");
-  }
-
-  const now = nowIso(ctx);
-  const fileId = uploadId; // file id is the upload id: one file per session
-  await insertFile(ctx.db, {
-    id: fileId,
-    filename: session.filename,
-    mime_type: session.mime_type,
-    size_bytes: session.expected_size,
-    chunk_size: session.chunk_size,
-    chunk_count: session.total_chunks,
-    status: "active",
-    created_at: now,
-    deleted_at: null,
-  });
-  await insertFileChunks(
-    ctx.db,
-    parts.map((p) => ({
-      file_id: fileId,
-      part_number: p.part_number,
-      storage_channel_id: p.storage_channel_id,
-      credential_version_id: p.credential_version_id,
-      telegram_file_id: p.telegram_file_id,
-      telegram_message_id: p.telegram_message_id,
-      size_bytes: p.size_bytes,
-      sha256: p.sha256,
-      created_at: now,
-    })),
-  );
-  await setSessionStatus(ctx.db, uploadId, "completed", undefined, now);
-  // Durable file/chunk rows now exist: staging rows may be removed (§8.5
-  // step 7). This also releases the credential-version references held
-  // by the staging parts; the file_chunks rows keep the real ones.
-  await deleteUploadParts(ctx.db, uploadId);
-  await deleteUploadCandidates(ctx.db, uploadId);
-  await deletePartAssignments(ctx.db, uploadId);
-  return {
-    file_id: fileId,
-    filename: session.filename,
-    mime_type: session.mime_type,
-    size_bytes: session.expected_size,
-    chunk_count: session.total_chunks,
-    status: "active",
-    created_at: now,
-  };
-}
-
-/** Cancel an upload (§8.6): no further part writes; cleanup for accepted parts. */
-export async function cancelUpload(ctx: AppContext, uploadId: string): Promise<void> {
-  const session = await findUploadSession(ctx.db, uploadId);
-  if (!session) throw notFound("Upload session not found");
-  if (session.status === "cancelled" || session.status === "completed") return;
-  await setSessionStatus(ctx.db, uploadId, "cancelling", session.version);
-  const parts = await listUploadParts(ctx.db, uploadId);
-  await setUploadPartsStatus(ctx.db, uploadId, "cleanup_pending");
-  if (parts.length > 0) {
-    await createCleanupJobForParts(
-      ctx,
-      null,
-      uploadId,
-      parts.map((p) => ({
-        storage_channel_id: p.storage_channel_id,
-        credential_version_id: p.credential_version_id,
-        telegram_message_id: p.telegram_message_id,
-      })),
-    );
-  }
-  await setSessionStatus(ctx.db, uploadId, "cancelled");
-}
-
-/** Reclaim expired sessions (§8.6): mark expired and create cleanup work. */
-export async function reclaimExpiredUploads(ctx: AppContext): Promise<number> {
-  const expired = await listExpiredUploadSessions(ctx.db, nowIso(ctx));
-  for (const session of expired) {
-    await setSessionStatus(ctx.db, session.id, "expired", session.version);
-    const parts = await listUploadParts(ctx.db, session.id);
-    if (parts.length > 0) {
-      await setUploadPartsStatus(ctx.db, session.id, "cleanup_pending");
-      await createCleanupJobForParts(
-        ctx,
-        null,
-        session.id,
-        parts.map((p) => ({
-          storage_channel_id: p.storage_channel_id,
-          credential_version_id: p.credential_version_id,
-          telegram_message_id: p.telegram_message_id,
-        })),
-      );
-    }
-  }
-  return expired.length;
-}
+// Completion, cancellation, and expiry live in upload-finalize.ts: they
+// share one claim-the-session state machine (§8.5, §8.6).
+export {
+  type CompletedFile,
+  cancelUpload,
+  completeUpload,
+  reclaimExpiredUploads,
+} from "./upload-finalize";
 
 /** Mark a candidate failed for a session (§5.2); used by re-placement. */
 export async function markCandidateFailed(

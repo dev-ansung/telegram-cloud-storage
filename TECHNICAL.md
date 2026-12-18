@@ -206,8 +206,12 @@ Cron Trigger --> durable cleanup/reconciliation service
 
   `src/telegram/delete.ts`            Message deletion
 
-  `src/storage/upload-service.ts`     Session creation, chunk acceptance,
-                                      completion, cancellation
+  `src/storage/upload-service.ts`     Session creation, chunk acceptance
+
+  `src/storage/upload-finalize.ts`    Completion, cancellation, expiry
+                                      (one claim-the-session machine)
+
+  `src/db/upload-transitions.ts`      Guarded atomic session transitions
 
   `src/storage/download-service.ts`   File reconstruction and range reads
 
@@ -830,22 +834,26 @@ information
 Completion algorithm:
 
 1.  Authenticate and authorize `uploads:complete`.
-2.  Atomically transition `uploading -> finalizing` using a conditional
-    update/version check.
+2.  Claim the session (`created`/`uploading`/`finalizing -> finalizing`)
+    with a conditional update on both status and version. Only the
+    claim winner proceeds.
 3.  Verify all part numbers exist exactly once and are contiguous.
 4.  Verify each part's expected size and total size equals the declared
     file size.
-5.  Insert the `files` row and copy all `upload_parts` origins into
-    `file_chunks`.
-6.  Mark the session `completed`.
-7.  Remove staging rows only after durable file/chunk rows exist, within
-    a transaction/batch whose atomicity is verified.
-8.  Make completion idempotent: repeated completion returns the same
-    file record.
+5.  Publish in ONE atomic D1 batch, every statement guarded by the
+    claimed status+version: upsert the `files` row, replace
+    `file_chunks` with the complete map copied from `upload_parts`,
+    remove staging rows, and mark the session `completed`. Readers see
+    a complete file or no file; a lost claim writes nothing.
+6.  Make completion idempotent: repeated completion returns the same
+    file record (file id equals upload id).
 
-If validation fails, restore an appropriate upload state or mark the
-session failed with a recoverable reason. Do not leave a session
-permanently in `finalizing` without a reconciler.
+If validation fails, the claim is handed back (`uploading`) or the
+session is marked `failed`. `finalizing` is re-claimable by completion
+alone — cancellation and expiry cannot steal it (§8.6) — so a session
+stranded there by a crash, including one with a partial file written
+by older non-atomic code, is reconciled by simply completing it again.
+No lease or separate reconciler is needed.
 
 ### 8.6 Cancellation and expiration
 
@@ -853,6 +861,20 @@ Cancellation and expiration make the session unavailable for further
 part writes and create cleanup work for all accepted and uncertain
 Telegram messages. Do not synchronously delete an unbounded number of
 Telegram messages inside the request handler.
+
+Both claim only a session that still accepts writes
+(`created`/`uploading`; cancellation also finishes a legacy
+`cancelling` session), by status+version compare-and-swap, and the
+cleanup job commits in the same atomic batch as the transition. If
+completion claimed the session first, cancellation returns `409
+session_state`, expiry skips it, and neither queues cleanup — cleanup
+can never delete a published file's messages. Transition and cleanup
+committing together also means there is no interrupted state and a
+repeat cannot duplicate the job. A part whose Telegram send finishes
+after the session closed is not recorded; that one message is queued
+for cleanup and the PUT conflicts, so the session is never revived.
+Cancelling an already cancelled or completed session is a no-op;
+`expired`/`failed` conflict.
 
 ## 9. Download and HTTP Range behavior
 
