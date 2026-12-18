@@ -1,7 +1,6 @@
-# Telegram Cloud Storage
+# ![Telegram Cloud Storage — self-hosted file storage with Telegram as the only file-content backend, 16 MiB chunks striped across a bot pool into one private channel](docs/banner.png)
 
-Self-hosted file storage with Telegram as the only file-content
-backend. No R2, S3, MTProto, or Telegram user sessions.
+Bot API only: no MTProto, no Telegram user sessions.
 
 ![The simple files page: drop a file, then open, download, copy a signed link, or delete](docs/screenshots/files.png)
 
