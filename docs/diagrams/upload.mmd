@@ -1,6 +1,0 @@
-flowchart LR
-  F[File] --> C[16 MiB chunks] --> D{Chunk already<br/>stored?}
-  D -- yes --> R[Reuse the Telegram document]
-  D -- no --> S["Stripe across bots<br/>one part in flight per bot"]
-  R --> P[Atomic publish]
-  S --> P

@@ -1,10 +1,21 @@
-# ![Telegram Cloud Storage — self-hosted file storage with Telegram as the only file-content backend, 16 MiB chunks striped across a bot pool into one private channel](docs/banner.png)
+# ![Telegram Cloud Storage — self-hosted file storage with Telegram as the only backend, chunks striped across bots in one private channel](docs/banner.png)
 
-Bot API only: no MTProto, no Telegram user sessions.
-
-![The simple files page: drop a file, then open, download, copy a signed link, or delete](docs/screenshots/files.png)
-
-![Architecture: the web pages, REST clients, and MCP agents all go through one Cloudflare Worker; D1 holds metadata only, and a pool of bots stores file bytes as documents in one private Telegram channel](docs/diagrams/architecture.png)
+- **10 GiB max file size** by default (configurable), split into
+  16 MiB chunks striped across your bots; clients can upload
+  one part per bot in parallel.
+  Resumable; downloads stream with HTTP `Range`, so video seeking
+  works.
+- **A bot can die.** Mid-upload its chunks move to the remaining
+  bots; later, a sibling bot in the same channel forwards the dead
+  bot's chunk messages to read them, if it's still a channel
+  admin (§9.4).
+- **Deduplication.** A chunk already stored is reused, not re-sent
+  — server-side, so clients still upload every byte (§8.7).
+- **Cloudflare free tier: untested.** Hashing and streaming 16 MiB
+  chunks may hit free-plan CPU/subrequest limits.
+- **Bot API only** — no MTProto, no Telegram user sessions.
+  Scoped tokens, signed links, REST, MCP, local telemetry.
+  No phone-home.
 
 **Status:** implemented and running a real deployment, but not
 production-hardened — no load testing, alerting, or runbooks
@@ -12,28 +23,15 @@ production-hardened — no load testing, alerting, or runbooks
 
 > **Single-tenant. There is no per-user ownership yet.** Scopes are
 > the only boundary: any token with `files:read` sees every active
-> file (including encrypted telemetry archives), `files:delete`
-> deletes anyone's file, and upload sessions are not tied to their
-> creator. Only hand tokens to people and agents you trust with the
-> whole instance. Details: TECHNICAL.md §12.
+> file, `files:delete` deletes anyone's file, and upload sessions
+> are not tied to their creator. Only hand tokens to people and
+> agents you trust with the whole instance. Details:
+> TECHNICAL.md §12.
 
-## How an upload works
+Every file's chunk map is inspectable — which bot holds each chunk,
+its hash, message id, and whether another file shares it:
 
-![Upload flow: a file is split into 16 MiB chunks; chunks already stored reuse the Telegram document, new chunks stripe across bots, then the file is published atomically](docs/diagrams/upload.png)
-
-- **Resumable.** Status reports accepted/missing parts; re-sending
-  identical bytes is a no-op. Sessions expire after 1 hour.
-- **Bot dies mid-upload?** Its unlanded chunks move to the remaining
-  bots inside the same request.
-- **Bot dies later?** A sibling bot in the same channel forwards the
-  chunk message to read it (§9.4), if it's still a channel admin.
-- **Downloads stream.** SHA-256 verified, HTTP `Range` fetches only
-  the chunks it touches, so video seeking works. Signed links last
-  15 minutes by default.
-- **Dedup is server-side.** Clients still upload every byte — no hash
-  preflight — and some duplicates survive races or predate dedup (§8.7).
-- **Scoped tokens, signed transfers, local telemetry, REST, MCP.**
-  No phone-home.
+<img src="docs/screenshots/file-details.png" width="620" alt="Admin file details: 11 chunks striped across four bots, with hashes and two shared chunks">
 
 Telegram is not object storage: Bot API limits, channel permissions,
 and the bots/channel continuing to exist bound this design. Each chunk
@@ -127,21 +125,16 @@ Then open `https://storage.example.com/` and drop a file.
 
 ## Using it
 
-`/` is the simple page above — any valid token, phone-friendly.
+`/` is the simple files page — any valid token, phone-friendly.
 `/dashboard` is admin only (full 12-scope token; `/admin` redirects
 there). Both are unauthenticated HTML; the token you paste stays in
 that origin's localStorage and is sent only as a Bearer token to
 same-origin `/api/*`.
 
-Every file's chunk map is inspectable — which bot holds each chunk,
-its hash, message id, and whether another file shares it:
+![The files page: open, download, copy a signed link, or delete](docs/screenshots/files.png)
 
-![Admin file details drawer showing 11 chunks striped across four bots, with hashes and shared chunks](docs/screenshots/file-details.png)
-
-Bots, tokens, load-balancing priority, and telemetry live in the
-same dashboard:
-
-![Admin settings showing four reachable storage bots in one private channel](docs/screenshots/settings.png)
+Bots, tokens, load-balancing priority, telemetry, and the chunk
+map above live in the dashboard.
 
 ### API in five steps
 

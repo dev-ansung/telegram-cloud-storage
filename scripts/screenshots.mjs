@@ -187,25 +187,31 @@ const context = await browser.newContext({
   timezoneId: "America/Los_Angeles",
   locale: "en-US",
 });
-const shot = (page, name) => page.screenshot({ path: resolve(outDir, name) });
+// Crop to what earns space, then bake in a dark frame so the light UI
+// does not flashbang GitHub dark mode. The app has no dark mode; a dark
+// screenshot would be a product that does not exist.
+async function shot(page, name, clip) {
+  const png = await page.screenshot({ clip });
+  const frame = await context.newPage();
+  await frame.setViewportSize({ width: clip.width + 28, height: clip.height + 28 });
+  await frame.setContent(`<style>*{margin:0}body{background:transparent}
+    #f{display:inline-block;padding:14px;background:#18181b;border:1px solid #2c2c31;
+    border-radius:20px}img{display:block;border-radius:10px;width:${clip.width}px}</style>
+    <div id="f"><img src="data:image/png;base64,${png.toString("base64")}"></div>`);
+  await frame.locator("#f").screenshot({ path: resolve(outDir, name), omitBackground: true });
+  await frame.close();
+}
 
 const rootPage = await openPage(context, "/", pageHtml("root-html.ts"));
 await rootPage.getByText("vacation-kyoto.mp4").waitFor();
-await shot(rootPage, "files.png");
+await shot(rootPage, "files.png", { x: 140, y: 320, width: 1000, height: 470 });
 
 const download = await openPage(context, "/dashboard", pageHtml("admin-html.ts"), "download");
 await download.getByText("vacation-kyoto.mp4").first().waitFor();
 await download.getByRole("button", { name: "Details" }).first().click();
 await download.getByText(/Manifest hash/).waitFor();
 await download.waitForTimeout(600);
-await shot(download, "file-details.png");
-
-const settings = await openPage(context, "/dashboard", pageHtml("admin-html.ts"), "settings");
-await settings.getByText("storage_bot_1").first().waitFor();
-await settings.getByRole("button", { name: "Refresh", exact: true }).click();
-await settings.getByText("Reachable").first().waitFor();
-await settings.waitForTimeout(600);
-await shot(settings, "settings.png");
+await shot(download, "file-details.png", { x: 607, y: 0, width: 673, height: 720 });
 
 await browser.close();
 console.log(`screenshots in ${outDir}`);
