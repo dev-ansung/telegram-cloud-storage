@@ -5,22 +5,7 @@ backend. No R2, S3, MTProto, or Telegram user sessions.
 
 ![The simple files page: drop a file, then open, download, copy a signed link, or delete](docs/screenshots/files.png)
 
-```mermaid
-flowchart LR
-  Web["/ and /dashboard"] --> W
-  API[REST clients] --> W
-  MCP[MCP agents] --> W
-  W["Cloudflare Worker<br/>auth · striping · dedup · telemetry"]
-  W --> D1[("D1<br/>metadata only")]
-  W --> Pool
-  subgraph Pool [Bot pool]
-    B1[Bot 1]
-    B2[Bot 2]
-    B3[Bot 3]
-    B4[Bot 4]
-  end
-  Pool --> CH[("One private Telegram channel<br/>file bytes as documents")]
-```
+![Architecture: the web pages, REST clients, and MCP agents all go through one Cloudflare Worker; D1 holds metadata only, and a pool of bots stores file bytes as documents in one private Telegram channel](docs/diagrams/architecture.png)
 
 **Status:** implemented and running a real deployment, but not
 production-hardened — no load testing, alerting, or runbooks
@@ -35,14 +20,7 @@ production-hardened — no load testing, alerting, or runbooks
 
 ## How an upload works
 
-```mermaid
-flowchart LR
-  F[File] --> C[16 MiB chunks] --> D{Chunk already<br/>stored?}
-  D -- yes --> R[Reuse the<br/>Telegram document]
-  D -- no --> S["Stripe across bots<br/>one part in flight per bot"]
-  R --> P[Atomic publish]
-  S --> P
-```
+![Upload flow: a file is split into 16 MiB chunks; chunks already stored reuse the Telegram document, new chunks stripe across bots, then the file is published atomically](docs/diagrams/upload.png)
 
 - **Resumable.** Status reports accepted/missing parts; re-sending
   identical bytes is a no-op. Sessions expire after 1 hour.

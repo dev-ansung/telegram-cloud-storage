@@ -1,0 +1,14 @@
+flowchart LR
+  Web["/ and /dashboard"] --> W
+  API[REST clients] --> W
+  MCP[MCP agents] --> W
+  W["Cloudflare Worker<br/>auth · striping · dedup<br/>telemetry"]
+  W --> D1[("D1<br/>metadata only")]
+  W --> Pool
+  subgraph Pool [Bot pool]
+    B1[Bot 1]
+    B2[Bot 2]
+    B3[Bot 3]
+    B4[Bot 4]
+  end
+  Pool --> CH[("One private Telegram channel<br/>file bytes as documents")]
