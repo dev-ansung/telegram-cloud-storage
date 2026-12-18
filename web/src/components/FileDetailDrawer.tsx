@@ -90,7 +90,11 @@ function FileFacts({ meta }: { meta: FileMetadata }) {
           {meta.status}
         </Badge>
       </Fact>
-      {meta.deleted_at ? <Fact label="Deleted">{fmtTime(meta.deleted_at)}</Fact> : null}
+      {meta.deleted_at ? (
+        <Fact label={meta.status === "deleting" ? "Deletion started" : "Deleted"}>
+          {fmtTime(meta.deleted_at)}
+        </Fact>
+      ) : null}
       {meta.cleanup ? (
         <Fact label="Cleanup">{`${meta.cleanup.status ?? "?"} · ${meta.cleanup.job_id}`}</Fact>
       ) : null}
@@ -187,7 +191,7 @@ export function FileDetailDrawer({ token, fileId, onClose }: FileDetailDrawerPro
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-xs">
                         {c.live_references > 1
-                          ? `${c.live_references} references`
+                          ? `${c.live_references} file/upload uses`
                           : (c.physical_status ?? "—")}
                       </TableCell>
                     </TableRow>

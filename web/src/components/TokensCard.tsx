@@ -18,6 +18,10 @@ import type { ApiTokenInfo, Me } from "@/lib/types";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
+function isExpired(t: ApiTokenInfo): boolean {
+  return t.expires_at !== null && Date.parse(t.expires_at) <= Date.now();
+}
+
 /**
  * API tokens in Settings. Managing tokens needs a full admin token, so a
  * limited token sees one quiet note instead of a broken table.
@@ -60,7 +64,11 @@ export function TokensCard({ token }: { token: string }) {
   }, [load]);
 
   const revoke = (t: ApiTokenInfo) => {
-    if (!window.confirm(`Revoke "${t.name}"? Anything using it stops working immediately.`)) {
+    if (
+      !window.confirm(
+        `Revoke "${t.name}"? New requests with it fail. Download links already made keep working until they expire.`,
+      )
+    ) {
       return;
     }
     void (async () => {
@@ -81,8 +89,7 @@ export function TokensCard({ token }: { token: string }) {
       </CardHeader>
       <CardContent className="space-y-4">
         <p className="text-sm text-muted-foreground">
-          One token per client or device, with only the access it needs. Tokens are shown once, when
-          created.
+          One token per client or device. Shown once, when created.
         </p>
         {note ? <p className="text-sm text-muted-foreground">{note}</p> : null}
         {error ? (
@@ -101,6 +108,7 @@ export function TokensCard({ token }: { token: string }) {
                     <TableHead>Access</TableHead>
                     <TableHead>Last used</TableHead>
                     <TableHead>Created</TableHead>
+                    <TableHead>Expires</TableHead>
                     <TableHead>
                       <span className="sr-only">Actions</span>
                     </TableHead>
@@ -111,11 +119,13 @@ export function TokensCard({ token }: { token: string }) {
                     <TableRow key={t.id}>
                       <TableCell>
                         <span className="font-medium">{t.name}</span>{" "}
-                        {t.id === currentId ? <Badge variant="secondary">This token</Badge> : null}
+                        {t.id === currentId ? <Badge variant="secondary">This token</Badge> : null}{" "}
+                        {isExpired(t) ? <Badge variant="destructive">Expired</Badge> : null}
                       </TableCell>
                       <TableCell>{presetLabel(t.scopes)}</TableCell>
                       <TableCell>{t.last_used_at ? fmtTime(t.last_used_at) : "Never"}</TableCell>
                       <TableCell>{fmtTime(t.created_at)}</TableCell>
+                      <TableCell>{t.expires_at ? fmtTime(t.expires_at) : "Never"}</TableCell>
                       <TableCell>
                         {t.id === currentId ? null : (
                           <Button

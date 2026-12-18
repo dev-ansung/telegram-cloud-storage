@@ -91,9 +91,7 @@ export function EditBotDialog({ channel, onOpenChange, token, onSaved }: EditBot
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Edit bot</DialogTitle>
-          <DialogDescription>
-            Changing the channel ID is verified with getChat before it is saved.
-          </DialogDescription>
+          <DialogDescription>A new channel ID is checked before it is saved.</DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
           <div className="space-y-1.5">
@@ -113,9 +111,6 @@ export function EditBotDialog({ channel, onOpenChange, token, onSaved }: EditBot
               value={chatId}
               onChange={(e) => setChatId(e.target.value)}
             />
-            <p className="text-sm text-muted-foreground">
-              The ch_… value in the list is the Worker&apos;s internal ID, not the channel ID.
-            </p>
           </div>
           <div className="flex items-center gap-2">
             <Checkbox
@@ -128,7 +123,7 @@ export function EditBotDialog({ channel, onOpenChange, token, onSaved }: EditBot
             </Label>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="edToken">New bot token (optional — rotates the credential)</Label>
+            <Label htmlFor="edToken">New bot token (optional)</Label>
             <Input
               id="edToken"
               type="password"

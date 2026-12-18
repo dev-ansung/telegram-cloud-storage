@@ -86,10 +86,7 @@ export function AddBotDialog({ open, onOpenChange, token, onSaved }: AddBotDialo
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Add bot</DialogTitle>
-          <DialogDescription>
-            The Worker verifies the token with getMe and proves channel access with getChat before
-            adding the bot. Bot tokens are never displayed after entry.
-          </DialogDescription>
+          <DialogDescription>The bot token is never shown again.</DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
           <div className="space-y-1.5">
@@ -112,10 +109,7 @@ export function AddBotDialog({ open, onOpenChange, token, onSaved }: AddBotDialo
               value={chatId}
               onChange={(e) => setChatId(e.target.value)}
             />
-            <p className="text-sm text-muted-foreground">
-              The Telegram channel ID — a number like -100…. The ch_… value in the list is this
-              Worker&apos;s internal ID, not the channel ID: do not paste it here.
-            </p>
+            <p className="text-sm text-muted-foreground">A number like -100…, or a @username.</p>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="chBotToken">Bot token</Label>

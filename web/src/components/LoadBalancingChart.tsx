@@ -81,7 +81,11 @@ export function LoadBalancingChart({
       const parsed = parsePriority(drafts[c.id] ?? "");
       priorities.set(c.id, (parsed ?? c.priority) || 0);
     }
-    const total = [...priorities.values()].reduce((sum, p) => sum + p, 0);
+    // Disabled bots take no new parts, so they carry no weight.
+    const total = channels.reduce(
+      (sum, c) => sum + (c.enabled ? (priorities.get(c.id) ?? 0) : 0),
+      0,
+    );
     return { priorities, total };
   }, [channels, drafts]);
 
@@ -93,7 +97,7 @@ export function LoadBalancingChart({
           key: c.id,
           bot: c.bot_username ? `@${c.bot_username}` : c.name,
           priority,
-          weight: effective.total > 0 ? (priority / effective.total) * 100 : 0,
+          weight: c.enabled && effective.total > 0 ? (priority / effective.total) * 100 : 0,
           channel: c,
         };
       }),
@@ -133,11 +137,7 @@ export function LoadBalancingChart({
   };
 
   if (effective.total <= 0) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        All bot priorities are zero, so no placement weights can be computed.
-      </p>
-    );
+    return <p className="text-sm text-muted-foreground">Nothing takes new parts — enable a bot.</p>;
   }
 
   return (
@@ -160,16 +160,18 @@ export function LoadBalancingChart({
             }
           />
           <Pie
-            data={slices}
+            data={slices.filter((s) => s.weight > 0)}
             dataKey="weight"
             nameKey="bot"
             stroke="var(--card)"
             strokeWidth={2}
             fill={SLICE_COLOR}
           >
-            {slices.map((s) => (
-              <Cell key={s.key} fill={SLICE_COLOR} />
-            ))}
+            {slices
+              .filter((s) => s.weight > 0)
+              .map((s) => (
+                <Cell key={s.key} fill={SLICE_COLOR} />
+              ))}
             <LabelList
               dataKey="weight"
               position="outside"
@@ -188,6 +190,9 @@ export function LoadBalancingChart({
               style={{ backgroundColor: SLICE_COLOR }}
             />
             <span className="font-medium">{s.bot}</span>
+            {s.channel.enabled ? null : (
+              <span className="text-xs text-muted-foreground">disabled</span>
+            )}
             <span className="text-muted-foreground">priority</span>
             <Input
               inputMode="numeric"

@@ -93,9 +93,6 @@ export function SettingsTab({
           <CardTitle>Bots</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <p className="text-sm text-muted-foreground">
-            Each bot posts to one private channel. Connect above to manage them.
-          </p>
           <div className="flex flex-wrap items-center gap-2">
             <Button onClick={() => setAddOpen(true)}>Add bot</Button>
             <Button variant="secondary" onClick={onRefreshPool} disabled={refreshingPool}>
@@ -163,10 +160,6 @@ export function SettingsTab({
               </TableBody>
             </Table>
           </div>
-          <p className="text-sm text-muted-foreground">
-            Refresh re-loads the pool and stats, and checks every bot&apos;s health (getMe +
-            getChat) — the result shows in each row&apos;s Health column.
-          </p>
         </CardContent>
       </Card>
 
@@ -178,19 +171,14 @@ export function SettingsTab({
         </CardHeader>
         <CardContent className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            New uploads are placed by bot priority — each slice is that bot&apos;s share of new
-            chunks — uploads are striped across bots, one part in flight per bot.
+            Placement weight for new parts, enabled bots only — not where files are stored. Pinned
+            uploads, deduplication, and failover can differ.
           </p>
           {channels.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No channels yet.</p>
+            <p className="text-sm text-muted-foreground">No bots yet.</p>
           ) : (
             <LoadBalancingChart channels={channels} token={token} onPrioritySaved={onPoolChanged} />
           )}
-          <p className="text-sm text-muted-foreground">
-            Per-bot files / chunks / bytes are not exposed by the API, so the actual stored
-            distribution is not available — this chart shows placement weight, not where files ended
-            up.
-          </p>
         </CardContent>
       </Card>
 

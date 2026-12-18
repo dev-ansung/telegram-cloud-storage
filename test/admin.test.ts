@@ -87,7 +87,7 @@ describe("admin dashboard (GET /dashboard)", () => {
       expect(res.text).toContain("Saving…");
       // Labels in the operator's words: bot, not destination; the
       // internal ch_… ID is not shown in the pool rows.
-      expect(res.text).toContain("Each bot posts to one private channel.");
+      expect(res.text).not.toContain("Each bot posts to one private channel.");
       expect(res.text).not.toContain("Destination name");
       // Filetype-agnostic files: one primary "Open" action per file (the
       // browser plays video/audio/PDF/images inline and downloads the
@@ -123,10 +123,10 @@ describe("admin dashboard (GET /dashboard)", () => {
       // not the actual stored distribution, which the API does not
       // expose per bot.
       expect(res.text).toContain("Load balancing");
-      expect(res.text).toContain("share of new chunks");
+      expect(res.text).toContain("Placement weight for new parts");
       expect(res.text).toContain("priority ");
       expect(res.text).toContain("#808080");
-      expect(res.text).toContain("placement weight, not where files");
+      expect(res.text).toContain("not where files are stored");
       expect(res.text).not.toContain("Files / chunks / bytes");
       expect(res.text).not.toContain("Not available");
       // No "Owner" assertion: the string occurs once inside Radix's

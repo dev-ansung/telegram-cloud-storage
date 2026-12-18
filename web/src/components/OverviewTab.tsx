@@ -13,10 +13,10 @@ interface OverviewTabProps {
 
 export function OverviewTab({ stats, statsError, connected, onRefresh }: OverviewTabProps) {
   const cards = [
-    { label: "Files", value: stats ? String(stats.files.count) : "—" },
-    { label: "Stored bytes", value: stats ? fmtBytes(stats.files.bytes) : "—" },
+    { label: "Active files", value: stats ? String(stats.files.count) : "—" },
+    { label: "Active file bytes", value: stats ? fmtBytes(stats.files.bytes) : "—" },
     {
-      label: "Channels enabled / total",
+      label: "Bots enabled / total",
       value: stats ? `${stats.channels.enabled} / ${stats.channels.total}` : "—",
     },
     { label: "Cleanup jobs queued", value: stats ? String(stats.cleanup_jobs_queued) : "—" },
@@ -36,9 +36,9 @@ export function OverviewTab({ stats, statsError, connected, onRefresh }: Overvie
             <Button onClick={onRefresh} disabled={!connected}>
               Refresh
             </Button>
-            <span className="text-sm text-muted-foreground">
-              {connected ? "Live stats loaded." : "Connect above to load live stats."}
-            </span>
+            {connected ? null : (
+              <span className="text-sm text-muted-foreground">Connect above to load stats.</span>
+            )}
           </div>
           {statsError ? (
             <Alert variant="destructive">
@@ -53,22 +53,6 @@ export function OverviewTab({ stats, statsError, connected, onRefresh }: Overvie
               </div>
             ))}
           </div>
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader>
-          <CardTitle>Status</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-2 text-sm text-muted-foreground">
-          <p>
-            Storage, dashboard, telemetry, and MCP are live on this Worker. Uploads are striped
-            across bots with mid-upload re-placement on bot failure. This service is not
-            production-ready yet — see the repo README for the release gates.
-          </p>
-          <p>
-            Chunk size: 16 MiB (16,777,216 bytes). Files are split into 16 MiB parts, uploaded to
-            Telegram bots/channels, and reassembled server-side on download.
-          </p>
         </CardContent>
       </Card>
     </div>

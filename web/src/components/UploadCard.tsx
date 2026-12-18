@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { useUpload } from "@/hooks/useUpload";
+import { fmtBytes } from "@/lib/format";
 import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -88,9 +89,7 @@ export function UploadCard({
           {file ? (
             <>
               <span className="block font-medium text-foreground">{file.name}</span>
-              <span>
-                {(file.size / 1024 / 1024).toFixed(1)} MB — click to pick a different file
-              </span>
+              <span>{fmtBytes(file.size)} — click to pick a different file</span>
             </>
           ) : (
             "Drop a file here, or click to pick one"
@@ -140,7 +139,7 @@ export function UploadCard({
           <div className="space-y-1.5">
             <div className="flex justify-between gap-2 text-sm">
               <span className="truncate text-muted-foreground">{file?.name}</span>
-              <span className="shrink-0 text-muted-foreground">{state.progress}%</span>
+              <span className="shrink-0 text-muted-foreground">{state.progress}% of parts</span>
             </div>
             <Progress value={state.progress} className="w-full" />
           </div>

@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { api, mintDownloadUrl } from "@/lib/api";
+import { fmtTime } from "@/lib/format";
 import { absUrl } from "@/lib/tokens";
 import type { FileInfo } from "@/lib/types";
 import { useState } from "react";
@@ -48,19 +49,19 @@ export function FileActions({
       const res = await mintDownloadUrl(token, f.file_id);
       const url = absUrl(res.download_url);
       if (!navigator.clipboard?.writeText) {
-        window.prompt("Copy the signed link:", url);
+        window.prompt(`Copy the signed link (expires ${fmtTime(res.expires_at)}):`, url);
         return;
       }
       await navigator.clipboard.writeText(url);
       setCopied(true);
-      toast.success("Signed link copied");
+      toast.success(`Signed link copied — expires ${fmtTime(res.expires_at)}`);
       window.setTimeout(() => setCopied(false), 1500);
     });
 
   const remove = () => {
     if (
       !window.confirm(
-        `Delete ${f.filename}? This is a logical delete; Telegram cleanup runs as a background job.`,
+        `Delete ${f.filename}? It disappears now; Telegram cleanup runs in the background.`,
       )
     ) {
       return;

@@ -55,8 +55,7 @@ export function TokenBar({
           </span>
         </div>
         <p className="text-sm text-muted-foreground">
-          The token is saved only in this browser on this origin (localStorage). It is sent only as
-          a Bearer header to this host. Disconnect removes it.
+          Saved in this browser only. Disconnect removes it.
         </p>
         {connError ? (
           <Alert variant="destructive">

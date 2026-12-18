@@ -15,7 +15,7 @@ export function validateChatId(raw: string | undefined): string {
   for (const prefix of INTERNAL_ID_PREFIXES) {
     if (chatId.startsWith(prefix)) {
       throw badRequest(
-        `That looks like an internal destination ID (it starts with "${prefix}"), not a Telegram channel ID. Use the Telegram channel ID (e.g. -100…) — not the ${prefix}… value from the pool list.`,
+        `That looks like an internal ID (it starts with "${prefix}"), not a Telegram channel ID. Use the Telegram channel ID (e.g. -100…) or a @username.`,
       );
     }
   }

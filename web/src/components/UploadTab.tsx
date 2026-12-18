@@ -65,9 +65,7 @@ export function UploadTab({
           <summary className="cursor-pointer text-sm font-medium">Advanced</summary>
           <div className="space-y-4 pt-4">
             <div className="space-y-1.5">
-              <Label htmlFor="upChannel">
-                Bot (optional — leave blank for automatic placement)
-              </Label>
+              <Label htmlFor="upChannel">Bot</Label>
               <select
                 id="upChannel"
                 className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none"
@@ -100,9 +98,6 @@ export function UploadTab({
           <CardTitle>Interrupted uploads</CardTitle>
         </CardHeader>
         <CardContent>
-          <p className="mb-3 text-sm text-muted-foreground">
-            If an upload stopped part-way, look it up here to see what&apos;s missing, or finish it.
-          </p>
           <details className="rounded-lg border p-3">
             <summary className="cursor-pointer text-sm font-medium">Look up an upload</summary>
             <div className="space-y-4 pt-4">

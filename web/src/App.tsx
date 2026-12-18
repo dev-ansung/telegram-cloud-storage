@@ -40,13 +40,11 @@ function NotAdminCard({ onUseDifferentToken }: { onUseDifferentToken: () => void
       </CardHeader>
       <CardContent className="space-y-4">
         <p className="text-sm text-muted-foreground">
-          It&apos;s valid, and it stays saved in this browser for the files page. The dashboard
-          needs an admin token, with every scope — paste one above, or use this token where it
-          works.
+          The dashboard needs an admin token. This token still works on the files page.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <Button asChild>
-            <a href="/">Go to your files</a>
+            <a href="/">Go to files</a>
           </Button>
           <Button variant="ghost" onClick={onUseDifferentToken}>
             Use a different token
@@ -73,10 +71,6 @@ export default function App() {
     <div className="mx-auto w-full max-w-5xl px-4 py-4">
       <header className="mb-4">
         <h1 className="text-2xl font-bold tracking-tight">Telegram Cloud Storage — Admin</h1>
-        <p className="text-sm text-muted-foreground">
-          Worker-served dashboard at {window.location.origin}. Live only — every number and list
-          comes from this Worker&apos;s API. No mock data.
-        </p>
       </header>
 
       <div className="space-y-4">

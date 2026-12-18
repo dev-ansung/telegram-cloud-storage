@@ -72,9 +72,9 @@ export function DownloadTab({
   };
 
   const countText =
-    shown.length === files.length
+    (shown.length === files.length
       ? `${files.length} file${files.length === 1 ? "" : "s"}`
-      : `${shown.length} of ${files.length} files`;
+      : `${shown.length} of ${files.length} files`) + (filesCursor ? " loaded" : "");
 
   return (
     <Card>
@@ -82,12 +82,6 @@ export function DownloadTab({
         <CardTitle>{simple ? "Files" : "Download"}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        {simple ? null : (
-          <p className="text-sm text-muted-foreground">
-            Browse files, open a file in the browser, get a signed link, or delete a file (logical
-            delete immediately; Telegram cleanup runs as a background job).
-          </p>
-        )}
         <div className="flex flex-wrap items-center gap-2">
           <Button onClick={onRefresh}>Refresh files</Button>
           <Input
@@ -185,12 +179,12 @@ export function DownloadTab({
         <div className="flex flex-wrap items-center gap-2">
           {filesCursor ? (
             <Button variant="secondary" onClick={onNextPage}>
-              Next page
+              Load more
             </Button>
           ) : null}
           {filesCursor ? (
             <p className="text-xs text-muted-foreground">
-              Sorting applies to the files loaded on this page.
+              Filter and sort cover loaded files only.
             </p>
           ) : null}
         </div>

@@ -94,8 +94,7 @@ export default function RootApp() {
   if (!me) {
     return (
       <div className="mx-auto flex min-h-screen w-full max-w-sm flex-col justify-center px-4">
-        <h1 className="mb-1 text-2xl font-bold tracking-tight">Telegram Cloud Storage</h1>
-        <p className="mb-6 text-sm text-muted-foreground">Your files, stored in Telegram.</p>
+        <h1 className="mb-6 text-2xl font-bold tracking-tight">Telegram Cloud Storage</h1>
         <div className="space-y-3">
           <div className="space-y-1.5">
             <Label htmlFor="rootToken">Password or token</Label>
@@ -174,8 +173,7 @@ export default function RootApp() {
             </CardHeader>
             <CardContent className="space-y-4">
               <p className="text-sm text-muted-foreground">
-                It&apos;s valid, but its scopes don&apos;t cover anything on this page. Use a
-                different token to upload or see files.
+                Use a different token to upload or see files.
               </p>
               <Button onClick={signOut}>Use a different token</Button>
             </CardContent>

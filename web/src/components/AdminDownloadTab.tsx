@@ -91,10 +91,6 @@ export function AdminDownloadTab({
         <CardTitle>Download</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        <p className="text-sm text-muted-foreground">
-          Every file on this instance. Details shows the chunk map, bots, hashes, and who uploaded
-          it.
-        </p>
         <div className="flex flex-wrap items-center gap-2">
           <Button onClick={() => void load()}>Refresh files</Button>
           <Input

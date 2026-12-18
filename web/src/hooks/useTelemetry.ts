@@ -73,8 +73,8 @@ export function useTelemetry(token: string, connected: boolean, channels: Channe
         setTotal(page.total);
         setEvents((prev) => (offset === 0 ? page.events : prev.concat(page.events)));
         setLastLoaded(new Date().toLocaleTimeString());
-      } catch {
-        setError("Logs for that day could not be loaded. Check the connection and try Refresh.");
+      } catch (e) {
+        setError(`Logs could not be loaded: ${e instanceof Error ? e.message : String(e)}`);
         if (offset === 0) {
           setSummary(null);
           setEvents([]);
@@ -107,7 +107,8 @@ export function useTelemetry(token: string, connected: boolean, channels: Channe
 
   const timelineMode = /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(search.trim());
   const shown = timelineMode ? [...events].sort((a, b) => a.seq - b.seq) : events;
-  const errors = summary ? summary.total - (summary.by_outcome.ok ?? 0) : 0;
+  // error outcome only — disconnected clients are not errors.
+  const errors = summary ? (summary.by_outcome.error ?? 0) : 0;
   const cards = summary
     ? [
         ["Events", summary.total],
@@ -115,7 +116,7 @@ export function useTelemetry(token: string, connected: boolean, channels: Channe
         ["API requests", summary.by_category.http ?? 0],
         ["Telegram calls", summary.by_category.telegram ?? 0],
         ["DB calls", summary.db_calls],
-        ["Audit changes", summary.audit_events],
+        ["Audit events", summary.audit_events],
       ]
     : [];
 

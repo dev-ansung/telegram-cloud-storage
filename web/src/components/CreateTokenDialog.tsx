@@ -46,7 +46,7 @@ export function CreateTokenDialog({
   const submit = async () => {
     setError(null);
     if (!name.trim()) {
-      setError("Give the token a name, so you know what it is for later.");
+      setError("Give the token a name.");
       return;
     }
     setSaving(true);
@@ -89,9 +89,7 @@ export function CreateTokenDialog({
         <DialogHeader>
           <DialogTitle>{created ? "Token created" : "Create token"}</DialogTitle>
           <DialogDescription>
-            {created
-              ? "Copy it now — you won't see it again. Only its hash is stored."
-              : "A token for one client or device, with only the access it needs."}
+            {created ? "Copy it now — you won't see it again." : "For one client or device."}
           </DialogDescription>
         </DialogHeader>
         {created ? (
@@ -134,7 +132,7 @@ export function CreateTokenDialog({
               <div className="space-y-1.5 pt-3">
                 <Input
                   type="password"
-                  placeholder="A word or phrase you will remember"
+                  placeholder="No spaces or quotes"
                   autoComplete="new-password"
                   autoCorrect="off"
                   autoCapitalize="off"
@@ -143,8 +141,7 @@ export function CreateTokenDialog({
                   onChange={(e) => setOwnValue(e.target.value)}
                 />
                 <p className="text-sm text-muted-foreground">
-                  Leave blank for a random token. A short word is guessable, and this page is public
-                  — only do this for a value you have to type by hand. No spaces or quotes.
+                  Leave blank for a random token. A short value is guessable — this page is public.
                 </p>
               </div>
             </details>
