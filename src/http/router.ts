@@ -47,6 +47,7 @@ import {
   listFilesRoute,
 } from "./file-routes";
 import { type RouteEntry, jsonResponse } from "./route-helpers";
+import { createTokenRoute, listTokensRoute, meRoute, revokeTokenRoute } from "./token-routes";
 import { getTransferDownload, putUploadPart } from "./transfer-routes";
 
 export interface RouterDeps {
@@ -89,6 +90,10 @@ const ROUTES: RouteEntry[] = [
   { methods: ["DELETE"], pattern: ["api", "files", ":id"], handler: deleteFileRoute },
   { methods: ["GET"], pattern: ["api", "cleanup-jobs", ":id"], handler: getCleanupJobRoute },
   { methods: ["GET"], pattern: ["api", "stats"], handler: getStatsRoute },
+  { methods: ["GET"], pattern: ["api", "me"], handler: meRoute },
+  { methods: ["GET"], pattern: ["api", "tokens"], handler: listTokensRoute },
+  { methods: ["POST"], pattern: ["api", "tokens"], handler: createTokenRoute },
+  { methods: ["DELETE"], pattern: ["api", "tokens", ":id"], handler: revokeTokenRoute },
   { methods: ["GET"], pattern: ["api", "telemetry", "events"], handler: telemetryEventsRoute },
   { methods: ["GET"], pattern: ["api", "telemetry", "summary"], handler: telemetrySummaryRoute },
   { methods: ["GET"], pattern: ["api", "telemetry", "archives"], handler: telemetryArchivesRoute },

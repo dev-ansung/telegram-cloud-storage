@@ -7,6 +7,7 @@ import { verifyApiToken } from "./api-tokens";
 
 export interface AuthContext {
   tokenId: string;
+  name: string;
   scopes: string[];
 }
 
@@ -23,7 +24,7 @@ export async function authenticate(
   if (!token) throw unauthorized();
   const verified = await verifyApiToken(token, db, now);
   if (!verified) throw unauthorized();
-  return { tokenId: verified.id, scopes: verified.scopes };
+  return { tokenId: verified.id, name: verified.name, scopes: verified.scopes };
 }
 
 export function requireScope(auth: AuthContext, scope: string): void {

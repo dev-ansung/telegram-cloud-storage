@@ -87,11 +87,12 @@ export async function createApiToken(
   scopes: Scope[],
   expiresAt: string | null,
   now: string,
+  chosenValue?: string,
 ): Promise<CreatedApiToken> {
   if (!name || name.length > 128) {
     throw new HttpError(400, "invalid_request", "token name must be 1-128 characters");
   }
-  const plaintext = generateApiToken();
+  const plaintext = chosenValue ?? generateApiToken();
   const id = `tok_${crypto.randomUUID()}`;
   await insertApiToken(db, {
     id,

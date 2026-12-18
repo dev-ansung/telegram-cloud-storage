@@ -83,15 +83,21 @@ export function routeParam(params: Record<string, string>, name: string): string
   return value;
 }
 
+/** Authenticate the bearer token, whatever its scopes. */
+export async function authRequest(request: Request, ctx: AppContext): Promise<AuthContext> {
+  const context = await authenticate(request, ctx.db, ctx.now().toISOString());
+  ctx.telemetry.actorTokenId = context.tokenId;
+  ctx.telemetry.authType = "bearer";
+  return context;
+}
+
 /** Authenticate the bearer token and require one scope. */
 export async function requireAuth(
   request: Request,
   ctx: AppContext,
   scope: string,
 ): Promise<AuthContext> {
-  const context = await authenticate(request, ctx.db, ctx.now().toISOString());
-  ctx.telemetry.actorTokenId = context.tokenId;
-  ctx.telemetry.authType = "bearer";
+  const context = await authRequest(request, ctx);
   ctx.telemetry.scope = scope;
   requireScope(context, scope);
   return context;

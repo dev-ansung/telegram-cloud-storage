@@ -1,6 +1,7 @@
 import { AddBotDialog } from "@/components/AddBotDialog";
 import { EditBotDialog } from "@/components/EditBotDialog";
 import { LoadBalancingChart } from "@/components/LoadBalancingChart";
+import { TokensCard } from "@/components/TokensCard";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -168,6 +169,8 @@ export function SettingsTab({
           </p>
         </CardContent>
       </Card>
+
+      <TokensCard token={token} />
 
       <Card>
         <CardHeader>

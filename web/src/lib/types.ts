@@ -133,3 +133,18 @@ export interface TelemetrySummary {
   duration_ms_total: number;
   duration_ms_max: number;
 }
+
+export interface ApiTokenInfo {
+  id: string;
+  name: string;
+  scopes: string[];
+  created_at: string;
+  last_used_at: string | null;
+  expires_at: string | null;
+}
+
+export interface Me {
+  id: string;
+  name: string;
+  scopes: string[];
+}
