@@ -1,41 +1,51 @@
 # ![Telegram Cloud Storage — self-hosted file storage with Telegram as the only backend, chunks striped across bots in one private channel](docs/banner.png)
 
-- **10 GiB max file size** by default (configurable), split into
-  16 MiB chunks striped across your bots; clients can upload
-  one part per bot in parallel.
-  Resumable; downloads stream with HTTP `Range`, so video seeking
-  works.
-- **A bot can die.** Mid-upload its chunks move to the remaining
-  bots; later, a sibling bot in the same channel forwards the dead
-  bot's chunk messages to read them, if it's still a channel
-  admin (§9.4).
-- **Deduplication.** A chunk already stored is reused, not re-sent
-  — server-side, so clients still upload every byte (§8.7).
-- **Cloudflare free tier: untested.** Hashing and streaming 16 MiB
-  chunks may hit free-plan CPU/subrequest limits.
-- **Bot API only** — no MTProto, no Telegram user sessions.
-  Scoped tokens, signed links, REST, MCP, local telemetry.
-  No phone-home.
+**Turn Telegram into your own cloud storage.**
 
-**Status:** implemented and running a real deployment, but not
-production-hardened — no load testing, alerting, or runbooks
-([TECHNICAL.md](./TECHNICAL.md) §18.4). MIT licensed.
+A lightweight, self-hosted file storage service powered by Telegram
+and Cloudflare Workers. Upload large files, stream video, share
+expiring download links, and give AI agents scoped access to your
+storage — without a dedicated storage server or VPS.
+Built for personal storage and developer workflows. Bot API only:
+no MTProto, no Telegram user sessions.
 
-> **Single-tenant. There is no per-user ownership yet.** Scopes are
-> the only boundary: any token with `files:read` sees every active
-> file, `files:delete` deletes anyone's file, and upload sessions
-> are not tied to their creator. Only hand tokens to people and
-> agents you trust with the whole instance. Details:
-> TECHNICAL.md §12.
+## Features
 
-Every file's chunk map is inspectable — which bot holds each chunk,
-its hash, message id, and whether another file shares it:
+- **Large files** — up to 10 GiB by default, automatic 16 MiB
+  chunking, resumable transfers.
+- **Parallel transfers** — chunks striped across your bot pool,
+  one part in flight per bot. Add bots, add parallelism.
+- **Failover and cross-bot recovery** — a dead bot's unlanded
+  chunks move mid-upload; later, a sibling bot in the same channel
+  forwards its chunk messages to read them.
+- **Deduplication** — a chunk already stored is reused, not
+  re-sent (server-side; clients still upload every byte).
+- **Media streaming** — HTTP `Range` fetches only the chunks it
+  touches, so video playback and seeking work.
+- **REST + MCP** — scoped API tokens, expiring signed links, and
+  an MCP server for Claude Code, Codex, and other agents.
+- **Dashboard** — browse files, manage bots and tokens, inspect
+  every file's chunk map, watch local telemetry. No external
+  telemetry.
+- **Serverless** — Cloudflare Worker + D1. Your bots, your channel,
+  your infrastructure.
+
+## Screenshots
+
+Every chunk is inspectable — which bot holds it, its hash, message
+id, and whether another file shares it:
 
 <img src="docs/screenshots/file-details.png" width="620" alt="Admin file details: 11 chunks striped across four bots, with hashes and two shared chunks">
 
-Telegram is not object storage: Bot API limits, channel permissions,
-and the bots/channel continuing to exist bound this design. Each chunk
-exists once — keep independent backups of irreplaceable data.
+![The files page: open, download, copy a signed link, or delete](docs/screenshots/files.png)
+
+## How it works
+
+Files split into 16 MiB chunks, striped across a pool of Telegram
+bots into one private channel. The Worker coordinates auth,
+placement, dedup, and streaming; D1 holds only metadata and chunk
+maps. Downloads reassemble chunks on the fly, SHA-256 verified.
+Clients see one storage API however many bots are behind it.
 
 ## Quick start
 
@@ -123,18 +133,13 @@ mis-permissioned bot fails on first use, not here.
 
 Then open `https://storage.example.com/` and drop a file.
 
-## Using it
+## Usage
 
 `/` is the simple files page — any valid token, phone-friendly.
 `/dashboard` is admin only (full 12-scope token; `/admin` redirects
 there). Both are unauthenticated HTML; the token you paste stays in
 that origin's localStorage and is sent only as a Bearer token to
 same-origin `/api/*`.
-
-![The files page: open, download, copy a signed link, or delete](docs/screenshots/files.png)
-
-Bots, tokens, load-balancing priority, telemetry, and the chunk
-map above live in the dashboard.
 
 ### API in five steps
 
@@ -157,8 +162,7 @@ TECHNICAL.md §11.
    mint a signed link with `POST /api/files/{id}/download-url`
    (`files:download`).
 
-Zero-byte files are rejected; default max size is 10 GiB. Playable
-types are served inline; `?download=1` on a signed link forces
+Zero-byte files are rejected. Playable types are served inline; `?download=1` on a signed link forces
 attachment. Deleting hides a file immediately (`202`); Telegram
 message removal is an asynchronous, best-effort cleanup job.
 
@@ -189,14 +193,10 @@ ownership, so `files:delete` means *any* file.
 
 ### Telemetry
 
-Local operational/audit events only: HTTP requests, Telegram
-attempts, app-context DB calls, cron. No bodies, query strings,
-headers, parameter values, filenames, chat IDs, or secrets are
-recorded as fields (§17 states the exact shape). Today and
-yesterday (UTC) stay in D1; older days are cron-archived to an
-encrypted regular file in Telegram and decrypted on demand in the
-dashboard. Deleting an archive file or losing the master key loses
-that day's logs.
+Local operational/audit events only — HTTP, Telegram, DB, cron; no
+bodies, headers, filenames, chat IDs, or secrets (§17). Two UTC days
+in D1; older days are cron-archived to Telegram and read back in the
+dashboard. Deleting an archive or losing the master key loses that day.
 
 ## Configuration
 
@@ -208,6 +208,34 @@ uploads), `MAX_FILE_SIZE` (10 GiB), `UPLOAD_TTL_SECONDS` (3600),
 `CLEANUP_BATCH_SIZE` (25 jobs per cron run). Caps and meanings:
 §16. A `*/5 * * * *` cron runs cleanup, reclaims expired uploads,
 and archives telemetry.
+
+## Project status & limitations
+
+Implemented and running a real deployment, but not
+production-hardened — no load testing, alerting, runbooks, or
+tested backup/restore ([TECHNICAL.md](./TECHNICAL.md) §18.4). MCP
+has not been verified with a second real client or mid-call
+disconnects. Cloudflare free tier is untested: hashing and
+streaming 16 MiB chunks may hit free-plan CPU/subrequest limits.
+
+- **Single-tenant. There is no per-user ownership yet.** Scopes are
+  the only boundary: any token with `files:read` sees every active
+  file, `files:delete` deletes anyone's file, and upload sessions
+  are not tied to their creator. Only hand tokens to people and
+  agents you trust with the whole instance (TECHNICAL.md §12).
+- **No replication.** Telegram is not object storage; each chunk is
+  one Telegram message. If every bot dies, the channel is deleted,
+  or D1 is lost, the data is gone. Keep independent backups of
+  irreplaceable data.
+- **Telegram limits apply** — file size, rate limits, permissions,
+  availability. Rate limiting is retried, then surfaced; it never
+  triggers failover.
+- **Orphans are possible.** A Telegram send whose outcome is
+  ambiguous (timeout after acceptance) is not reconciled; the
+  message can stay in the channel unreferenced. This is accepted,
+  not planned work (§10.3).
+- **No key rotation.** One master key (version `1`), one signing
+  secret; changing either is a manual, breaking operation (§13).
 
 ## Development
 
@@ -222,27 +250,8 @@ npm run check           # Biome lint + typecheck + web freshness + tests
 
 Page changes: edit `web/`, run `npm run build:web`, and commit the
 regenerated `src/http/admin-html.ts` / `root-html.ts` with it —
-`check` fails if either is stale. CI runs `npm run check` on Node
-24 for pushes and PRs to `main`. Tests use a mock Telegram API and
-SQLite fake D1; they are not a live end-to-end suite (§18).
-
-## Limitations
-
-- **No ownership, no replication.** See the box up top; each chunk
-  is one Telegram message. If every bot dies, the channel is
-  deleted, or D1 is lost, the data is gone.
-- **Telegram limits apply** — file size, rate limits, permissions,
-  availability. Rate limiting is retried, then surfaced; it never
-  triggers failover.
-- **Orphans are possible.** A Telegram send whose outcome is
-  ambiguous (timeout after acceptance) is not reconciled; the
-  message can stay in the channel unreferenced. This is accepted,
-  not planned work (§10.3).
-- **No key rotation.** One master key (version `1`), one signing
-  secret; changing either is a manual, breaking operation (§13).
-- **Not production-hardened.** No load test, alerting, runbooks, or
-  tested backup/restore; MCP has not been verified with a second
-  real client or mid-call disconnects (§18.4).
+`check` fails if either is stale. Tests use a mock Telegram API and
+SQLite fake D1, not a live end-to-end suite (§18).
 
 ## Documentation
 
