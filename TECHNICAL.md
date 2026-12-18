@@ -86,8 +86,9 @@ reference.
 -   Media conversion, image galleries, previews, or indexing.
     (A web administration UI was originally a non-goal here; the
     operator overrode that on 2026-12-11 and the Worker now serves the
-    admin dashboard at GET / and GET /admin, built on the management
-    APIs with a token entered in the page — see README.md.)
+    simple page at GET / and the admin dashboard at GET /dashboard
+    (GET /admin redirects there), built on the management APIs with a
+    token entered in the page — see README.md.)
 -   Anonymous public file access.
 -   Sending file bytes through MCP tool arguments or results.
 -   Claiming Telegram provides durability, availability, access
@@ -169,6 +170,7 @@ Cron Trigger --> durable cleanup/reconciliation service
   `src/http/transfer-routes.ts`       Signed transfer routes
   `src/http/file-routes.ts`           Upload/file/cleanup/stats routes
   `src/http/channel-routes.ts`        Channel/credential routes
+  `src/http/token-routes.ts`          Token management + /api/me
 
   `src/http/errors.ts`                Stable error mapping and response
                                       envelope
@@ -1111,9 +1113,20 @@ guessed message ID.
   `DELETE`          `/api/channels/{id}`                                      `channels:delete`     Disable
                                                                                                     destination
 
-  `GET`             `/`, `/admin`                                             Public HTML           Admin dashboard
-                                                                                                    (token entered
-                                                                                                    in page)
+  `GET`             `/api/me`                                          any valid token      Calling token name + scopes
+
+  `GET`             `/api/tokens`                                      full admin           List API tokens
+
+  `POST`            `/api/tokens`                                      full admin           Create token (preset/scopes)
+
+  `DELETE`          `/api/tokens/{id}`                                 full admin           Revoke token
+
+  `GET`             `/`                                                Public HTML          Simple upload/download page
+                                                                                            (token entered in page)
+
+  `GET`             `/dashboard`                                       Public HTML          Admin dashboard
+
+  `GET`             `/admin`                                           —                    302 to /dashboard
 
   `POST`            `/mcp`                                                    scoped bearer     MCP Streamable HTTP
                                                                                                     (§15)
@@ -1210,6 +1223,24 @@ that silently changes the bot identity.
 -   Support expiration, revocation, scopes, and last-used metadata.
 -   Never store the raw token in D1 or logs.
 -   Use separate tokens for agents, clients, and administrators.
+
+Token management is implemented, with no `tokens:write` scope:
+`GET`/`POST /api/tokens` and `DELETE /api/tokens/{id}` require the
+full 12-scope set, so existing admin tokens keep working and a
+limited token can never escalate. Creation takes a preset — Admin
+(all 12), Files (uploads + `files:read`/`download`/`delete`), Upload
+& download (the same minus `files:delete`), Read only
+(`files:read`/`download`) — or an explicit scope list, an optional
+expiry, and an optional user-chosen value for a memorable password
+(printable, no spaces or quotes; a duplicate is a clean `409`).
+Plaintext is returned exactly once and never appears in listings or
+telemetry. Revocation refuses the last remaining live admin token
+and the token making the request, so the only way back is never
+hand-written SQL. The first token is still inserted directly into
+D1 (README); everything after that is Settings → Tokens.
+`GET /api/me` returns any valid token's name and scopes, which is how
+the simple page at `/` adapts: Delete only exists with
+`files:delete`, and it never calls `/api/channels` or `/api/stats`.
 
 ### 12.2 Scopes
 

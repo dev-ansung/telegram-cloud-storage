@@ -1,9 +1,7 @@
-import { api } from "@/lib/api";
-import { cleanToken } from "@/lib/tokens";
+import { api, connectFailure } from "@/lib/api";
+import { TOKEN_KEY, cleanToken } from "@/lib/tokens";
 import type { Channel, ChannelHealth, FileInfo, HealthMap, Stats } from "@/lib/types";
 import { useCallback, useEffect, useRef, useState } from "react";
-
-export const TOKEN_KEY = "tcs_admin_token";
 
 export interface Dashboard {
   token: string;
@@ -186,21 +184,17 @@ export function useDashboard(): Dashboard {
       try {
         await api<Stats>(cleaned, "/api/stats");
       } catch (e) {
-        const msg = errorText(e);
-        if (msg.includes("401") || msg.includes("403")) {
-          tokenRef.current = "";
-          setToken("");
+        const failure = connectFailure(e);
+        tokenRef.current = "";
+        setToken("");
+        if (failure.forget) {
           try {
             localStorage.removeItem(TOKEN_KEY);
           } catch {
             // Storage may be unavailable; the token is simply not saved.
           }
-          setConnError("Token rejected by the server (401/403). Check the token and try again.");
-          setConnected(false);
-          setConnNote("Not connected.");
-          return;
         }
-        setConnError(`Network error reaching this Worker: ${msg}`);
+        setConnError(failure.message);
         setConnected(false);
         setConnNote("Not connected.");
         return;

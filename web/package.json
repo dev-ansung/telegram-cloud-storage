@@ -8,7 +8,9 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "build:admin": "npm run build && node scripts/build-admin-html.mjs",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:root": "tsc -b && vite build --mode root && node scripts/build-admin-html.mjs ../src/http/root-html.ts dist-root/root.html ROOT_HTML",
+    "vite:root": "vite build --mode root"
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",

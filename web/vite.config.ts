@@ -3,9 +3,12 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { viteSingleFile } from "vite-plugin-singlefile";
 
-// Single-file build: the Worker serves one self-contained HTML file, so
-// all JS and CSS must be inlined into dist/index.html.
-export default defineConfig({
+// Two single-file builds, because the Worker serves self-contained HTML:
+// the dashboard (index.html -> dist/) and the simple root page
+// (root.html -> dist-root/, `vite build --mode root`). Separate builds,
+// not one SPA switching on pathname, so opening / on a phone never
+// downloads the charts, telemetry, or admin tabs.
+export default defineConfig(({ mode }) => ({
   plugins: [react(), tailwindcss(), viteSingleFile()],
   resolve: {
     alias: { "@": new URL("./src", import.meta.url).pathname },
@@ -16,5 +19,6 @@ export default defineConfig({
     chunkSizeWarningLimit: 1000,
     // The Worker script size limit matters — keep this small; see README.
     reportCompressedSize: true,
+    ...(mode === "root" ? { outDir: "dist-root", rollupOptions: { input: "root.html" } } : {}),
   },
-});
+}));

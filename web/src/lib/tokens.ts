@@ -1,3 +1,23 @@
+/** One saved token per device, shared by the root page and the dashboard. */
+export const TOKEN_KEY = "tcs_admin_token";
+
+export function savedToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function saveToken(value: string): void {
+  try {
+    if (value) localStorage.setItem(TOKEN_KEY, value);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // Storage may be unavailable; the session still works.
+  }
+}
+
 // Token paste robustness: pastes from chat can carry smart punctuation,
 // fullwidth characters, zero-width marks, line wraps, quotes, or a
 // "Bearer " prefix, and fetch rejects non-Latin-1 header values.

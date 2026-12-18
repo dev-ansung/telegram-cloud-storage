@@ -57,12 +57,12 @@ async function call(
   return { status: response.status, json, text, headers: response.headers };
 }
 
-describe("admin dashboard (GET / and /admin)", () => {
-  it("serves the same React app at / and /admin, with all seven tabs", async () => {
+describe("admin dashboard (GET /dashboard)", () => {
+  it("serves the React app at /dashboard, with all seven tabs", async () => {
     const env = await makeTestEnv(16);
     const routerEnv = routerEnvFor(env);
     const factory: Factory = (token: string) => env.mock.clientFor(token);
-    for (const path of ["/", "/admin"]) {
+    for (const path of ["/dashboard"]) {
       const res = await call(routerEnv, factory, "GET", path);
       expect(res.status).toBe(200);
       expect(res.headers.get("Content-Type")).toContain("text/html");

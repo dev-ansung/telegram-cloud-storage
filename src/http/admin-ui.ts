@@ -1,21 +1,31 @@
-// Worker-served admin UI (GET / and GET /admin).
+// Worker-served pages: the simple root page (GET /) and the admin
+// dashboard (GET /dashboard; GET /admin redirects there).
 //
-// The dashboard is a React + shadcn/ui app built in web/ (Vite, single
-// file). Its built output is committed as admin-html.ts — regenerate it
-// with `npm run build:web` from the repo root after changing the
-// dashboard (see README.md "Admin dashboard"). The page is
-// unauthenticated HTML; the admin API token is entered in the page,
-// stored only in localStorage on this origin, and sent only as an
-// Authorization Bearer header to same-origin /api/* calls. No real
-// token, bot token, or channel ID is embedded here.
+// Both are React + shadcn/ui apps built in web/ (Vite, single file,
+// separate builds so / never downloads the admin tabs). Their built
+// output is committed as root-html.ts and admin-html.ts — regenerate
+// with `npm run build:web` from the repo root. The pages are
+// unauthenticated HTML; the API token is entered in the page, stored
+// only in localStorage on this origin (one key, shared by both pages),
+// and sent only as an Authorization Bearer token to same-origin /api/*
+// calls. No real token, bot token, or channel ID is embedded here.
 
 import { ADMIN_HTML } from "./admin-html";
+import { ROOT_HTML } from "./root-html";
 
-export { ADMIN_HTML };
+export { ADMIN_HTML, ROOT_HTML };
 
-export function adminPageResponse(): Response {
-  return new Response(ADMIN_HTML, {
+function pageResponse(html: string): Response {
+  return new Response(html, {
     status: 200,
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
   });
+}
+
+export function adminPageResponse(): Response {
+  return pageResponse(ADMIN_HTML);
+}
+
+export function rootPageResponse(): Response {
+  return pageResponse(ROOT_HTML);
 }

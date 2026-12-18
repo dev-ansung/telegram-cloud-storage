@@ -66,3 +66,24 @@ export async function mintDownloadUrl(
     body: {},
   });
 }
+
+/** Why the stats probe failed. A limited token (403) stays saved: it is
+ *  valid on the root page, it just cannot open the dashboard. */
+export function connectFailure(e: unknown): { message: string; forget: boolean } {
+  if (e instanceof ApiError && e.status === 403) {
+    return {
+      message: "That token cannot open the dashboard. Use an admin token here.",
+      forget: false,
+    };
+  }
+  if (e instanceof ApiError && e.status === 401) {
+    return {
+      message: "Token rejected by the server. Check the token and try again.",
+      forget: true,
+    };
+  }
+  return {
+    message: `Network error reaching this Worker: ${e instanceof Error ? e.message : String(e)}`,
+    forget: false,
+  };
+}

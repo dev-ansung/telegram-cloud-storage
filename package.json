@@ -14,7 +14,7 @@
     "test:integration": "vitest run test/integration.test.ts test/router.test.ts",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "build:web": "npm --prefix web run build:admin",
+    "build:web": "npm --prefix web run build:admin && npm --prefix web run build:root",
     "check:web": "node scripts/check-web-fresh.mjs"
   },
   "devDependencies": {

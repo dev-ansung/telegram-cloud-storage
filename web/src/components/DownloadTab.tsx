@@ -30,6 +30,10 @@ interface DownloadTabProps {
   onRefresh: () => void;
   onNextPage: () => void;
   onFilesChanged: () => Promise<void>;
+  /** False when the token lacks files:delete — the button simply does not exist. */
+  canDelete?: boolean;
+  /** Root page: plain "Files" heading, no admin explanation. */
+  simple?: boolean;
 }
 
 export function DownloadTab({
@@ -40,6 +44,8 @@ export function DownloadTab({
   onRefresh,
   onNextPage,
   onFilesChanged,
+  canDelete = true,
+  simple = false,
 }: DownloadTabProps) {
   const [query, setQuery] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -133,13 +139,15 @@ export function DownloadTab({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Download</CardTitle>
+        <CardTitle>{simple ? "Files" : "Download"}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        <p className="text-sm text-muted-foreground">
-          Browse files, open a file in the browser, get a signed link, or delete a file (logical
-          delete immediately; Telegram cleanup runs as a background job).
-        </p>
+        {simple ? null : (
+          <p className="text-sm text-muted-foreground">
+            Browse files, open a file in the browser, get a signed link, or delete a file (logical
+            delete immediately; Telegram cleanup runs as a background job).
+          </p>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <Button onClick={onRefresh}>Refresh files</Button>
           <Input
@@ -248,14 +256,16 @@ export function DownloadTab({
                               </>
                             )}
                           </Button>
-                          <Button
-                            size="sm"
-                            variant="destructive"
-                            onClick={() => deleteFile(f)}
-                            disabled={busyId === f.file_id}
-                          >
-                            Delete
-                          </Button>
+                          {canDelete ? (
+                            <Button
+                              size="sm"
+                              variant="destructive"
+                              onClick={() => deleteFile(f)}
+                              disabled={busyId === f.file_id}
+                            >
+                              Delete
+                            </Button>
+                          ) : null}
                         </div>
                       </TableCell>
                     </TableRow>

@@ -3,7 +3,7 @@
 // require a signed capability. Domain handlers live in transfer-routes,
 // file-routes, channel-routes, telemetry/routes, and mcp/server; they
 // validate, authenticate, and call services. The admin dashboard is
-// Worker-served at GET / and GET /admin (src/http/admin-ui.ts).
+// Worker-served at GET /dashboard, the simple page at GET / (admin-ui.ts).
 //
 // Routing is a table, not a dispatch chain: each entry declares its
 // methods and path pattern (literals or `:param` segments), and the
@@ -20,7 +20,7 @@ import {
   telemetryEventsRoute,
   telemetrySummaryRoute,
 } from "../telemetry/routes";
-import { adminPageResponse } from "./admin-ui";
+import { adminPageResponse, rootPageResponse } from "./admin-ui";
 import {
   createChannelRoute,
   disableChannelRoute,
@@ -189,9 +189,17 @@ async function publicRoute(
     ctx.telemetry.routeName = "GET /healthz";
     return jsonResponse({ ok: true });
   }
-  if (method === "GET" && (url.pathname === "/" || url.pathname === "/admin")) {
-    ctx.telemetry.routeName = `GET ${url.pathname}`;
+  if (method === "GET" && url.pathname === "/") {
+    ctx.telemetry.routeName = "GET /";
+    return rootPageResponse();
+  }
+  if (method === "GET" && url.pathname === "/dashboard") {
+    ctx.telemetry.routeName = "GET /dashboard";
     return adminPageResponse();
+  }
+  if (method === "GET" && url.pathname === "/admin") {
+    ctx.telemetry.routeName = "GET /admin";
+    return new Response(null, { status: 302, headers: { Location: "/dashboard" } });
   }
   if (url.pathname === "/mcp") {
     return handleMcpRequest(request, ctx, requestId);

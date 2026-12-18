@@ -166,12 +166,16 @@ npx wrangler d1 execute telegram-cloud-storage --remote --command \
  strftime('%Y-%m-%dT%H:%M:%SZ','now'));"
 ```
 
-Scope list and token rules: TECHNICAL.md §12.
+That SQL is only for the first token. After that, use **Settings →
+Tokens** in the dashboard: create one token per client or device
+from a preset (Admin, Files, Upload & download, Read only), or set
+your own memorable value, and revoke tokens there. Scope list and
+token rules: TECHNICAL.md §12.
 
 ### 4. Register your bots
 
-Open your deployment root (`https://storage.example.com/`) — that is
-the admin dashboard. Paste your API token to connect, go to
+Open `https://storage.example.com/dashboard`. Paste your API token
+to connect, go to
 **Settings**, and use **Add bot** once per bot: paste the bot token
 and the channel `chat_id`, leave the name blank to default to the
 bot's username. The Worker verifies the token and channel access
@@ -182,16 +186,25 @@ Telegram `getMe` is the health signal; bots have no presence).
 
 ### 5. Upload your first file
 
-Use the dashboard **Upload** tab (drop a file; it chunks and
-stripes automatically), or the API — see the summary below. Then
-check the **Download** tab: **Open** plays/views playable files in
+Open your deployment root (`https://storage.example.com/`) and drop
+a file — it chunks and stripes automatically — or use the API, see
+the summary below. In the file list: **Open** plays/views playable files in
 the browser, **Download** saves the file, **Copy signed link**
 gives a short-lived shareable URL.
 
+## Pages
+
+`GET /` is the simple page: sign in with a password or token, drop a
+file, see your files. Any valid token works, and the page adapts to
+its scopes — Delete only exists when the token has `files:delete`.
+It is a separate, much smaller build than the dashboard, so opening
+it on a phone never downloads the admin tabs. Both pages share one
+saved token per device.
+
 ## Dashboard
 
-The Worker serves the dashboard at `GET /` and `GET /admin` (same
-page), a React + shadcn/ui app built to one self-contained HTML
+The Worker serves the dashboard at `GET /dashboard` (`GET /admin`
+redirects there), a React + shadcn/ui app built to one self-contained HTML
 file; every number comes live from the API. The page is
 unauthenticated HTML — you paste an API token into it, it stays in
 your browser's localStorage on that origin, is sent only as a
@@ -206,7 +219,7 @@ Disconnect or on a 401. No token is embedded in the page.
 | Download | File list with search/sort, Open / Download / Copy signed link / Delete |
 | API | The REST contract, in-page |
 | MCP | Connect an MCP client: endpoint, commands, tool inventory |
-| Settings | Bot pool (Add bot / Edit bot / Refresh health), load-balancing pie with inline priority editing, cleanup-job lookup |
+| Settings | Bot pool (Add bot / Edit bot / Refresh health), API tokens (create from presets, revoke), load-balancing pie with inline priority editing, cleanup-job lookup |
 
 Priority is edited inline in the load-balancing legend in Settings;
 the pie updates as you type and saves on blur/Enter. New bots
@@ -248,6 +261,10 @@ Other endpoints:
 | `DELETE` | `/api/files/{id}` | Logical delete + cleanup job |
 | `GET` | `/api/cleanup-jobs/{id}` | Cleanup status |
 | `GET` | `/api/stats` | File/bot/cleanup statistics |
+| `GET` | `/api/me` | The calling token's name and scopes |
+| `GET` | `/api/tokens` | List API tokens (full admin only) |
+| `POST` | `/api/tokens` | Create a token: `preset` or `scopes`, optional own `value`; plaintext once |
+| `DELETE` | `/api/tokens/{id}` | Revoke a token (full admin only) |
 | `GET` | `/api/telemetry/events?day=YYYY-MM-DD` | Telemetry events for one day (`stats:read`) |
 | `GET` | `/api/telemetry/summary?day=YYYY-MM-DD` | Telemetry summary for one day (`stats:read`) |
 | `GET` | `/api/telemetry/archives` | Telemetry archive index (`stats:read`) |
@@ -359,9 +376,10 @@ npm test                 # Vitest suite (mock Telegram + SQLite fake D1)
 npm run check            # the gate: Biome lint + typecheck + web freshness + tests
 ```
 
-- **Dashboard changes:** edit `web/`, then `npm run build:web`
-  regenerates the committed `src/http/admin-html.ts`. `npm run
-  check` fails if that file is stale, so commit both together.
+- **Page changes:** edit `web/`, then `npm run build:web`
+  regenerates the committed `src/http/admin-html.ts` and
+  `src/http/root-html.ts`. `npm run check` fails if either is stale,
+  so commit them together.
 - **Conventions:** Biome 1.9.4 lint/format; strict TypeScript
   (incl. `noUncheckedIndexedAccess`, `verbatimModuleSyntax`);
   2-space indent, double quotes, line width 100. CI runs

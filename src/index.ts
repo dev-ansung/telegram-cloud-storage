@@ -1,7 +1,7 @@
 // Worker entry point and request dispatch (TECHNICAL.md §3).
 // REST handlers and the MCP transport (Phase 3) call the same application
-// services. The admin dashboard is served from the Worker at GET / and
-// GET /admin and is built on the management APIs.
+// services. The simple page is at GET / and the admin dashboard at
+// GET /dashboard, both built on the management APIs.
 
 import { type Env, buildContext } from "./context";
 import { handleRequest } from "./http/router";

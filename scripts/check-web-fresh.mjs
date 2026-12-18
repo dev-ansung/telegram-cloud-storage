@@ -1,7 +1,8 @@
-// Fail `npm run check` when the committed dashboard HTML is stale.
-// Rebuilds the web app, regenerates admin-html.ts to a temp file, and
-// compares it byte-for-byte with the committed src/http/admin-html.ts.
-// Run `npm run build:web` from the repo root to refresh the committed file.
+// Fail `npm run check` when a committed page HTML is stale.
+// Rebuilds both web apps (dashboard and root page), regenerates each
+// embedded HTML module to a temp file, and compares byte-for-byte with
+// the committed src/http/*-html.ts. Run `npm run build:web` from the
+// repo root to refresh the committed files.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,21 +10,37 @@ import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 const webDir = join(root, "web");
-const committed = join(root, "src", "http", "admin-html.ts");
-const candidate = join(tmpdir(), `admin-html-${process.pid}.ts`);
 
-execFileSync("npm", ["--prefix", webDir, "run", "build"], { stdio: "inherit" });
-execFileSync("node", [join(webDir, "scripts", "build-admin-html.mjs"), candidate], {
-  stdio: "inherit",
-});
+const pages = [
+  {
+    name: "dashboard",
+    build: ["--prefix", webDir, "run", "build"],
+    committed: join(root, "src", "http", "admin-html.ts"),
+    html: join(webDir, "dist", "index.html"),
+    exportName: "ADMIN_HTML",
+  },
+  {
+    name: "root page",
+    build: ["--prefix", webDir, "run", "vite:root"],
+    committed: join(root, "src", "http", "root-html.ts"),
+    html: join(webDir, "dist-root", "root.html"),
+    exportName: "ROOT_HTML",
+  },
+];
 
-const a = readFileSync(committed, "utf8");
-const b = readFileSync(candidate, "utf8");
-if (a !== b) {
-  console.error(
-    "STALE: src/http/admin-html.ts does not match the web/ source. " +
-      "Run `npm run build:web` from the repo root and commit the result.",
+for (const page of pages) {
+  execFileSync("npm", page.build, { stdio: "inherit" });
+  const candidate = join(tmpdir(), `${page.exportName.toLowerCase()}-${process.pid}.ts`);
+  execFileSync(
+    "node",
+    [join(webDir, "scripts", "build-admin-html.mjs"), candidate, page.html, page.exportName],
+    { stdio: "inherit" },
   );
-  process.exit(1);
+  if (readFileSync(page.committed, "utf8") !== readFileSync(candidate, "utf8")) {
+    console.error(
+      `STALE: ${page.committed} does not match the web/ source. Run npm run build:web and commit.`,
+    );
+    process.exit(1);
+  }
+  console.log(`web ${page.name} is fresh: ${page.committed} matches web/ source.`);
 }
-console.log("web dashboard is fresh: src/http/admin-html.ts matches web/ source.");

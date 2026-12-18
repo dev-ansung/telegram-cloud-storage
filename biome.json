@@ -7,11 +7,13 @@
       ".wrangler/**",
       "coverage/**",
       "web/dist/**",
+      "web/dist-root/**",
       "web/node_modules/**",
       "web/tsconfig.json",
       "web/tsconfig.app.json",
       "web/tsconfig.node.json",
-      "src/http/admin-html.ts"
+      "src/http/admin-html.ts",
+      "src/http/root-html.ts"
     ]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },

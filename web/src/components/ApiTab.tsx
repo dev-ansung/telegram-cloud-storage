@@ -10,7 +10,16 @@ import {
 
 const ROWS: Array<[string, string, string]> = [
   ["GET", "/healthz", "Health check, no auth"],
-  ["GET", "/ , /admin", "This dashboard (HTML, no auth)"],
+  ["GET", "/", "Simple upload/download page (HTML, no auth)"],
+  ["GET", "/dashboard", "This dashboard (HTML, no auth); /admin redirects here"],
+  ["GET", "/api/me", "The calling token's name and scopes (any valid token)"],
+  ["GET", "/api/tokens", "List API tokens, never hashes (full admin only)"],
+  [
+    "POST",
+    "/api/tokens",
+    "Create a token from a preset or scopes; plaintext once (full admin only)",
+  ],
+  ["DELETE", "/api/tokens/:id", "Revoke a token (full admin only)"],
   [
     "POST",
     "/api/uploads",
