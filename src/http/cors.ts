@@ -29,6 +29,12 @@ export function withCors(response: Response): Response {
   for (const [name, value] of Object.entries(CORS_HEADERS)) {
     headers.set(name, value);
   }
+  // Every response, pages and errors included: no MIME sniffing, and
+  // no Referer that could carry a signed transfer URL off-origin.
+  // File responses set these themselves too (download-service.ts),
+  // along with a sandbox CSP for scriptable types.
+  if (!headers.has("X-Content-Type-Options")) headers.set("X-Content-Type-Options", "nosniff");
+  if (!headers.has("Referrer-Policy")) headers.set("Referrer-Policy", "no-referrer");
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,

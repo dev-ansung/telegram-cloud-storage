@@ -94,10 +94,43 @@ function scopesFromBody(body: Record<string, unknown>): Scope[] {
 }
 
 /**
+ * Values people actually pick. Deliberately a short list, not a
+ * password-strength engine: the generated token is the strong path,
+ * a chosen value only has to not be trivially guessable.
+ */
+const COMMON_VALUES = new Set([
+  "password123",
+  "password1234",
+  "password12345",
+  "123456789012",
+  "1234567890123",
+  "qwertyuiop12",
+  "qwerty123456",
+  "letmein12345",
+  "admin1234567",
+  "administrator",
+  "changeme1234",
+  "telegram1234",
+  "storage12345",
+  "iloveyou1234",
+  "welcome12345",
+  "secret123456",
+  "token1234567",
+  "abc123456789",
+  "111111111111",
+  "000000000000",
+]);
+
+/**
  * A user-chosen value must survive a Bearer header and the dashboard's
  * paste cleanup unchanged: printable ASCII, no spaces or quotes.
+ * Memorable values stay allowed — a phone token you can type is the
+ * point — but this API is on the public internet, so there is a floor:
+ * 12 characters, 16 for a full-scope (admin) token, and nothing from
+ * the common list or one repeated character. Existing tokens are
+ * untouched; this only gates creation.
  */
-function chosenValueFromBody(body: Record<string, unknown>): string | undefined {
+function chosenValueFromBody(body: Record<string, unknown>, scopes: Scope[]): string | undefined {
   if (body.value === undefined || body.value === null || body.value === "") return undefined;
   if (typeof body.value !== "string") throw badRequest("value must be a string");
   const value = body.value;
@@ -105,7 +138,16 @@ function chosenValueFromBody(body: Record<string, unknown>): string | undefined 
     value.length > 256 ||
     ![...value].every((ch) => ch > " " && ch <= "~" && !"\"'`".includes(ch))
   ) {
-    throw badRequest("value must be 1-256 printable characters with no spaces or quotes");
+    throw badRequest("value must be at most 256 printable characters with no spaces or quotes");
+  }
+  const minimum = isFullScope(scopes) ? 16 : 12;
+  if (value.length < minimum) {
+    throw badRequest(
+      `a chosen token value must be at least ${minimum} characters${minimum === 16 ? " for a full admin token" : ""} — or leave it blank for a random one`,
+    );
+  }
+  if (COMMON_VALUES.has(value.toLowerCase()) || new Set(value).size === 1) {
+    throw badRequest("that token value is too easy to guess — pick a less common one");
   }
   return value;
 }
@@ -155,7 +197,7 @@ export async function createTokenRoute({ request, ctx }: HandlerArgs): Promise<R
   const body = await readJsonBody(request);
   const name = typeof body.name === "string" ? body.name.trim() : "";
   const scopes = scopesFromBody(body);
-  const value = chosenValueFromBody(body);
+  const value = chosenValueFromBody(body, scopes);
   if (value !== undefined && (await tokenHashExists(ctx.db, await hashApiToken(value)))) {
     throw conflict("That token value is already in use", "token_exists");
   }

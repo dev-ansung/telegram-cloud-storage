@@ -177,7 +177,7 @@ async function publicRoute(
 ): Promise<Response | null> {
   const method = request.method;
   if (method === "OPTIONS") {
-    ctx.telemetry.routeName = `OPTIONS /${parts[0] ?? ""}`;
+    ctx.telemetry.routeName = "OPTIONS preflight";
     if (
       parts[0] === "api" ||
       parts[0] === "transfer" ||

@@ -128,9 +128,18 @@ export async function importMasterKey(encoded: string | undefined): Promise<Cryp
   return (await importMasterKeyMaterial(encoded)).key;
 }
 
+/** Floor, not a target: setup generates 48 random bytes (64 base64
+ *  characters). Anything shorter than this was typed by hand. */
+export const MIN_SIGNING_SECRET_LENGTH = 32;
+
 export function requireSigningSecret(secret: string | undefined): string {
   if (!secret) {
     throw new Error("Invalid configuration: SIGNING_SECRET is required");
+  }
+  if (secret.length < MIN_SIGNING_SECRET_LENGTH) {
+    throw new Error(
+      `Invalid configuration: SIGNING_SECRET must be at least ${MIN_SIGNING_SECRET_LENGTH} characters (generate one: openssl rand -base64 48)`,
+    );
   }
   return secret;
 }

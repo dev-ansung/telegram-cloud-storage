@@ -180,17 +180,19 @@ function failureKind(error: unknown): string {
 
 async function attemptUpload(
   ctx: AppContext,
-  session: UploadSessionRow,
-  partNumber: number,
   bytes: Uint8Array,
   channelId: string,
 ): Promise<Omit<UploadedPart, "reassigned">> {
   const { channel, credential, client } = await buildChannelClient(ctx, channelId);
+  // Opaque document name: the channel listing must not reveal the
+  // file's name, its part count, or which chunks belong together.
+  // The chunk map in D1 is the only place that knows. (Chunks stored
+  // before this keep their old names; nothing reads the name back.)
   const uploaded = await uploadDocument(
     client,
     channel.chat_id,
     bytes,
-    `${session.filename}.part${partNumber}`,
+    `chunk_${crypto.randomUUID()}.bin`,
   );
   return { channel, credential, fileId: uploaded.fileId, messageId: uploaded.messageId };
 }
@@ -247,7 +249,7 @@ export async function uploadPartWithFailover(
   let transientRetries = 0;
   for (;;) {
     try {
-      const uploaded = await attemptUpload(ctx, session, partNumber, bytes, channelId);
+      const uploaded = await attemptUpload(ctx, bytes, channelId);
       return { ...uploaded, reassigned };
     } catch (error) {
       const next = await channelAfterFailure(

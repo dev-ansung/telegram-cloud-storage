@@ -168,6 +168,69 @@ Your pasted token lives in that origin's localStorage, so paste it
 again on the new hostname. Point API and MCP clients at the new
 origin too.
 
+**Then turn `workers.dev` off.** Adding a custom domain does not
+remove the `*.workers.dev` address — the same Worker keeps answering
+on both, so any Cloudflare Access, WAF, or rate-limit rule you put on
+your domain is bypassed by anyone using the old hostname. Set
+`"workers_dev": false` in the same config file and redeploy, then
+confirm the old address no longer answers.
+
+## Optional: Cloudflare Access
+
+The token is the gate; Access is a second one for the dashboard page
+if you want it. In Cloudflare Zero Trust, add a self-hosted
+application for `storage.example.com/dashboard` with your own email
+as the policy. Scope it to that path only: putting Access in front
+of `/api`, `/mcp`, or `/transfer` breaks API clients, agents, and
+signed links, which authenticate with tokens and cannot do a browser
+login. And it only means anything once `workers.dev` is off (above).
+
+## If something leaks
+
+- **A signed download link.** It works for anyone until it expires
+  (15 minutes by default) and there is no per-link revocation. If
+  waiting is not an option: delete the file, or rotate
+  `SIGNING_SECRET` — that invalidates **every** outstanding signed
+  upload and download link at once, and touches nothing else.
+- **An API token.** Revoke it in **Settings → Tokens** (or
+  `DELETE /api/tokens/{id}`). Revocation is immediate; the value can
+  never be reused. Then read the telemetry audit filter for that
+  token ID to see what it did. Signed links it already minted live
+  until their own expiry — rotate `SIGNING_SECRET` if that matters.
+- **The admin (root) token.** Mint a replacement first (the server
+  refuses to revoke the last admin or the token you are using), switch
+  to it, revoke the leaked one, rotate `SIGNING_SECRET`, and audit
+  telemetry for token, bot, and file changes. If you no longer hold
+  any admin token, mint one directly in D1 — see **Lost admin token**
+  below.
+- **A bot token.** Revoke it at BotFather first — that is the real
+  credential — then rotate the destination's credential in the
+  dashboard with the new token. Chunks recorded under the old
+  credential version read through sibling failover meanwhile
+  (TECHNICAL.md §4.3).
+- **The master key.** Assume every stored bot token is known: revoke
+  them all at BotFather, set a new `MASTER_ENCRYPTION_KEY`, and
+  re-enter the bot tokens. Telemetry archives under the old key are
+  gone. There is no rotation tool (TECHNICAL.md §13.1).
+
+## Backups
+
+D1 holds the only chunk maps, tokens, and bot credentials; Telegram
+holds the bytes. Back up both secrets offline, and export D1 on
+whatever schedule you can stand to lose:
+
+```bash
+npx wrangler d1 export telegram-cloud-storage --remote --output backup.sql
+# wizard install: add --config .setup/wrangler.json, and use its database name
+```
+
+Restore is a new D1 database loaded from that file
+(`npx wrangler d1 execute <new-db> --remote --file backup.sql`),
+pointed at by your config, with the **same** `MASTER_ENCRYPTION_KEY`
+— a different key cannot read the stored bot tokens. This is
+documented, not rehearsed (TECHNICAL.md §18.4): try it once on a
+throwaway database before you need it.
+
 ## Troubleshooting and recovery
 
 - **Setup was interrupted.** Rerun `npm run setup` to resume. Keep
@@ -213,6 +276,6 @@ origin too.
 - **Data loss.** Each chunk is one Telegram message, with no
   replication, and D1 holds the only chunk maps. If every bot dies,
   the channel is deleted, or D1 is lost, the data is gone. Keep
-  independent backups of irreplaceable data, and arrange your own
-  D1 backup — tested backup/restore is outside the current release
-  ([TECHNICAL.md](../TECHNICAL.md) §18.4).
+  independent backups of irreplaceable data, and export D1
+  regularly ([Backups](#backups)) — rehearsed backup/restore is
+  outside the current release ([TECHNICAL.md](../TECHNICAL.md) §18.4).

@@ -11,6 +11,10 @@ export interface BotChat {
   id: number;
   type: string;
   title?: string;
+  /** Present only on a public chat: a private channel has no username. */
+  username?: string;
+  /** Collectible extra usernames, also public-only. */
+  active_usernames?: string[];
 }
 
 export interface BotDocument {

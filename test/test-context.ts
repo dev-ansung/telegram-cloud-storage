@@ -47,7 +47,7 @@ export async function makeTestEnv(chunkSize = 16): Promise<TestEnv> {
       maxPartRetries: 3,
       cleanupBatchSize: 25,
     },
-    signingSecret: "test-signing-secret",
+    signingSecret: "test-signing-secret-0123456789abcdef",
     masterKey: master.key,
     masterKeyBytes: master.bytes,
     masterKeyVersion: "1",

@@ -196,8 +196,8 @@ CPU/subrequest limits.
   ownership transfer, and sign-up are outside the model. Dedup is global,
   so a `deduplicated: true` response reveals that identical chunk
   content already exists somewhere on the instance. Instance-wide
-  scopes stay instance-wide: `stats:read` sees aggregate counts and
-  hot telemetry, and bot management is not per-owner
+  scopes stay instance-wide: `stats:read` sees aggregate counts
+  (telemetry itself is admin-only), and bot management is not per-owner
   (TECHNICAL.md §12).
 - **Single-copy storage.** Each chunk is one Telegram message,
   with no replication. If every bot dies, the channel is deleted,

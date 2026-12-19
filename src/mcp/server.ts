@@ -72,7 +72,11 @@ function peekBody(parsed: unknown): BodyPeek {
   const peek: BodyPeek = { method: null, toolName: null, resourceId: null };
   const body = asRecord(parsed);
   if (!body) return peek;
-  if (typeof body.method === "string") peek.method = body.method;
+  // Protocol-shaped only: a caller-invented method string must not
+  // land in telemetry verbatim (events.ts truncates as a backstop).
+  if (typeof body.method === "string" && /^[A-Za-z0-9_./-]{1,64}$/.test(body.method)) {
+    peek.method = body.method;
+  }
   const params = asRecord(body.params);
   if (peek.method === "tools/call" && params && typeof params.name === "string") {
     peek.toolName = params.name;

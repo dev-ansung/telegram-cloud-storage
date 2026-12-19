@@ -18,6 +18,7 @@ import {
   updateChannelSettings,
 } from "../db/repositories";
 import { HttpError, badRequest, conflict, notFound } from "../http/errors";
+import type { BotChat } from "../telegram/types";
 import { validateChatId } from "./chat-id";
 import { decryptChannelCredential, encryptAndStoreCredential } from "./credentials";
 
@@ -55,6 +56,23 @@ export function toChannelInfo(
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
+}
+
+/**
+ * Refuse a public channel. `getChat` returns a username (or collectible
+ * active usernames) exactly when the chat is public, and a public
+ * channel lets anyone who finds it read every stored chunk. The setup
+ * wizard already refuses one; this is the same check for bots added or
+ * moved later through the dashboard, REST, or MCP. Existing destinations
+ * are not re-checked on unrelated edits — only create and chat changes.
+ */
+function requirePrivateChat(chat: BotChat): void {
+  const usernames = [...(chat.username ? [chat.username] : []), ...(chat.active_usernames ?? [])];
+  if (usernames.length > 0) {
+    throw badRequest(
+      `"${chat.title ?? chat.id}" (@${usernames[0]}) is a public channel: anyone can find it and read the stored file chunks. In Telegram: channel → Edit → Channel Type → Private, or use a new private channel.`,
+    );
+  }
 }
 
 export async function listChannels(ctx: AppContext): Promise<ChannelInfo[]> {
@@ -100,7 +118,7 @@ export async function createChannel(
   }
   const existing = await findChannelByName(ctx.db, name);
   if (existing) throw new HttpError(409, "conflict", "A channel with this name already exists");
-  await client.getChat(chatId);
+  requirePrivateChat(await client.getChat(chatId));
 
   const now = nowIso(ctx);
   let identity = await findBotIdentityByTelegramId(ctx.db, String(me.id));
@@ -205,7 +223,7 @@ async function resolveUpdateChatId(
       );
     }
     const { client } = await buildChannelClient(ctx, row.id);
-    await client.getChat(chatId);
+    requirePrivateChat(await client.getChat(chatId));
   }
   return chatId;
 }

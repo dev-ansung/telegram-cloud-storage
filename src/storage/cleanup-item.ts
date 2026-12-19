@@ -70,9 +70,13 @@ export async function processCleanupItem(
     item.storage_channel_id,
     item.telegram_message_id,
   );
-  if (retirement.kind === "referenced" || retirement.kind === "retired") {
-    return { status: "deleted", errorCode: null };
+  if (retirement.kind === "referenced") {
+    // Done, but nothing was deleted: another file or live upload still
+    // uses this chunk. Say so in the item's code instead of reporting
+    // a physical deletion that never happened.
+    return { status: "deleted", errorCode: "still_referenced" };
   }
+  if (retirement.kind === "retired") return { status: "deleted", errorCode: null };
   const outcome = await deleteTelegramMessage(ctx, item);
   if (outcome.status === "deleted" && retirement.physicalId) {
     await markPhysicalRetired(ctx.db, retirement.physicalId);

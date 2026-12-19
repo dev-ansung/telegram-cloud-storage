@@ -117,7 +117,12 @@ class TelemetryStatement {
     return this.#raw;
   }
 
-  recordBatch(durationMs: number, meta: StatementMeta, error?: unknown): void {
+  recordBatch(
+    durationMs: number,
+    meta: StatementMeta,
+    statementCount: number,
+    error?: unknown,
+  ): void {
     const { verb, table } = sqlVerbAndTable(this.sql);
     this.#buffer.record({
       category: "db",
@@ -130,6 +135,7 @@ class TelemetryStatement {
         table,
         fingerprint: sqlFingerprint(this.sql),
         param_count: this.#paramCount,
+        statement_count: statementCount,
         changes: meta.changes ?? null,
         rows_read: meta.rows_read ?? null,
         rows_written: meta.rows_written ?? null,
@@ -155,12 +161,19 @@ class TelemetryDb {
     const started = Date.now();
     try {
       const results = await this.#raw.batch(statements.map((s) => s.rawStatement));
-      const duration = Date.now() - started;
-      statements.forEach((stmt, i) => stmt.recordBatch(duration, results[i]?.meta ?? {}));
+      // One event per batch, not per statement: a batch is one D1 call
+      // of (almost always) one SQL shape, and per-statement rows made
+      // telemetry volume scale with chunk count for no extra signal.
+      const sum = (key: keyof StatementMeta) =>
+        results.reduce((n, r) => n + (r.meta?.[key] ?? 0), 0);
+      statements[0]?.recordBatch(
+        Date.now() - started,
+        { changes: sum("changes"), rows_read: sum("rows_read"), rows_written: sum("rows_written") },
+        statements.length,
+      );
       return results;
     } catch (error) {
-      const duration = Date.now() - started;
-      for (const stmt of statements) stmt.recordBatch(duration, {}, error);
+      statements[0]?.recordBatch(Date.now() - started, {}, statements.length, error);
       throw error;
     }
   }

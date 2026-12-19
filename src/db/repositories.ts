@@ -488,35 +488,6 @@ export async function insertFileChunks(db: D1Database, rows: FileChunkRow[]): Pr
 // Upload sessions, candidates, parts
 // ---------------------------------------------------------------------------
 
-export async function insertUploadSession(db: D1Database, row: UploadSessionRow): Promise<void> {
-  await run(
-    db,
-    `INSERT INTO upload_sessions
-       (id, idempotency_key, request_fingerprint, filename, mime_type, expected_size,
-        chunk_size, total_chunks, preferred_channel_id, active_channel_id, routing_version,
-        status, version, created_at, expires_at, completed_at, created_by_token_id, owner_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    row.id,
-    row.idempotency_key,
-    row.request_fingerprint,
-    row.filename,
-    row.mime_type,
-    row.expected_size,
-    row.chunk_size,
-    row.total_chunks,
-    row.preferred_channel_id,
-    row.active_channel_id,
-    row.routing_version,
-    row.status,
-    row.version,
-    row.created_at,
-    row.expires_at,
-    row.completed_at,
-    row.created_by_token_id ?? null,
-    row.owner_id,
-  );
-}
-
 export async function findUploadSession(
   db: D1Database,
   id: string,

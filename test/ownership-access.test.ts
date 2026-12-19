@@ -212,8 +212,8 @@ describe("MCP and telemetry", () => {
       ),
     ).toEqual(["telemetry-2026-12-10.jsonl.gz.enc"]);
 
-    // stats:read alone no longer decrypts the cold archive either: the
-    // bytes are a system file, and only root passes that check.
+    // Telemetry is root-only (issue #8): stats:read gets a 403 for the
+    // archive, as it does for events and summaries.
     const stats = await makeToken(h, h.admin, {
       name: "alice-stats",
       scopes: ["stats:read"],
@@ -222,7 +222,7 @@ describe("MCP and telemetry", () => {
     expect(
       (await h.call("GET", "/api/telemetry/archives/2026-12-10/download", { token: stats.token }))
         .status,
-    ).toBe(404);
+    ).toBe(403);
     expect(
       (await h.call("GET", "/api/telemetry/archives/2026-12-10/download", { token: h.admin }))
         .status,

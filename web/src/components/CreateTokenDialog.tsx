@@ -217,7 +217,9 @@ export function CreateTokenDialog({
                   onChange={(e) => setOwnValue(e.target.value)}
                 />
                 <p className="text-sm text-muted-foreground">
-                  Leave blank for a random token. A short value is guessable — this page is public.
+                  Leave blank for a random token. Your own value needs at least{" "}
+                  {preset === "admin" ? "16" : "12"} characters and can't be a common password —
+                  this API is on the public internet, so a guessable token is an open door.
                 </p>
               </div>
             </details>

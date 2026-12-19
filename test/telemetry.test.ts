@@ -22,7 +22,7 @@ async function routerSetup() {
   const waits: Promise<unknown>[] = [];
   const workerEnv: Env = {
     DB: env.db,
-    SIGNING_SECRET: "test-signing-secret",
+    SIGNING_SECRET: "test-signing-secret-0123456789abcdef",
     MASTER_ENCRYPTION_KEY: env.masterKeyB64,
     CHUNK_SIZE: "16",
   };
@@ -107,15 +107,22 @@ describe("uniform telemetry capture", () => {
     expect(serialized).not.toContain("token=");
   });
 
-  it("logs every HTTP request including health, OPTIONS, and 404", async () => {
-    const { call, events } = await routerSetup();
+  it("writes no rows for health, OPTIONS, or unauthenticated 404s", async () => {
+    const { token, call, events } = await routerSetup();
     await call(new Request("https://storage.example.com/healthz"));
     await call(new Request("https://storage.example.com/api/stats", { method: "OPTIONS" }));
     await call(new Request("https://storage.example.com/nope?token=should-not-appear"));
+    // Strangers and probes must not be able to write D1 rows at will.
+    expect(await events()).toEqual([]);
+    // An authenticated 404 is a real client on a real route: kept.
+    await call(
+      new Request("https://storage.example.com/api/files/upl_missing", {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+    );
     const http = (await events()).filter((e) => e.category === "http");
-    expect(http.map((e) => e.name)).toContain("GET /healthz");
-    expect(http.map((e) => e.name)).toContain("OPTIONS /api");
-    expect(http.some((e) => e.status_code === 404)).toBe(true);
+    expect(http).toHaveLength(1);
+    expect(http[0]?.status_code).toBe(404);
     expect(JSON.stringify(http)).not.toContain("should-not-appear");
   });
 
@@ -134,7 +141,7 @@ describe("uniform telemetry capture", () => {
       new Request("https://storage.example.com/healthz"),
       {
         DB: failingDb,
-        SIGNING_SECRET: "test-signing-secret",
+        SIGNING_SECRET: "test-signing-secret-0123456789abcdef",
         MASTER_ENCRYPTION_KEY: env.masterKeyB64,
       },
       { waitUntil: (p) => waits.push(p) },

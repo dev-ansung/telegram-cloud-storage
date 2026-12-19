@@ -7,7 +7,7 @@ import { contentDisposition, sanitizeFilename } from "../src/http/errors";
 import { chunkRangeForPart, parseRange } from "../src/storage/range";
 import { TelegramClient, TelegramError, classifyTelegramError } from "../src/telegram/client";
 
-const SECRET = "test-signing-secret";
+const SECRET = "test-signing-secret-0123456789abcdef";
 
 describe("range parsing (TECHNICAL.md §9.2)", () => {
   const SIZE = 100;

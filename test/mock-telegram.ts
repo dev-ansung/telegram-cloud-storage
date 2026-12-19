@@ -23,6 +23,7 @@ export interface StoredMessage {
 export class MockTelegramServer {
   readonly #bots = new Map<string, MockBot>();
   readonly #channels = new Map<string, Set<number>>(); // chat_id -> admin bot ids
+  readonly #publicUsernames = new Map<string, string>(); // chat_id -> public username
   readonly #messages = new Map<number, StoredMessage>();
   readonly #files = new Map<string, StoredMessage>();
   readonly #sendFailures = new Map<number, { kind: string; remaining: number }>();
@@ -43,6 +44,11 @@ export class MockTelegramServer {
     const admins = this.#channels.get(chatId) ?? new Set<number>();
     admins.add(botId);
     this.#channels.set(chatId, admins);
+  }
+
+  /** Make a registered channel public, as getChat would report it. */
+  makePublic(chatId: string, username: string): void {
+    this.#publicUsernames.set(chatId, username);
   }
 
   failSend(botId: number, kind: string, times = Number.POSITIVE_INFINITY): void {
@@ -116,7 +122,13 @@ export class MockTelegramServer {
           throw new TelegramError("invalid_resource", "Bad Request: chat not found", 400);
         if (!admins.has(bot.id))
           throw new TelegramError("permission", "Forbidden: bot is not a member of the chat", 403);
-        return { id: Number(chatId) || 0, type: "channel", title: "Mock Channel" };
+        const username = server.#publicUsernames.get(chatId);
+        return {
+          id: Number(chatId) || 0,
+          type: "channel",
+          title: "Mock Channel",
+          ...(username ? { username } : {}),
+        };
       },
       async sendDocument(chatId: string, bytes: Uint8Array, filename: string): Promise<BotMessage> {
         if (!bot) throw new TelegramError("authentication", "Unauthorized", 401);

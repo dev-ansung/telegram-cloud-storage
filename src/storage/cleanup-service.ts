@@ -8,6 +8,7 @@ import { canAccess } from "../auth/ownership";
 import type { AppContext } from "../context";
 import { newId, nowIso } from "../context";
 import { deletePartAssignments } from "../db/assignments";
+import { requeueStrandedCleanupJobs } from "../db/cleanup-queue";
 import { cleanupJobOwnerId } from "../db/owners";
 import {
   type CleanupJobItemRow,
@@ -22,10 +23,9 @@ import {
   listDueCleanupJobs,
   setFileStatus,
   updateCleanupJob,
-  updateCleanupJobItem,
 } from "../db/repositories";
 import { type HttpError, notFound } from "../http/errors";
-import { processCleanupItem } from "./cleanup-item";
+import { type RunBudget, budgetSpent, processJobItems, retryDelayMs } from "./cleanup-run";
 
 export interface CleanupPartRef {
   storage_channel_id: string;
@@ -51,8 +51,12 @@ export interface CleanupJobInfo {
   updated_at: string;
 }
 
-const MAX_ITEM_ATTEMPTS = 10;
 const LEASE_SECONDS = 60;
+/** One cron run's work budget, on top of the job batch size: a job can
+ *  hold hundreds of items, and each is a Telegram call. Whatever is
+ *  left stays pending for the next run five minutes later. */
+const MAX_ITEMS_PER_RUN = 50;
+const RUN_BUDGET_MS = 25_000;
 
 /** Create a durable cleanup job with one item per Telegram message. */
 export async function createCleanupJobForParts(
@@ -122,95 +126,13 @@ export async function getCleanupJobStatus(ctx: AppContext, jobId: string): Promi
   };
 }
 
-function retryDelayMs(attempts: number): number {
-  // Bounded exponential backoff with a 5-minute cap (§10.2).
-  return Math.min(5_000 * 2 ** attempts, 300_000);
-}
-
-interface ItemOutcomeResult {
-  deleted: boolean;
-  failed: boolean;
-  /** Last error code, only for retry_wait outcomes. */
-  lastError: string | null;
-}
-
-/**
- * Persist one item's outcome. Returns whether it was deleted or failed,
- * and the error code when it must be retried.
- */
-async function persistItemOutcome(
-  ctx: AppContext,
-  item: CleanupJobItemRow,
-  outcome: { status: CleanupJobItemRow["status"]; errorCode: string | null },
-  attempts: number,
-  nowStr: string,
-): Promise<ItemOutcomeResult> {
-  if (outcome.status === "deleted") {
-    await updateCleanupJobItem(ctx.db, item.id, {
-      status: "deleted",
-      attempts,
-      last_error_code: null,
-      updated_at: nowStr,
-    });
-    return { deleted: true, failed: false, lastError: null };
-  }
-  if (outcome.status === "unavailable") {
-    // Unavailable items do not block the job: the message cannot be
-    // removed, but logical deletion already holds (§10.2).
-    await updateCleanupJobItem(ctx.db, item.id, {
-      status: "unavailable",
-      attempts,
-      last_error_code: outcome.errorCode,
-      updated_at: nowStr,
-    });
-    return { deleted: false, failed: false, lastError: null };
-  }
-  if (attempts >= MAX_ITEM_ATTEMPTS) {
-    await updateCleanupJobItem(ctx.db, item.id, {
-      status: "failed",
-      attempts,
-      last_error_code: outcome.errorCode,
-      updated_at: nowStr,
-    });
-    return { deleted: false, failed: true, lastError: outcome.errorCode };
-  }
-  await updateCleanupJobItem(ctx.db, item.id, {
-    status: "retry_wait",
-    attempts,
-    available_at: new Date(ctx.now().getTime() + retryDelayMs(attempts)).toISOString(),
-    last_error_code: outcome.errorCode,
-    updated_at: nowStr,
-  });
-  return { deleted: false, failed: false, lastError: outcome.errorCode };
-}
-
-/** Process one job's actionable items; returns counts and last error. */
-async function processJobItems(
-  ctx: AppContext,
-  job: CleanupJobRow,
-  nowStr: string,
-): Promise<{ itemsDeleted: number; itemsFailed: number; lastError: string | null }> {
-  const items = await listCleanupJobItems(ctx.db, job.id);
-  let itemsDeleted = 0;
-  let itemsFailed = 0;
-  let lastError: string | null = null;
-  for (const item of items) {
-    const actionable =
-      (item.status === "pending" || item.status === "retry_wait") && item.available_at <= nowStr;
-    if (!actionable) continue;
-    const outcome = await processCleanupItem(ctx, item);
-    const result = await persistItemOutcome(ctx, item, outcome, item.attempts + 1, nowStr);
-    if (result.deleted) itemsDeleted++;
-    if (result.failed) itemsFailed++;
-    if (result.lastError) lastError = result.lastError;
-  }
-  return { itemsDeleted, itemsFailed, lastError };
-}
-
 /** Derive the job status from its items' final states. */
 function deriveJobStatus(items: CleanupJobItemRow[]): CleanupJobRow["status"] {
-  if (items.some((i) => i.status === "failed")) return "failed";
+  // Unfinished work first: one exhausted item must not terminal-fail a
+  // job whose other items are still pending or waiting out a backoff —
+  // a failed job is never claimed again, so they would be stranded.
   if (items.some((i) => i.status === "retry_wait" || i.status === "pending")) return "retry_wait";
+  if (items.some((i) => i.status === "failed")) return "failed";
   if (items.some((i) => i.status === "unavailable")) return "partial";
   return "completed";
 }
@@ -259,26 +181,32 @@ async function finalizeJob(
 export async function processDueCleanupJobs(ctx: AppContext): Promise<{
   jobsProcessed: number;
   itemsDeleted: number;
+  itemsRetained: number;
   itemsFailed: number;
 }> {
   const now = ctx.now();
   const nowStr = nowIso(ctx);
+  await requeueStrandedCleanupJobs(ctx.db, nowStr);
   const due = await listDueCleanupJobs(ctx.db, nowStr, ctx.config.cleanupBatchSize);
+  const budget: RunBudget = { itemsLeft: MAX_ITEMS_PER_RUN, deadline: Date.now() + RUN_BUDGET_MS };
   let jobsProcessed = 0;
   let itemsDeleted = 0;
+  let itemsRetained = 0;
   let itemsFailed = 0;
 
   for (const job of due) {
+    if (budgetSpent(budget)) break;
     const leaseUntil = new Date(now.getTime() + LEASE_SECONDS * 1000).toISOString();
     const claimed = await claimCleanupJob(ctx.db, job.id, nowStr, leaseUntil);
     if (!claimed) continue; // another worker claimed it
     jobsProcessed++;
-    const result = await processJobItems(ctx, job, nowStr);
+    const result = await processJobItems(ctx, job, nowStr, budget);
     itemsDeleted += result.itemsDeleted;
+    itemsRetained += result.itemsRetained;
     itemsFailed += result.itemsFailed;
     await finalizeJob(ctx, job, result.lastError, nowStr);
   }
-  return { jobsProcessed, itemsDeleted, itemsFailed };
+  return { jobsProcessed, itemsDeleted, itemsRetained, itemsFailed };
 }
 
 /** Backwards-compatible name from the scaffold. */

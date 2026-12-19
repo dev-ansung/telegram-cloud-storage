@@ -47,7 +47,7 @@ export async function makeMcpHarness(): Promise<McpHarness> {
   const testEnv = await makeTestEnv(16);
   const env: Env = {
     DB: testEnv.db,
-    SIGNING_SECRET: "test-signing-secret",
+    SIGNING_SECRET: "test-signing-secret-0123456789abcdef",
     MASTER_ENCRYPTION_KEY: testEnv.masterKeyB64,
     CHUNK_SIZE: "16",
     MAX_FILE_SIZE: String(1024 * 1024),

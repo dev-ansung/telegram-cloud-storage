@@ -11,8 +11,11 @@ import { isCancelled } from "../cancellation";
 import type { AppContext } from "../context";
 import { listFileChunksInRange } from "../db/file-chunks";
 import { type FileChunkRow, findFileById, listFileChunks } from "../db/repositories";
-import { HttpError, contentDisposition, notFound, upstreamError } from "../http/errors";
+import { HttpError, notFound, upstreamError } from "../http/errors";
 import { fetchChunkWithFailover } from "./download-failover";
+import { downloadResponseHeaders } from "./file-headers";
+
+export { downloadResponseHeaders };
 import { type ByteRange, chunkRangeForPart, parseRange, partsForRange } from "./range";
 
 export interface DownloadPlan {
@@ -160,23 +163,6 @@ export function streamFileContent(
   });
 }
 
-export function downloadResponseHeaders(plan: DownloadPlan): Record<string, string> {
-  const headers: Record<string, string> = {
-    "Content-Type": plan.mimeType,
-    "Content-Length": String(plan.contentLength),
-    "Accept-Ranges": "bytes",
-    ETag: plan.etag,
-    "Content-Disposition": contentDisposition(plan.filename, {
-      mimeType: plan.mimeType,
-      download: plan.forceDownload,
-    }),
-  };
-  if (plan.range) {
-    headers["Content-Range"] = `bytes ${plan.range.start}-${plan.range.end}/${plan.fileSize}`;
-  }
-  return headers;
-}
-
 /**
  * Chunk rows this response needs, validated before streaming. A range
  * queries only its intersecting parts (§9.2); a full read keeps the
@@ -227,6 +213,8 @@ export async function serveDownload(
           status: 416,
           headers: {
             "Content-Type": "application/json",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
             "Content-Range": `bytes */${size}`,
             ...(file ? { ETag: fileEtag(file.id) } : {}),
           },

@@ -1,0 +1,22 @@
+# Dependency updates. Two npm trees (Worker and web/) plus the CI
+# actions; grouped so a week of bumps is a few PRs, not thirty.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      worker-dependencies:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    groups:
+      web-dependencies:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

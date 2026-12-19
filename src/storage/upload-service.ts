@@ -27,7 +27,6 @@ import {
   findUploadSession,
   insertIdempotencyKey,
   insertUploadCandidates,
-  insertUploadSession,
   listEnabledChannels,
   listFileChunks,
   listUploadCandidates,
@@ -36,10 +35,16 @@ import {
   setSessionStatus,
 } from "../db/repositories";
 import {
+  MAX_CHUNKS_PER_FILE,
+  MAX_LIVE_SESSIONS_PER_OWNER,
+  insertUploadSessionCapped,
+} from "../db/upload-limits";
+import {
   HttpError,
   badRequest,
   conflict,
   notFound,
+  rateLimited,
   unprocessable,
   upstreamError,
 } from "../http/errors";
@@ -171,7 +176,11 @@ async function persistSession(
   fingerprint: string,
   nowStr: string,
 ): Promise<void> {
-  await insertUploadSession(ctx.db, session);
+  if (!(await insertUploadSessionCapped(ctx.db, session, nowStr))) {
+    throw rateLimited(
+      `Too many live upload sessions (limit ${MAX_LIVE_SESSIONS_PER_OWNER} per owner); finish, cancel, or let some expire first`,
+    );
+  }
   const assigned = new Set(assignments);
   await insertUploadCandidates(
     ctx.db,
@@ -214,6 +223,13 @@ export async function createUpload(
   const nowStr = nowIso(ctx);
   const chunkSize = ctx.config.chunkSize;
   const total = totalChunks(size, chunkSize);
+  if (total > MAX_CHUNKS_PER_FILE) {
+    throw new HttpError(
+      413,
+      "too_large",
+      `File would need ${total} chunks (limit ${MAX_CHUNKS_PER_FILE}); raise CHUNK_SIZE`,
+    );
+  }
   const fingerprint = await sha256Hex(
     JSON.stringify({ filename, mime_type: mimeType, size, channel: input.channel ?? null }),
   );
@@ -296,9 +312,14 @@ async function sessionInfo(ctx: AppContext, session: UploadSessionRow): Promise<
   const channel = await findChannelById(ctx.db, session.active_channel_id);
   // Only a session still accepting parts gets a capability: terminal
   // and in-transition (finalizing/cancelling) sessions must not hand
-  // out a fresh part-upload credential.
+  // out a fresh part-upload credential. And only to a caller that may
+  // write parts: the capability IS a write credential, so a read-only
+  // status check (uploads:read without uploads:create) must not mint
+  // one. No actor is system work (telemetry archive). Every preset
+  // that uploads carries uploads:create, so resume is unaffected.
+  const mayWriteParts = ctx.actor === null || ctx.actor.scopes.includes("uploads:create");
   const capability =
-    session.status === "created" || session.status === "uploading"
+    mayWriteParts && (session.status === "created" || session.status === "uploading")
       ? await mintUploadCapability(
           session.id,
           session.chunk_size,

@@ -59,6 +59,39 @@ export function isValidDay(day: string): boolean {
   return !Number.isNaN(date.getTime()) && utcDay(date) === day;
 }
 
+/**
+ * Bounds for anything a caller can influence (a route name built from
+ * a path or an MCP method, a resource ID from a URL segment). Enforced
+ * here, once, so no call site has to remember: names and detail strings
+ * are truncated and stripped of control characters, and an ID that is
+ * not ID-shaped is dropped rather than stored.
+ */
+const ID_SHAPE = /^[A-Za-z0-9_-]{1,128}$/;
+
+function boundedText(value: string, max = 128): string {
+  let out = "";
+  for (const ch of value) {
+    const code = ch.codePointAt(0);
+    if (code !== undefined && code >= 0x20 && code !== 0x7f) out += ch;
+    if (out.length >= max) break;
+  }
+  return out.slice(0, max);
+}
+
+function boundedId(value: string | null | undefined): string | null {
+  return value && ID_SHAPE.test(value) ? value : null;
+}
+
+function boundedDetail(
+  detail: Record<string, string | number | boolean | null>,
+): Record<string, string | number | boolean | null> {
+  const out: Record<string, string | number | boolean | null> = {};
+  for (const [key, value] of Object.entries(detail)) {
+    out[key] = typeof value === "string" ? boundedText(value) : value;
+  }
+  return out;
+}
+
 /** In-memory event buffer for one HTTP request or cron run. */
 export class TelemetryBuffer {
   readonly requestId: string;
@@ -86,16 +119,16 @@ export class TelemetryBuffer {
       request_id: this.requestId,
       seq: this.#seq,
       category: input.category,
-      name: input.name,
+      name: boundedText(input.name),
       outcome: input.outcome,
       duration_ms: Math.max(0, Math.round(input.durationMs ?? 0)),
       status_code: input.statusCode ?? null,
-      error_code: input.errorCode ?? null,
+      error_code: input.errorCode ? boundedText(input.errorCode, 64) : null,
       actor_token_id: this.actorTokenId,
-      channel_id: input.channelId ?? null,
-      resource_id: input.resourceId ?? this.resourceId,
+      channel_id: boundedId(input.channelId),
+      resource_id: boundedId(input.resourceId ?? this.resourceId),
       bytes: input.bytes ?? null,
-      detail: input.detail ?? {},
+      detail: boundedDetail(input.detail ?? {}),
     });
   }
 }

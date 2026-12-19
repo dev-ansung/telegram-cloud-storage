@@ -13,7 +13,7 @@ async function setup() {
   const waits: Promise<unknown>[] = [];
   const workerEnv: Env = {
     DB: env.db,
-    SIGNING_SECRET: "test-signing-secret",
+    SIGNING_SECRET: "test-signing-secret-0123456789abcdef",
     MASTER_ENCRYPTION_KEY: env.masterKeyB64,
     CHUNK_SIZE: "16",
   };

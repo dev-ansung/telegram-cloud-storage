@@ -144,7 +144,13 @@ export async function verifyApiToken(
   const stored = new TextEncoder().encode(row.token_hash);
   const candidate = new TextEncoder().encode(hash);
   if (!timingSafeEqual(stored, candidate)) return null;
-  await updateTokenLastUsed(db, row.id, now);
+  // last_used_at is a "recently seen" hint, not an audit log: writing
+  // it on every request makes every read a D1 write. Five minutes of
+  // staleness is plenty; telemetry carries the precise history.
+  const staleBefore = new Date(Date.parse(now) - 5 * 60_000).toISOString();
+  if (!row.last_used_at || row.last_used_at < staleBefore) {
+    await updateTokenLastUsed(db, row.id, now);
+  }
   return tokenRowToApiToken(row);
 }
 

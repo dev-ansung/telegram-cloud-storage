@@ -23,6 +23,19 @@ function requestBytesOf(request: Request): number | null {
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
+/**
+ * Requests that earn no telemetry rows at all: health checks, CORS
+ * preflights, and unauthenticated 404s (scanner noise — an unknown
+ * path from nobody says nothing, and letting strangers write D1 rows
+ * at will is its own problem). Authenticated and signed-link 404s are
+ * kept: those are real clients hitting real routes.
+ */
+function isNoise(ctx: AppContext, request: Request, status: number): boolean {
+  if (request.method === "OPTIONS") return true;
+  if (ctx.telemetry.routeName === "GET /healthz") return true;
+  return status === 404 && ctx.telemetry.actorTokenId === null && ctx.telemetry.authType === null;
+}
+
 function errorCodeOf(error: unknown): string {
   if (error instanceof HttpError) return error.code;
   if (error instanceof TelegramError) return error.kind;
@@ -91,6 +104,11 @@ export async function withHttpTelemetry(
     resolveDone = resolve;
   });
   const finalize = (responseBytes: number, streamOutcome: "ok" | "disconnected" | "error") => {
+    if (isNoise(ctx, request, status)) {
+      ctx.telemetry.events.length = 0; // buffered DB rows go too
+      resolveDone();
+      return;
+    }
     ctx.telemetry.record({
       category: "http",
       name: ctx.telemetry.routeName ?? `${request.method} unmatched`,

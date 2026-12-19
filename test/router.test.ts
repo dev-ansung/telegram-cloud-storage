@@ -17,7 +17,7 @@ type Factory = (token: string) => TelegramApi;
 function routerEnvFor(env: TestEnv): Env {
   return {
     DB: env.db,
-    SIGNING_SECRET: "test-signing-secret",
+    SIGNING_SECRET: "test-signing-secret-0123456789abcdef",
     MASTER_ENCRYPTION_KEY: base64Encode(randomBytes(32)),
     CHUNK_SIZE: "16",
     MAX_FILE_SIZE: String(1024 * 1024),

@@ -1,11 +1,14 @@
-// Telemetry API routes (TECHNICAL.md §11, §17). All gated by
-// stats:read at the router. Hot and cold days share one event shape
+// Telemetry API routes (TECHNICAL.md §11, §17). Root-only (the full
+// 12-scope token): events name every owner's activity, token IDs, and
+// resource IDs instance-wide, which is operator data, not a scoped
+// client's. GET /api/stats stays stats:read — it is bare aggregates.
+// Hot and cold days share one event shape
 // and one filter set; decrypted archives are streamed only to the
 // authenticated admin dashboard, never through a signed URL.
 
-import { authenticate, requireScope } from "../auth/middleware";
 import type { AppContext } from "../context";
 import { badRequest, notFound } from "../http/errors";
+import { requireRoot } from "../http/route-helpers";
 import { decryptedArchiveJsonl, listArchives, loadTelemetryDay } from "./archive-service";
 import { filterEvents, isValidDay, summarizeEvents, utcDay } from "./events";
 import { getArchive } from "./repository";
@@ -18,13 +21,8 @@ export interface TelemetryHandlerArgs {
   params: Record<string, string>;
 }
 
-async function requireStatsRead(args: TelemetryHandlerArgs): Promise<void> {
-  const auth = await authenticate(args.request, args.ctx.db, args.ctx.now().toISOString());
-  args.ctx.telemetry.actorTokenId = auth.tokenId;
-  args.ctx.actor = auth;
-  args.ctx.telemetry.authType = "bearer";
-  args.ctx.telemetry.scope = "stats:read";
-  requireScope(auth, "stats:read");
+async function requireTelemetryAdmin(args: TelemetryHandlerArgs): Promise<void> {
+  await requireRoot(args.request, args.ctx);
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -52,7 +50,7 @@ function pageParams(url: URL): { limit: number; offset: number } {
 }
 
 export async function telemetryEventsRoute(args: TelemetryHandlerArgs): Promise<Response> {
-  await requireStatsRead(args);
+  await requireTelemetryAdmin(args);
   const { ctx, url } = args;
   const day = dayParam(url, ctx);
   const { limit, offset } = pageParams(url);
@@ -78,7 +76,7 @@ export async function telemetryEventsRoute(args: TelemetryHandlerArgs): Promise<
 }
 
 export async function telemetrySummaryRoute(args: TelemetryHandlerArgs): Promise<Response> {
-  await requireStatsRead(args);
+  await requireTelemetryAdmin(args);
   const { ctx, url } = args;
   const day = dayParam(url, ctx);
   const loaded = await loadTelemetryDay(ctx, day);
@@ -86,7 +84,7 @@ export async function telemetrySummaryRoute(args: TelemetryHandlerArgs): Promise
 }
 
 export async function telemetryArchivesRoute(args: TelemetryHandlerArgs): Promise<Response> {
-  await requireStatsRead(args);
+  await requireTelemetryAdmin(args);
   const { ctx } = args;
   const archives = await listArchives(ctx.rawDb);
   return jsonResponse({
@@ -109,7 +107,7 @@ export async function telemetryArchivesRoute(args: TelemetryHandlerArgs): Promis
 }
 
 export async function telemetryArchiveDownloadRoute(args: TelemetryHandlerArgs): Promise<Response> {
-  await requireStatsRead(args);
+  await requireTelemetryAdmin(args);
   const { ctx, params } = args;
   const day = params.day ?? "";
   if (!isValidDay(day)) throw badRequest("day must be YYYY-MM-DD");
@@ -125,6 +123,8 @@ export async function telemetryArchiveDownloadRoute(args: TelemetryHandlerArgs):
       "Content-Length": String(jsonl.length),
       "Content-Disposition": `attachment; filename="telemetry-${day}.jsonl"`,
       "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
     },
   });
 }
