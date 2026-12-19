@@ -9,8 +9,12 @@
 // body. The guest secret — what binds a retry to this browser — is
 // generated here and kept in localStorage under the invitation ID, so
 // reopening the original link in this browser resumes, while the same
-// link in another browser is refused by the server.
+// link in another browser is refused by the server. Once redeemed,
+// the invitation is also kept locally (lib/guest-recovery), so
+// reopening this page — no link at all — resumes a live session even
+// after the invitation and any short link to it have expired.
 
+import { clearGuestRecovery, listGuestRecovery, saveGuestRecovery } from "./lib/guest-recovery";
 import { guestSecret } from "./lib/guest-secret";
 import { type AcceptedPartDigest, resumeMismatch } from "./lib/resume-verify";
 import { uploadParts } from "./lib/upload-parts";
@@ -31,6 +35,7 @@ interface Session {
   uploaded_chunks: number[];
   missing_chunks: number[];
   accepted_parts: AcceptedPartDigest[];
+  expires_at: string;
   part_assignments: Array<{ part_number: number; channel_id: string }>;
 }
 
@@ -128,6 +133,19 @@ async function send(invitation: string, claims: Claims, file: File): Promise<voi
       size: file.size,
     }),
   });
+  // Redeemed: this browser can now recover from /request alone,
+  // tab closed and link expired included (lib/guest-recovery).
+  if (!session.upload_url) clearGuestRecovery(localStorage, claims.sub);
+  else {
+    saveGuestRecovery(localStorage, {
+      invitation,
+      invitationId: claims.sub,
+      filename: file.name,
+      keepUntil: Date.parse(session.expires_at),
+    });
+    el("hint").textContent =
+      "Interrupted? Reopen this page in this browser and pick the same file.";
+  }
   // Resume integrity (§8.5): parts already accepted must match the
   // file in hand before any missing part is sent — and before a
   // completed upload is reported as this file delivered.
@@ -156,18 +174,16 @@ async function send(invitation: string, claims: Claims, file: File): Promise<voi
     method: "POST",
     headers: { "X-Guest-Capability": session.guest_capability },
   });
+  clearGuestRecovery(localStorage, claims.sub);
   showDone(file.name);
 }
 
-function main(): void {
-  const invitation = invitationFromPage();
-  const claims = claimsOf(invitation);
-  if (!claims) {
-    el("send").hidden = true;
-    el("dead").hidden = false;
-    return;
-  }
-  if (claims.max_size) {
+function start(invitation: string, claims: Claims, resumeFile?: string): void {
+  el("send").hidden = false;
+  el("resume").hidden = true;
+  if (resumeFile) {
+    el("hint").textContent = `Pick ${resumeFile} again to finish sending it.`;
+  } else if (claims.max_size) {
     el("hint").textContent = `One file, up to ${fmtBytes(claims.max_size)}. No account needed.`;
   }
   let running = false;
@@ -204,6 +220,44 @@ function main(): void {
       showError(error instanceof Error ? error.message : String(error));
     });
   });
+}
+
+/** No link in hand: offer this browser's unfinished uploads, if any.
+ *  One goes straight to the file picker; several ask which. */
+function recover(): boolean {
+  const entries = listGuestRecovery(localStorage)
+    .map((entry) => ({ entry, claims: claimsOf(entry.invitation) }))
+    .filter((x) => x.claims !== null);
+  const only = entries.length === 1 ? entries[0] : undefined;
+  if (only?.claims) {
+    start(only.entry.invitation, only.claims, only.entry.filename);
+    return true;
+  }
+  if (entries.length === 0) return false;
+  el("send").hidden = true;
+  el("resume").hidden = false;
+  for (const { entry, claims } of entries) {
+    if (!claims) continue;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "resume-choice";
+    button.textContent = entry.filename;
+    button.addEventListener("click", () => start(entry.invitation, claims, entry.filename));
+    el("resumeList").append(button);
+  }
+  return true;
+}
+
+function main(): void {
+  const invitation = invitationFromPage();
+  const claims = claimsOf(invitation);
+  if (claims) {
+    start(invitation, claims);
+    return;
+  }
+  if (recover()) return;
+  el("send").hidden = true;
+  el("dead").hidden = false;
 }
 
 main();

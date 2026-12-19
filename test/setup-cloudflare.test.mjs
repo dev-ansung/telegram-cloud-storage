@@ -32,6 +32,7 @@ const MIGRATIONS = [
   "0006_ownership.sql",
   "0007_guest_uploads.sql",
   "0008_share_aliases.sql",
+  "0009_alias_key_generation.sql",
 ];
 const whoamiTable = (rows) =>
   [

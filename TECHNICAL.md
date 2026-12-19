@@ -11,9 +11,10 @@ One Worker (API, two pages, MCP, cron), one D1, a bot pool storing
 bytes as documents in private channels — normally one shared
 channel. Hosted Bot API only ([DESIGN.md](./DESIGN.md#1-requirements-single-operator-single-copy-no-server) §1).
 
-Not built: sharing/quotas/ownership transfer, replication,
-ambiguous-send reconciliation, key rotation, health
-polling, alerting (§10.3, §12, §13, §18.4).
+Sharing is short-lived capability links (§12.3–§12.5), nothing
+standing. Not built: persistent ACLs/quotas/ownership transfer,
+replication, ambiguous-send reconciliation, key-rotation tooling,
+health polling, alerting (§10.3, §12, §13, §18.4).
 
 ## 2. Invariants
 
@@ -205,7 +206,11 @@ Migrations are the schema; this is only a map. Entity diagram:
 (`created_by_token_id`), `0006_ownership` (`owners`; `owner_id` on
 tokens, sessions, files), `0007_guest_uploads`
 (`upload_invitations`, §12.4), `0008_share_aliases` (memorable-link
-names and tombstones, §12.5). Upgrade = apply new migrations, then
+names and tombstones, §12.5), `0009_alias_key_generation` (the
+signing-secret generation each name was minted under; rows from
+before it stay NULL and fail closed, never backfilled — names live
+15 minutes by default, 24 hours at the cap, and their tombstones
+stay). Upgrade = apply new migrations, then
 deploy promptly — old code running against 0006 inserts NULL
 session/file owners, which read as system. There is no downgrade
 path. 0004 backfills active files and live staging only, and does
@@ -606,7 +611,7 @@ Every token belongs to exactly one owner; sessions and files carry
 their creator token's owner. A NULL owner is the system (telemetry
 archives, §17.2). Owner names are unique case-insensitively; owners
 are never deleted; no quota or transfer, and the only sharing is
-a short-lived capability link (§12.3–§12.4).
+a short-lived capability link (§12.3–§12.5).
 
 - **Normal listing is own-owner only, for everyone** — the admin
   included. The admin endpoints (§10.4) are the one all-owners view.
@@ -676,9 +681,10 @@ scope is domain separation, not just a claim: the MAC covers
 type can never verify as another. Part and download links minted
 before that (MAC over the payload alone) still verify, for those two
 scopes only. No
-key ID, no rotation, no revocation: a capability is valid until it
-expires or `SIGNING_SECRET` changes (which invalidates all of
-them). Download links are not re-checked against scopes, only that the
+key ID, no rotation tooling, no revocation: a capability is valid
+until it expires or `SIGNING_SECRET` changes (which invalidates all
+of them, short links included — alias rows carry their minting
+generation for exactly this, §12.5). Download links are not re-checked against scopes, only that the
 file is still active. Revocation in full: short TTLs, delete the
 file / cancel the session, or rotate the secret
 ([DESIGN.md](./DESIGN.md#10-capability-based-authorization-signed-urls-no-revocation-list) §10; playbook in
@@ -753,13 +759,27 @@ expire, cancel the session once redeemed, or rotate the secret.
 Concurrency is D1's: primary keys and conditional inserts decide
 races; there is no global rate limit on redemption attempts beyond
 the signature check and the owner's session cap. The guest page is
-framework-free (~9 KB), strict CSP, `no-store`, `no-referrer`; it
+framework-free (~13 KB), strict CSP, `no-store`, `no-referrer`; it
 strips the fragment from the address bar, keeps the invitation in
 `sessionStorage` and the guest secret in `localStorage` (pruned
 after the recovery window; blocked storage is refused before the
-link is consumed, since an unrecoverable secret would spend it), so
-reopening the link in the same browser resumes — verified against
-the accepted parts first (§8.5).
+link is consumed, since an unrecoverable secret would spend it).
+
+**Recovery after the link is gone.** Invitation expiry and a short
+link's 404 (§12.5) must not strand a live session, and a closed tab
+takes `sessionStorage` with it. So on redemption — only then — the
+page keeps the invitation in `localStorage` beside the guest secret,
+until the session expires, cleared on completion. At that point the
+capability alone admits nobody (replay is bound to the secret and
+the fingerprint), so storing it grants no new power, and an
+unredeemed invitation is never stored durably. Reopening bare
+`/request` in that browser offers its unfinished uploads and resumes
+the same session, verified against the accepted parts first (§8.5):
+no new redemption, no expiry extended, another browser still gets
+409, and revoking the name still does not cancel a redeemed session.
+Cleared site data or a different browser is a new link from the
+sender; nothing server-side can tell that guest apart from a
+stranger, by design.
 
 ### 12.5 Capability aliasing: memorable URLs as indirection
 
@@ -780,7 +800,31 @@ URL or invitation, expiry never renewed, guest identity and the
 §12.4 redemption protocol untouched. Download redirects to the
 signed transfer path (Range and headers are §9's); guest redirects
 to `/request#<capability>`, fragment only. Both `302`, `no-store`,
-`no-referrer`.
+`no-referrer`. Resolution reads one primary-key row (plus the file
+row for a download) and writes no alias state; a resolved link gets
+the usual best-effort telemetry flush, a guess gets no rows at all
+(§17).
+
+**Bound to a key generation.** Claims at rest have one failure a
+signed link does not: rotate `SIGNING_SECRET` and a naive resolver
+re-signs old claims under the new key, so rotation would revoke
+every signed link and no short one. Each row therefore stores its
+minting generation — a domain-separated HMAC of a fixed label under
+the secret, never the secret, signing nothing — and resolution
+requires it to match the live secret's. Old names get the generic
+404, pre-`0009` NULL rows likewise, and the value is cleared with
+the target on revocation and expiry. A database reader can test
+guesses at a weak hand-chosen secret against it offline; generated
+secrets are out of reach of that (SECURITY.md).
+
+**Names are opaque.** The resolver applies a shape gate (3–64
+lowercase letters, digits, single hyphens) and looks the string up.
+It never parses words, groups, or suffixes, and no row records which
+generator made it, so replacing the naming scheme needs no migration
+and strands no minted name — tested by minting under one scheme,
+switching generators wholesale, and resolving both. A future scheme
+must still fit the URL shape; that gate is the one naming constraint
+resolution knows.
 
 **Generated entropy, actual.** Adjective-color-animal from
 unique-names-generator 4.7.1 (pinned, server-side, tree-shaken;
@@ -788,11 +832,15 @@ only its lists, never its seedable generator), filtered to lowercase
 ASCII single tokens and deduplicated: 1,202 × 52 × 355 = 24.40 bits.
 The suffix is 8 characters from 31 (no `0/o`, `1/i/l`), grouped
 4-4: 39.63 bits. **Total 64.04 bits**, WebCrypto rejection sampling,
-no modulo bias; the suite pins the sizes and the 64-bit floor. Words
-are for the human, the suffix is the security, and the expiry is the
-bound — there is no global rate limiter, and [SECURITY.md](./SECURITY.md)
-shows the arithmetic instead of claiming one. Names resolve
-case-insensitively; no entropy was ever in the case.
+no modulo bias; the suite pins the sizes and the 64-bit floor. This
+is a maintainer-approved lower-entropy convenience mode, chosen over
+a 96-bit name nobody types: signed links stay the default and the
+sensitive-transfer choice, there is no global rate limiter, and the
+risk is across every live name at once — for `N` live generated
+aliases and `G` guesses, about `GN/2^64.04` while that is small.
+[SECURITY.md](./SECURITY.md) works the numbers. Words are for the
+human, the suffix is the security, and the expiry is the bound.
+Names resolve case-insensitively; no entropy was ever in the case.
 
 **Custom names are public downloads.** `{alias, public:true}` only,
 with the dialog's plain opt-in; the server refuses a chosen name
@@ -804,15 +852,17 @@ insert: generated collisions retry a fresh draw (5 attempts),
 custom conflicts are 409 saying only "taken".
 
 **No recycling, bounded.** Rows are never deleted. Revocation and
-expiry clear the target and leave a tombstone (alias, type, owner,
-state), so an old URL can never reach unrelated content; cron clears
+expiry clear the target and key generation and leave a tombstone
+(alias, type, owner, state), so an old URL can never reach unrelated
+content; cron clears
 expired targets 500 a run, oldest first, as hygiene — resolution
 checks expiry itself. Permanence is bounded at creation, in the
 insert: 50 live aliases and 200 creations per owner per rolling day
 (at the cap daily, ~73k small rows a year for that owner), then 429.
 
 **Fail closed, no oracle.** Missing, malformed, expired, revoked,
-wrong type, and deleted or re-owned target are one generic 404.
+wrong type, another key generation, and deleted or re-owned target
+are one generic 404.
 Unauthenticated 404s write no telemetry rows (§17), so guessing
 names costs the database nothing; a resolved link records only its
 route pattern (`GET /s/:alias` — the name is never a resource ID,
@@ -838,7 +888,7 @@ Telemetry archives use a domain-separated subkey (§17).
 
 Key version is hardcoded `"1"`: no master-key rotation or
 re-encryption tool, and no signing-secret rotation beyond "change
-it and break outstanding links" (why manual: [DESIGN.md](./DESIGN.md#13-alternatives-and-trade-offs)
+it and break outstanding links" — signed and short alike (§12.5) (why manual: [DESIGN.md](./DESIGN.md#13-alternatives-and-trade-offs)
 §13). Losing the master key loses every stored bot token and
 telemetry archive; recovery is re-entering bot tokens by hand. Back
 the key up offline; D1 backup/restore is documented in
@@ -1022,9 +1072,11 @@ parts), dedup reuse/retirement races, download failover and abort,
 cleanup leases, ownership (isolation, root, system rows, 0006
 backfill), admin files/metadata, guest links (concurrent/competing
 redemption, recovery after refused creation, isolation, retention,
-telemetry leakage, QR decode), memorable aliases (pinned entropy,
-rejection sampling, fail-closed matrix, tombstones, limits,
-telemetry leakage), telemetry/archives, MCP
+telemetry leakage, QR decode, recovery from local state after
+invitation expiry), memorable aliases (pinned entropy, rejection
+sampling, fail-closed matrix, tombstones, limits, telemetry leakage,
+signing-secret rotation and pre-`0009` rows, naming-scheme
+independence), telemetry/archives, MCP
 tools/scopes with the official client, a mock-Telegram end-to-end
 flow. Security (`security-*.test.ts`): file-header matrix (sandbox
 only for scriptable types; 200/206/HEAD, both routes), negative

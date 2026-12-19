@@ -58,6 +58,23 @@ async function hmacKey(secret: string): Promise<CryptoKey> {
   );
 }
 
+/**
+ * Identifier for one signing-secret generation: a domain-separated
+ * HMAC of a fixed label under the secret, never the secret itself.
+ * Share-alias rows store it at mint (§12.5) because they hold claims,
+ * not a signed capability — without it, rotating the secret would
+ * leave the resolver happily re-signing old claims under the new key.
+ * The label shares no domain with any capability MAC, so this value
+ * signs nothing. It does let a database reader test guesses at a
+ * weak, hand-chosen secret offline; generated secrets (the setup
+ * default, 32-character floor) are out of reach of that.
+ */
+export async function signingKeyGeneration(secret: string): Promise<string> {
+  const key = await hmacKey(secret);
+  const mac = await crypto.subtle.sign("HMAC", key, utf8Bytes("tcs/key-generation/v1/share-alias"));
+  return base64UrlEncode(new Uint8Array(mac));
+}
+
 export async function signCapability(
   capability: SignedCapability,
   secret: string,

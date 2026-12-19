@@ -1,4 +1,4 @@
-// Share-alias rows (migration 0008, TECHNICAL.md §12.5). The primary
+// Share-alias rows (migrations 0008 + 0009, TECHNICAL.md §12.5). The primary
 // key is the uniqueness and the no-recycling policy at once: one
 // atomic conditional insert decides collisions and creation limits
 // together, and rows are tombstoned, never deleted.
@@ -17,6 +17,9 @@ export interface AliasRow {
   created_at: string;
   expires_at: string;
   revoked_at: string | null;
+  /** Signing-secret generation at mint (auth/signing.ts). NULL is a
+   *  pre-0009 row or a cleared tombstone, and never resolves. */
+  key_generation: string | null;
 }
 
 /** Live aliases one owner may hold. Links live minutes; fifty at once
@@ -50,8 +53,8 @@ export async function insertAlias(
     db,
     `INSERT OR IGNORE INTO share_aliases
        (alias, type, owner_id, file_id, file_owner_id, invitation_id,
-        max_size, custom, created_at, expires_at, revoked_at)
-     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL
+        max_size, custom, created_at, expires_at, revoked_at, key_generation)
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?
      WHERE (SELECT COUNT(*) FROM share_aliases
             WHERE owner_id = ? AND revoked_at IS NULL AND expires_at > ?) < ?
        AND (SELECT COUNT(*) FROM share_aliases
@@ -66,6 +69,7 @@ export async function insertAlias(
     row.custom,
     row.created_at,
     row.expires_at,
+    row.key_generation,
     row.owner_id,
     now,
     MAX_ACTIVE_ALIASES,
@@ -84,7 +88,8 @@ export async function revokeAliasRow(db: D1Database, alias: string, now: string)
     db,
     `UPDATE share_aliases
      SET revoked_at = COALESCE(revoked_at, ?), file_id = NULL,
-         file_owner_id = NULL, invitation_id = NULL, max_size = NULL
+         file_owner_id = NULL, invitation_id = NULL, max_size = NULL,
+         key_generation = NULL
      WHERE alias = ?`,
     now,
     alias,
@@ -109,7 +114,8 @@ export async function clearExpiredAliases(
   const result = await run(
     db,
     `UPDATE share_aliases
-     SET file_id = NULL, file_owner_id = NULL, invitation_id = NULL, max_size = NULL
+     SET file_id = NULL, file_owner_id = NULL, invitation_id = NULL,
+         max_size = NULL, key_generation = NULL
      WHERE alias IN (
        SELECT alias FROM share_aliases
        WHERE expires_at <= ? AND (file_id IS NOT NULL OR invitation_id IS NOT NULL)

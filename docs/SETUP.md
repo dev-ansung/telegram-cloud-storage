@@ -189,8 +189,15 @@ login. And it only means anything once `workers.dev` is off (above).
 - **A signed download link.** It works for anyone until it expires
   (15 minutes by default) and there is no per-link revocation. If
   waiting is not an option: delete the file, or rotate
-  `SIGNING_SECRET` — that invalidates **every** outstanding signed
-  upload and download link at once, and touches nothing else.
+  `SIGNING_SECRET` — that invalidates **every** outstanding link at
+  once, signed and short alike, and touches nothing else.
+- **A short link.** Revoke the name in the dialog that minted it (or
+  `POST /api/aliases/revoke`): new resolution stops at once, and the
+  name is never recycled. A signed URL already issued through it and
+  a guest session already redeemed run to their own short expiry —
+  rotate `SIGNING_SECRET`, delete the file, or cancel the session if
+  that window matters. The name may also sit in Cloudflare access
+  logs, since it rides in a URL path (SECURITY.md).
 - **An API token.** Revoke it in **Settings → Tokens** (or
   `DELETE /api/tokens/{id}`). Revocation is immediate; the value can
   never be reused. Then read the telemetry audit filter for that
@@ -265,8 +272,11 @@ throwaway database before you need it.
 - **Lost master key.** Stored bot tokens and telemetry archives are
   gone; re-enter bot tokens by hand. No rotation tool
   ([TECHNICAL.md](../TECHNICAL.md) §13.1).
-- **Changing `SIGNING_SECRET`** invalidates every outstanding signed
-  upload and download link. Tokens and stored files are unaffected.
+- **Changing `SIGNING_SECRET`** invalidates every outstanding link,
+  signed and short alike — short links are bound to the secret that
+  minted them and are never re-signed under a new one. Tokens and
+  stored files are unaffected. Applying migration `0009` does the
+  same to short links minted before it, by design; mint new ones.
 - **Data loss.** Single copy, D1 holds the only chunk maps: every
   bot dead, channel deleted, or D1 lost = data gone. Keep
   independent backups and export D1 regularly ([Backups](#backups)).

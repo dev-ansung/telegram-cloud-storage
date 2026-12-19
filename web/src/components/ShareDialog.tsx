@@ -147,14 +147,29 @@ export function ShareAction({
                 <path d={qrPath(matrix)} fill="#0c1d33" />
               </svg>
               <div className="space-y-1.5">
-                <Input
-                  ref={urlInput}
-                  readOnly
-                  value={link.url}
-                  aria-label="Share link"
-                  onFocus={(e) => e.target.select()}
-                  className="text-xs"
-                />
+                {showShort && short ? (
+                  // A typeable link must be readable whole: a one-line
+                  // input cuts the suffix off on a phone, which is the
+                  // part that matters. Copy still copies the full URL.
+                  <p
+                    aria-label="Share link"
+                    className="rounded-xl border border-input bg-[#f7fbfe] px-3.5 py-2.5 text-center text-sm [overflow-wrap:anywhere] select-all"
+                  >
+                    <span className="text-muted-foreground">
+                      {short.url.slice(0, short.url.length - short.alias.length)}
+                    </span>
+                    <span className="font-semibold">{short.alias}</span>
+                  </p>
+                ) : (
+                  <Input
+                    ref={urlInput}
+                    readOnly
+                    value={link.url}
+                    aria-label="Share link"
+                    onFocus={(e) => e.target.select()}
+                    className="text-xs"
+                  />
+                )}
                 <p className="text-center text-sm text-muted-foreground">
                   {link.note ? `${link.note} ` : ""}Expires {fmtExpiry(link.expiresAt)}.
                 </p>

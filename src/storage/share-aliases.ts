@@ -19,7 +19,11 @@
 
 import type { AuthContext } from "../auth/middleware";
 import { canAccess } from "../auth/ownership";
-import { mintDownloadCapabilityAt, mintInvitationCapability } from "../auth/signing";
+import {
+  mintDownloadCapabilityAt,
+  mintInvitationCapability,
+  signingKeyGeneration,
+} from "../auth/signing";
 import type { AppContext } from "../context";
 import { findFileById } from "../db/repositories";
 import { type AliasRow, findAlias, insertAlias, revokeAliasRow } from "../db/share-aliases";
@@ -40,7 +44,19 @@ export interface MintedAlias {
   max_size_bytes?: number;
 }
 
-type AliasTarget = Omit<AliasRow, "alias" | "revoked_at">;
+/** What a mint decides. The key generation is not the caller's to
+ *  choose: it is read off the live signing secret at insert. */
+type AliasTarget = Omit<AliasRow, "alias" | "revoked_at" | "key_generation">;
+
+/** One row, bound to the signing-secret generation that minted it. */
+async function boundRow(ctx: AppContext, target: AliasTarget, alias: string): Promise<AliasRow> {
+  return {
+    ...target,
+    alias,
+    revoked_at: null,
+    key_generation: await signingKeyGeneration(ctx.signingSecret),
+  };
+}
 
 const limitError = () =>
   rateLimited("Too many memorable links for now — let some expire, or use a signed link.");
@@ -57,7 +73,7 @@ export async function claimGeneratedAlias(
     const alias = generate();
     const result = await insertAlias(
       ctx.db,
-      { ...target, alias, revoked_at: null },
+      await boundRow(ctx, target, alias),
       ctx.now().toISOString(),
     );
     if (result === "inserted") return alias;
@@ -114,7 +130,7 @@ export async function mintDownloadAlias(
     alias = normalizeCustomAlias(request.alias);
     const result = await insertAlias(
       ctx.db,
-      { ...target, alias, revoked_at: null },
+      await boundRow(ctx, target, alias),
       ctx.now().toISOString(),
     );
     // Taken is taken: live, expired, and revoked names answer alike,
@@ -168,8 +184,12 @@ export async function mintGuestAlias(
 }
 
 /** The live row for one resolver, or the one generic 404. Missing,
- *  malformed, expired, revoked, tombstoned, and the other type are
- *  indistinguishable from outside — the resolver is no oracle. */
+ *  malformed, expired, revoked, tombstoned, the other type, and a
+ *  row minted under another signing-secret generation are
+ *  indistinguishable from outside — the resolver is no oracle. The
+ *  name is opaque here: a shape gate and a primary-key lookup, never
+ *  a parse of how some generator built it, so changing the naming
+ *  scheme can never strand names already minted. */
 async function liveAlias(ctx: AppContext, raw: string, type: AliasRow["type"]): Promise<AliasRow> {
   // Names are stored lowercase and the alphabet is lowercase, so a
   // phone that capitalized the first letter still lands — no entropy
@@ -183,6 +203,12 @@ async function liveAlias(ctx: AppContext, raw: string, type: AliasRow["type"]): 
     row.revoked_at !== null ||
     row.expires_at <= ctx.now().toISOString()
   ) {
+    throw notFound();
+  }
+  // Rotation revokes short links like every signed link: claims
+  // minted under the old secret are never re-signed under the new
+  // one. NULL (pre-0009) fails closed the same way.
+  if (row.key_generation !== (await signingKeyGeneration(ctx.signingSecret))) {
     throw notFound();
   }
   return row;

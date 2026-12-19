@@ -8,8 +8,15 @@
   the signed link underneath, a less dense QR, revocable, and never
   recycled. Generated names are 64.04 bits inside the link's short
   window; chosen names are downloads only, behind an explicit public
-  opt-in, and guest links never get one. Migration
-  `0008_share_aliases`; apply it before deploying.
+  opt-in, and guest links never get one. Each name is bound to the
+  signing-secret generation that minted it, so rotating
+  `SIGNING_SECRET` revokes short links with every signed link; names
+  are opaque to the resolver, so a future naming scheme strands
+  nothing. A redeemed guest resumes from the upload page in the same
+  browser after the invitation and its short link have expired.
+  Migrations `0008_share_aliases` and `0009_alias_key_generation`;
+  apply them before deploying — short links minted before `0009`
+  fail closed rather than being backfilled.
   [TECHNICAL.md](./TECHNICAL.md) §12.5, [SECURITY.md](./SECURITY.md).
 
 - **Source-side deduplication** — signed-in uploads hash chunks in

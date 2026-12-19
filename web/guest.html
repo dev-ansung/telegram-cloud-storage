@@ -50,6 +50,11 @@
         width: 3.5rem; height: 3.5rem; margin: 0 auto 1rem; border-radius: 50%;
         background: #e0f0fa; color: #1478ad; display: grid; place-items: center;
       }
+      .resume-choice {
+        margin-top: .625rem; background: #f2f9fe; color: #0c1d33;
+        border: 1px solid #9fd4ef; font-weight: 500; overflow-wrap: anywhere;
+      }
+      .resume-choice:hover { border-color: #229ed9; background: #eaf5fc; }
       [hidden] { display: none !important; }
     </style>
   </head>
@@ -76,6 +81,11 @@
         </div>
         <h1>Sent</h1>
         <p id="doneLabel"></p>
+      </section>
+      <section id="resume" hidden>
+        <h1>Resume an upload</h1>
+        <p>These uploads are unfinished in this browser. Pick one, then pick its file again.</p>
+        <div id="resumeList"></div>
       </section>
       <section id="dead" hidden>
         <h1>This link can't be used</h1>

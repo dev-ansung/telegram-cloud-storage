@@ -56,20 +56,30 @@ Fixes land on the latest release. There are no backported patches.
   The capability rides in a URL fragment and request bodies, never a
   query string, and QR codes are generated in the page. Forwarding
   the link forwards the invitation; that is what a bearer link is.
-- **Short links trade entropy for typing, inside the same expiry.**
-  A generated name (`sleepy-blue-panda-k7m9-x2p8`) is **64.04 bits** —
-  24.40 from the words (1,202 adjectives × 52 colors × 355 animals,
-  filtered and deduplicated), 39.63 from an 8-character suffix over
-  31 unambiguous characters — where a signed link is effectively
+  Once redeemed, that browser keeps the invitation beside its guest
+  secret until the session ends, so the upload page can resume it
+  after the link expires — the capability alone admits nobody else,
+  but that browser's site data is now worth what the session is.
+- **Short links are an approved lower-entropy convenience mode.**
+  The maintainer chose 64 bits a person can type over 96 nobody will;
+  signed links stay the default in every dialog and the choice for
+  sensitive transfers. A generated name
+  (`sleepy-blue-panda-k7m9-x2p8`) is **64.04 bits** — 24.40 from the
+  words (1,202 adjectives × 52 colors × 355 animals, filtered and
+  deduplicated), 39.63 from an 8-character suffix over 31
+  unambiguous characters — where a signed link is effectively
   unguessable. There is **no global rate limiter**; the control is
-  the window. A link lives 15 minutes by default: at a sustained
-  million guesses a second, far beyond what one Worker will serve,
-  the chance of hitting one live name in that window is about
-  5×10⁻¹¹ (expected search time ~300,000 years at that rate), and
-  guesses write no telemetry rows and learn nothing — missing,
-  expired, revoked, and wrong-type names are one generic 404.
-  Raising `DOWNLOAD_TTL_SECONDS` to its 24-hour cap widens the window
-  proportionally; use signed links for anything sensitive. The name
+  the window, and the risk is across all live names at once: for `N`
+  live generated aliases and `G` guesses, the chance of hitting any
+  of them is about `GN/2^64.04` while that is small. A link lives 15
+  minutes by default: at a sustained million guesses a second, far
+  beyond what one Worker will serve, that is about 5×10⁻¹¹ against
+  one live name and 2×10⁻⁹ against fifty (one owner's cap; more
+  owners scale it linearly). Guesses write no telemetry rows and
+  learn nothing — missing, expired, revoked, wrong-type, and
+  rotated-away names are one generic 404. Raising
+  `DOWNLOAD_TTL_SECONDS` to its 24-hour cap widens the window
+  proportionally, and `G` with it. The name
   rides in a URL path, so **Cloudflare access logs can contain it**,
   unlike a guest fragment; application telemetry records only the
   route pattern. Chosen names are guessable by construction:
@@ -176,9 +186,13 @@ Contracts in [TECHNICAL.md](./TECHNICAL.md); the short list:
   else's, and guests have no preflight. Timing is not equalized;
   owners are trusted parties, not hostile tenants.
 - **No key rotation tool.** One master key, one signing secret.
-  Changing the signing secret breaks every outstanding signed link;
-  losing the master key loses the stored bot tokens and telemetry
-  archives. Back both up offline.
+  Changing the signing secret breaks every outstanding link, signed
+  and short alike: alias rows carry a domain-separated HMAC of the
+  secret that minted them — never the secret — and stop resolving
+  under a new one. That HMAC also lets a database reader test guesses
+  at a weak, hand-chosen secret offline, which is one more reason to
+  use a generated one. Losing the master key loses the stored bot
+  tokens and telemetry archives. Back both up offline.
 - **Single-copy storage.** Each chunk is one Telegram message, with
   no replication, and the database holds the only chunk maps.
 - **No quotas or ownership transfer** between owners — sharing is
