@@ -100,7 +100,15 @@ export function FileActions({
         </>
       ) : null}
       {canDelete ? (
-        <Button size="sm" variant="destructive" onClick={remove} disabled={busy}>
+        // Quiet destructive: red text, no filled red block competing
+        // with Open on every row. The confirm dialog is the guard.
+        <Button
+          size="sm"
+          variant="ghost"
+          className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+          onClick={remove}
+          disabled={busy}
+        >
           Delete
         </Button>
       ) : null}

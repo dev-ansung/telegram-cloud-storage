@@ -74,16 +74,16 @@ export function ApiTab() {
       </CardHeader>
       <CardContent className="space-y-4">
         <p className="text-sm text-muted-foreground">
-          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+          <code className="rounded-md bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground">
             {"Authorization: Bearer <token>"}
           </code>{" "}
           for /api; signed links for /transfer. REST errors:{" "}
-          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+          <code className="rounded-md bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground">
             {"{error: {code, message, request_id}}"}
           </code>
           . MCP errors are JSON-RPC.
         </p>
-        <div className="overflow-x-auto rounded-md border">
+        <div className="overflow-x-auto rounded-xl border border-border/80">
           <Table>
             <TableHeader>
               <TableRow>

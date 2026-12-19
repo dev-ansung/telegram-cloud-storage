@@ -41,7 +41,7 @@ export function TelemetryEventTable({
   onRequest,
 }: TelemetryEventTableProps) {
   return (
-    <div className="overflow-x-auto rounded-md border">
+    <div className="overflow-x-auto rounded-xl border border-border/80">
       <Table>
         <TableHeader>
           <TableRow>
@@ -145,15 +145,15 @@ export function TelemetryEventTable({
 
 export function TelemetrySummaryCards({ cards }: { cards: Array<[string, number]> }) {
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
       {cards.map(([label, value]) => (
-        <div key={label} className="rounded-lg bg-muted p-3">
+        <div key={label} className="rounded-2xl border border-border/60 bg-[#f4f9fd] p-4">
           <div
-            className={`text-xl font-bold ${label === "Errors" && value > 0 ? "text-destructive" : ""}`}
+            className={`text-2xl font-bold tracking-tight ${label === "Errors" && value > 0 ? "text-destructive" : ""}`}
           >
             {value}
           </div>
-          <div className="text-sm text-muted-foreground">{label}</div>
+          <div className="mt-0.5 text-[0.8rem] text-muted-foreground">{label}</div>
         </div>
       ))}
     </div>

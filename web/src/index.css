@@ -3,39 +3,46 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/*
+ * Light, airy theme: a very light blue wash, white cards, and one
+ * bright brand blue (#229ed9) for motifs, focus, and progress.
+ * --primary is that blue darkened to #1478ad so white button text
+ * clears WCAG AA (4.9:1; the bright blue alone is only 3.0:1).
+ */
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --radius: 0.875rem;
+  --background: #f2f8fd;
+  --foreground: #0c1d33;
+  --card: #ffffff;
+  --card-foreground: #0c1d33;
+  --popover: #ffffff;
+  --popover-foreground: #0c1d33;
+  --primary: #1478ad;
+  --primary-foreground: #ffffff;
+  --secondary: #e3f0f9;
+  --secondary-foreground: #155a7d;
+  --muted: #edf4fa;
+  --muted-foreground: #54687c;
+  --accent: #e0f0fa;
+  --accent-foreground: #0f4f6e;
+  --destructive: #c2362f;
+  --border: #d9e7f2;
+  --input: #c6dcec;
+  --ring: #229ed9;
+  --brand: #229ed9;
+  --chart-1: #229ed9;
+  --chart-2: #12a594;
+  --chart-3: #f59e0b;
+  --chart-4: #8b5cf6;
+  --chart-5: #f43f5e;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #0c1d33;
+  --sidebar-primary: #1478ad;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e0f0fa;
+  --sidebar-accent-foreground: #0f4f6e;
+  --sidebar-border: #d9e7f2;
+  --sidebar-ring: #229ed9;
 }
 
 @theme inline {
@@ -43,6 +50,13 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --color-brand: var(--brand);
+  /* No webfont fetch: Inter when the device has it, else the native UI face. */
+  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, sans-serif;
+  --shadow-card: 0 1px 2px rgb(18 78 112 / 0.05), 0 16px 36px -16px rgb(18 78 112 / 0.16);
+  --shadow-soft: 0 1px 2px rgb(18 78 112 / 0.05), 0 8px 20px -10px rgb(18 78 112 / 0.14);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -81,6 +95,16 @@
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background font-sans text-foreground antialiased;
+    /* Subtle blue wash behind the white cards — decoration only, so it
+       stays far lighter than any text or control sitting on it. */
+    background-image: radial-gradient(
+        64rem 32rem at 88% -12%,
+        rgb(34 158 217 / 0.15),
+        transparent 62%
+      ), radial-gradient(48rem 28rem at -12% -6%, rgb(34 158 217 / 0.1), transparent 60%),
+      linear-gradient(180deg, #fbfdff 0%, #e8f3fb 100%);
+    background-attachment: fixed;
+    min-height: 100vh;
   }
 }

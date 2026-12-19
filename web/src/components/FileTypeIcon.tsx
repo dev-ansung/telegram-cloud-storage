@@ -1,7 +1,7 @@
 import type { FileKind } from "@/lib/file-kind";
 import { cn } from "@/lib/utils";
 
-/** Small colored file-type icon. Visual only — it never changes the actions. */
+/** File-type icon in a soft colored tile. Visual only — it never changes the actions. */
 export function FileTypeIcon({
   kind,
   className,
@@ -10,5 +10,16 @@ export function FileTypeIcon({
   className?: string;
 }) {
   const Icon = kind.icon;
-  return <Icon aria-hidden="true" className={cn("size-4 shrink-0", kind.className, className)} />;
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "flex size-9 shrink-0 items-center justify-center rounded-[0.7rem]",
+        kind.className,
+        className,
+      )}
+    >
+      <Icon className="size-4.5" />
+    </span>
+  );
 }

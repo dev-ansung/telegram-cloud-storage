@@ -1,4 +1,5 @@
 import { DownloadTab } from "@/components/DownloadTab";
+import { LogoMark } from "@/components/LogoMark";
 import { UploadCard } from "@/components/UploadCard";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -93,34 +94,41 @@ export default function RootApp() {
 
   if (!me) {
     return (
-      <div className="mx-auto flex min-h-screen w-full max-w-sm flex-col justify-center px-4">
-        <h1 className="mb-6 text-2xl font-bold tracking-tight">Telegram Cloud Storage</h1>
-        <div className="space-y-3">
-          <div className="space-y-1.5">
-            <Label htmlFor="rootToken">Password or token</Label>
-            <Input
-              id="rootToken"
-              type="password"
-              autoComplete="current-password"
-              autoCorrect="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void signIn(input);
-              }}
-            />
-          </div>
-          <Button className="w-full" onClick={() => void signIn(input)}>
-            Sign in
-          </Button>
-          {error ? (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          ) : null}
-        </div>
+      <div className="mx-auto flex min-h-screen w-full max-w-sm flex-col justify-center px-4 py-10">
+        <Card className="py-8">
+          <CardContent className="space-y-6 px-6 sm:px-8">
+            <div className="flex flex-col items-center gap-4 text-center">
+              <LogoMark className="size-16" />
+              <h1 className="text-2xl font-bold tracking-tight">Telegram Cloud Storage</h1>
+            </div>
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="rootToken">Password or token</Label>
+                <Input
+                  id="rootToken"
+                  type="password"
+                  autoComplete="current-password"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void signIn(input);
+                  }}
+                />
+              </div>
+              <Button size="lg" className="w-full" onClick={() => void signIn(input)}>
+                Sign in
+              </Button>
+              {error ? (
+                <Alert variant="destructive">
+                  <AlertDescription>{error}</AlertDescription>
+                </Alert>
+              ) : null}
+            </div>
+          </CardContent>
+        </Card>
         <Toaster />
       </div>
     );
@@ -135,19 +143,31 @@ export default function RootApp() {
   const canList = me.scopes.includes("files:read");
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 py-4">
-      <header className="mb-4 flex items-start justify-between gap-4">
-        <h1 className="text-2xl font-bold tracking-tight">Telegram Cloud Storage</h1>
-        <div className="flex shrink-0 items-center gap-3 pt-1 text-sm">
-          <a className="text-muted-foreground underline" href="/dashboard">
+    <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <div className="flex min-w-0 items-center gap-3.5">
+          <LogoMark className="size-11 sm:size-12" />
+          <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Telegram Cloud Storage</h1>
+        </div>
+        {/* Quiet next to the upload card below: one soft pill, no filled
+            button competing with Upload. */}
+        <nav className="ml-auto flex shrink-0 items-center gap-1 rounded-full border border-border/70 bg-card p-1 text-sm shadow-soft">
+          <a
+            className="rounded-full px-3 py-1.5 font-medium text-primary transition-colors hover:bg-accent"
+            href="/dashboard"
+          >
             Dashboard →
           </a>
-          <button type="button" className="text-muted-foreground underline" onClick={signOut}>
+          <button
+            type="button"
+            className="rounded-full px-3 py-1.5 font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            onClick={signOut}
+          >
             Sign out
           </button>
-        </div>
+        </nav>
       </header>
-      <div className="space-y-4">
+      <div className="space-y-5">
         {canUpload ? <UploadCard token={token} connected onUploaded={refresh} /> : null}
         {canList ? (
           <DownloadTab

@@ -1,43 +1,34 @@
 # ![Telegram Cloud Storage — self-hosted file storage with Telegram as the only backend, chunks striped across bots in one private channel](docs/banner.png)
 
-**Turn Telegram into your own cloud storage.**
-
-A lightweight, self-hosted file storage service powered by Telegram
-and Cloudflare Workers. Upload large files, stream video, share
-expiring download links, and give AI agents scoped access to your
-storage — without a dedicated storage server or VPS.
-Built for personal storage and developer workflows. Bot API only:
-no MTProto, no Telegram user sessions.
+A lightweight file storage service powered by Telegram and
+Cloudflare Workers — no storage server, no VPS. Built for personal
+storage and developer workflows. Bot API only: no MTProto, no
+Telegram user sessions.
 
 ## Features
 
-- **Large files** — up to 10 GiB by default, automatic 16 MiB
-  chunking, resumable transfers.
-- **Parallel transfers** — chunks striped across your bot pool,
-  one part in flight per bot. Add bots, add parallelism.
-- **Failover and cross-bot recovery** — a dead bot's unlanded
-  chunks move mid-upload; later, a sibling bot in the same channel
-  forwards its chunk messages to read them.
-- **Deduplication** — a chunk already stored is reused, not
-  re-sent (server-side; clients still upload every byte).
-- **Media streaming** — HTTP `Range` fetches only the chunks it
-  touches, so video playback and seeking work.
-- **REST + MCP** — scoped API tokens, expiring signed links, and
-  an MCP server for Claude Code, Codex, and other agents.
+![Key features: large files up to 10 GiB with automatic chunking; parallel transfers across multiple bots; automatic failover that continues interrupted uploads and retrieves files through other bots; deduplication that reuses identical chunks; media streaming with play and seek without a full download; resumable uploads; file sharing via expiring download links; serverless on Cloudflare Workers and D1, no VPS or storage disk](docs/features.png)
+
+What the grid doesn't say:
+
+- **REST + MCP** — scoped API tokens, and an MCP server for Claude
+  Code, Codex, and other agents.
 - **Dashboard** — browse files, manage bots and tokens, inspect
   every file's chunk map, watch local telemetry. No external
   telemetry.
-- **Serverless** — Cloudflare Worker + D1. Your bots, your channel,
-  your infrastructure.
+- **The fine print** — 16 MiB chunks, one part in flight per bot
+  (add bots, add parallelism); dedup is server-side, so clients
+  still upload every byte; streaming is HTTP `Range`, fetching only
+  the chunks it touches.
 
 ## Screenshots
 
 Every chunk is inspectable — which bot holds it, its hash, message
 id, and whether another file shares it:
 
-<img src="docs/screenshots/file-details.png" width="620" alt="Admin file details: 11 chunks striped across four bots, with hashes and two shared chunks">
+<img src="docs/screenshots/file-details.png" width="620" alt="Admin file details: an 11-chunk video striped across four bots, each chunk with its bot, message id, and hash, one chunk shared with another file">
 
-![The files page: open, download, copy a signed link, or delete](docs/screenshots/files.png)
+![The files page: a drop zone, then every file with open, download, copy a signed link, or delete](docs/screenshots/files.png)
 
 ## How it works
 
@@ -250,8 +241,10 @@ npm run check           # Biome lint + typecheck + web freshness + tests
 
 Page changes: edit `web/`, run `npm run build:web`, and commit the
 regenerated `src/http/admin-html.ts` / `root-html.ts` with it —
-`check` fails if either is stale. Tests use a mock Telegram API and
-SQLite fake D1, not a live end-to-end suite (§18).
+`check` fails if either is stale. README screenshots are regenerated
+from demo fixtures by `scripts/screenshots.mjs`; `docs/banner.png`
+and `docs/features.png` are supplied artwork, not generated here.
+Tests use a mock Telegram API and SQLite fake D1, not a live end-to-end suite (§18).
 
 ## Documentation
 

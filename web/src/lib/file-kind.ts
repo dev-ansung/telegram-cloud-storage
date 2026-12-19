@@ -16,28 +16,52 @@ import {
 export interface FileKind {
   label: string;
   icon: LucideIcon;
-  /** Tailwind text color for the icon. */
+  /** Soft tile behind the icon: tinted background + readable icon color. */
   className: string;
 }
 
-const VIDEO: FileKind = { label: "Video", icon: Clapperboard, className: "text-sky-600" };
-const AUDIO: FileKind = { label: "Audio", icon: FileMusic, className: "text-pink-600" };
-const IMAGE: FileKind = { label: "Image", icon: FileImage, className: "text-amber-600" };
-const DOCUMENT: FileKind = { label: "Document", icon: FileText, className: "text-red-600" };
-const ARCHIVE: FileKind = { label: "Archive", icon: FileArchive, className: "text-stone-500" };
+const VIDEO: FileKind = {
+  label: "Video",
+  icon: Clapperboard,
+  className: "bg-violet-100 text-violet-700",
+};
+const AUDIO: FileKind = {
+  label: "Audio",
+  icon: FileMusic,
+  className: "bg-fuchsia-100 text-fuchsia-700",
+};
+const IMAGE: FileKind = { label: "Image", icon: FileImage, className: "bg-pink-100 text-pink-700" };
+const DOCUMENT: FileKind = {
+  label: "Document",
+  icon: FileText,
+  className: "bg-sky-100 text-sky-700",
+};
+const ARCHIVE: FileKind = {
+  label: "Archive",
+  icon: FileArchive,
+  className: "bg-amber-100 text-amber-700",
+};
 const SPREADSHEET: FileKind = {
   label: "Spreadsheet",
   icon: FileSpreadsheet,
-  className: "text-emerald-600",
+  className: "bg-emerald-100 text-emerald-700",
 };
 const PRESENTATION: FileKind = {
   label: "Presentation",
   icon: Presentation,
-  className: "text-orange-600",
+  className: "bg-orange-100 text-orange-700",
 };
-const CODE: FileKind = { label: "Code", icon: FileCode, className: "text-violet-600" };
-const DESIGN: FileKind = { label: "Design", icon: PenTool, className: "text-purple-600" };
-const GENERIC: FileKind = { label: "File", icon: File, className: "text-muted-foreground" };
+const CODE: FileKind = {
+  label: "Code",
+  icon: FileCode,
+  className: "bg-indigo-100 text-indigo-700",
+};
+const DESIGN: FileKind = {
+  label: "Design",
+  icon: PenTool,
+  className: "bg-purple-100 text-purple-700",
+};
+const GENERIC: FileKind = { label: "File", icon: File, className: "bg-secondary text-primary" };
 
 const BY_EXTENSION: Record<string, FileKind> = {
   mp4: VIDEO,

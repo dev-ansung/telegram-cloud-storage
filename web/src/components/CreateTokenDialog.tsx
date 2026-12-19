@@ -94,7 +94,7 @@ export function CreateTokenDialog({
         </DialogHeader>
         {created ? (
           <div className="space-y-3">
-            <code className="block overflow-x-auto rounded-lg bg-zinc-900 p-3 text-xs break-all text-zinc-100">
+            <code className="block overflow-x-auto rounded-xl bg-[#102f45] p-4 text-xs break-all text-[#e6f3fb]">
               {created}
             </code>
             <Button onClick={() => void copy()}>Copy token</Button>
@@ -115,7 +115,7 @@ export function CreateTokenDialog({
               <Label htmlFor="tokenPreset">Access</Label>
               <select
                 id="tokenPreset"
-                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none"
+                className="flex h-10 w-full rounded-xl border border-input bg-card px-3.5 py-1 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/25"
                 value={preset}
                 onChange={(e) => setPreset(e.target.value)}
               >
@@ -127,7 +127,7 @@ export function CreateTokenDialog({
               </select>
               <p className="text-sm text-muted-foreground">{hint}</p>
             </div>
-            <details className="rounded-lg border p-3">
+            <details className="rounded-xl border border-border/80 bg-[#f7fbfe] p-3.5">
               <summary className="cursor-pointer text-sm font-medium">Set your own value</summary>
               <div className="space-y-1.5 pt-3">
                 <Input

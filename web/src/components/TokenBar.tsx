@@ -25,9 +25,9 @@ export function TokenBar({
 }: TokenBarProps) {
   return (
     <Card>
-      <CardContent className="space-y-3 pt-6">
+      <CardContent className="space-y-3">
         <div className="flex flex-wrap items-end gap-2">
-          <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="w-full space-y-1.5 sm:w-auto sm:min-w-0 sm:flex-1">
             <Label htmlFor="token">Admin API token</Label>
             <Input
               id="token"
@@ -46,11 +46,17 @@ export function TokenBar({
           </div>
           <Button onClick={onConnect}>Connect</Button>
           {connected ? (
-            <Button variant="secondary" onClick={onDisconnect}>
+            <Button variant="ghost" onClick={onDisconnect}>
               Disconnect
             </Button>
           ) : null}
-          <span className={connected ? "text-sm text-green-700" : "text-sm text-muted-foreground"}>
+          <span
+            className={
+              connected
+                ? "rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-700"
+                : "text-sm text-muted-foreground"
+            }
+          >
             {connNote}
           </span>
         </div>

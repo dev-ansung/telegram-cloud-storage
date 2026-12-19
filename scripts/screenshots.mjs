@@ -182,21 +182,22 @@ const browser = await chromium.launch({
   args: ["--no-sandbox", "--force-color-profile=srgb"],
 });
 const context = await browser.newContext({
-  viewport: { width: 1280, height: 800 },
+  viewport: { width: 1280, height: 1080 },
   deviceScaleFactor: 2,
   timezoneId: "America/Los_Angeles",
   locale: "en-US",
 });
-// Crop to what earns space, then bake in a dark frame so the light UI
-// does not flashbang GitHub dark mode. The app has no dark mode; a dark
-// screenshot would be a product that does not exist.
+// Clip to the element that earns the space, then bake in a thin border
+// and rounded corners. The UI is light blue on its own background, so
+// it reads as one card in GitHub light and dark mode alike — no dark
+// frame, and no dark screenshot of a product that has no dark mode.
 async function shot(page, name, clip) {
   const png = await page.screenshot({ clip });
   const frame = await context.newPage();
-  await frame.setViewportSize({ width: clip.width + 28, height: clip.height + 28 });
+  await frame.setViewportSize({ width: clip.width + 4, height: clip.height + 4 });
   await frame.setContent(`<style>*{margin:0}body{background:transparent}
-    #f{display:inline-block;padding:14px;background:#18181b;border:1px solid #2c2c31;
-    border-radius:20px}img{display:block;border-radius:10px;width:${clip.width}px}</style>
+    #f{display:inline-block;border:1px solid #c9dcea;border-radius:18px;overflow:hidden}
+    img{display:block;width:${clip.width}px}</style>
     <div id="f"><img src="data:image/png;base64,${png.toString("base64")}"></div>`);
   await frame.locator("#f").screenshot({ path: resolve(outDir, name), omitBackground: true });
   await frame.close();
@@ -204,14 +205,29 @@ async function shot(page, name, clip) {
 
 const rootPage = await openPage(context, "/", pageHtml("root-html.ts"));
 await rootPage.getByText("vacation-kyoto.mp4").waitFor();
-await shot(rootPage, "files.png", { x: 140, y: 320, width: 1000, height: 470 });
+// The whole files page: header, drop zone, and every demo file.
+const pageBox = await rootPage.locator("#root > div").boundingBox();
+await shot(rootPage, "files.png", {
+  x: Math.round(pageBox.x),
+  y: 0,
+  width: Math.round(pageBox.width),
+  height: Math.round(pageBox.y + pageBox.height),
+});
 
 const download = await openPage(context, "/dashboard", pageHtml("admin-html.ts"), "download");
 await download.getByText("vacation-kyoto.mp4").first().waitFor();
 await download.getByRole("button", { name: "Details" }).first().click();
 await download.getByText(/Manifest hash/).waitFor();
 await download.waitForTimeout(600);
-await shot(download, "file-details.png", { x: 607, y: 0, width: 673, height: 720 });
+await download.evaluate(() => document.activeElement?.blur());
+const sheetBox = await download.locator('[data-slot="sheet-content"]').boundingBox();
+await shot(download, "file-details.png", {
+  x: Math.round(sheetBox.x),
+  y: 0,
+  width: Math.round(sheetBox.width),
+  // Enough for the metadata and the first chunks; the rest is more rows.
+  height: 748,
+});
 
 await browser.close();
 console.log(`screenshots in ${outDir}`);

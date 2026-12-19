@@ -106,7 +106,7 @@ export function TelemetryTab({ token, connected, channels }: TelemetryTabProps) 
           ) : null}
 
           {loading && !summary ? (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
               {["Events", "Errors", "API", "Telegram", "DB", "Audit"].map((label) => (
                 <Skeleton key={label} className="h-16" />
               ))}
@@ -157,7 +157,7 @@ export function TelemetryTab({ token, connected, channels }: TelemetryTabProps) 
                 setBotId(e.target.value);
                 void load(day, 0, { botId: e.target.value });
               }}
-              className="h-9 rounded-md border bg-background px-2 text-sm"
+              className="h-10 rounded-xl border border-input bg-card px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/25"
             >
               <option value="all">All bots</option>
               {channels.map((c) => (

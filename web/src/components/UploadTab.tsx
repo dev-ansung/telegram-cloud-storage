@@ -61,14 +61,14 @@ export function UploadTab({
         channel={channel}
         allowFailover={allowFailover}
       >
-        <details className="rounded-lg border p-3">
+        <details className="rounded-xl border border-border/80 bg-[#f7fbfe] p-3.5">
           <summary className="cursor-pointer text-sm font-medium">Advanced</summary>
           <div className="space-y-4 pt-4">
             <div className="space-y-1.5">
               <Label htmlFor="upChannel">Bot</Label>
               <select
                 id="upChannel"
-                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none"
+                className="flex h-10 w-full rounded-xl border border-input bg-card px-3.5 py-1 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/25"
                 value={channel}
                 onChange={(e) => setChannel(e.target.value)}
               >
@@ -98,7 +98,7 @@ export function UploadTab({
           <CardTitle>Interrupted uploads</CardTitle>
         </CardHeader>
         <CardContent>
-          <details className="rounded-lg border p-3">
+          <details className="rounded-xl border border-border/80 bg-[#f7fbfe] p-3.5">
             <summary className="cursor-pointer text-sm font-medium">Look up an upload</summary>
             <div className="space-y-4 pt-4">
               <div className="space-y-1.5">
@@ -120,7 +120,7 @@ export function UploadTab({
                 </Button>
               </div>
               {lookupOut ? (
-                <pre className="overflow-x-auto rounded-lg bg-zinc-900 p-3 text-xs text-zinc-100">
+                <pre className="overflow-x-auto rounded-xl bg-[#102f45] p-4 text-xs leading-relaxed text-[#e6f3fb]">
                   {lookupOut}
                 </pre>
               ) : null}

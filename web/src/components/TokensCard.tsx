@@ -100,7 +100,7 @@ export function TokensCard({ token }: { token: string }) {
         {note ? null : (
           <>
             <Button onClick={() => setCreateOpen(true)}>Create token</Button>
-            <div className="overflow-x-auto rounded-md border">
+            <div className="overflow-x-auto rounded-xl border border-border/80">
               <Table>
                 <TableHeader>
                   <TableRow>

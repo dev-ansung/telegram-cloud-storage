@@ -48,10 +48,10 @@ function CopyButton({ label, value }: { label: string; value: string }) {
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="min-w-0">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
+    <div className="min-w-0 rounded-xl bg-[#f4f9fd] p-3">
+      <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
       <dd
-        className="flex items-center gap-1 truncate text-sm"
+        className="mt-0.5 flex items-center gap-1 truncate text-sm font-medium"
         title={typeof children === "string" ? children : undefined}
       >
         {children}
@@ -68,7 +68,7 @@ interface FileDetailDrawerProps {
 
 function FileFacts({ meta }: { meta: FileMetadata }) {
   return (
-    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
+    <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
       <Fact label="File id">
         <span className="truncate font-mono text-xs">{meta.file_id}</span>
         <CopyButton label="File id" value={meta.file_id} />
@@ -154,7 +154,7 @@ export function FileDetailDrawer({ token, fileId, onClose }: FileDetailDrawerPro
                 Copy as JSON
               </Button>
             </div>
-            <div className="min-h-0 flex-1 overflow-auto rounded-md border">
+            <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-border/80">
               <Table>
                 <TableHeader>
                   <TableRow>

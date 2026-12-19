@@ -105,7 +105,7 @@ export function SettingsTab({
               <AlertDescription>{channelsError}</AlertDescription>
             </Alert>
           ) : null}
-          <div className="overflow-x-auto rounded-md border">
+          <div className="overflow-x-auto rounded-xl border border-border/80">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -201,7 +201,7 @@ export function SettingsTab({
             Look up
           </Button>
           {jobOut ? (
-            <pre className="overflow-x-auto rounded-lg bg-zinc-900 p-3 text-xs text-zinc-100">
+            <pre className="overflow-x-auto rounded-xl bg-[#102f45] p-4 text-xs leading-relaxed text-[#e6f3fb]">
               {jobOut}
             </pre>
           ) : null}

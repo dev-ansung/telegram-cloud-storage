@@ -10,17 +10,19 @@ export function McpTab() {
       <CardContent className="space-y-4 text-sm">
         <p className="text-muted-foreground">
           Streamable HTTP at{" "}
-          <code className="rounded bg-muted px-1 py-0.5 text-xs">{origin}/mcp</code>. Create a Files
-          token in Settings → Tokens — tools follow its scopes, and Files has no stats:read, so{" "}
-          <code>get_storage_stats</code> won&apos;t appear.
+          <code className="rounded-md bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground">
+            {origin}/mcp
+          </code>
+          . Create a Files token in Settings → Tokens — tools follow its scopes, and Files has no
+          stats:read, so <code>get_storage_stats</code> won&apos;t appear.
         </p>
 
         <div className="space-y-2">
           <p className="font-medium">Connect</p>
-          <pre className="overflow-x-auto rounded-lg bg-zinc-900 p-3 text-xs text-zinc-100">
+          <pre className="overflow-x-auto rounded-xl bg-[#102f45] p-4 text-xs leading-relaxed text-[#e6f3fb]">
             {`claude mcp add --transport http telegram-storage ${origin}/mcp --header "Authorization: Bearer YOUR_SCOPED_API_TOKEN"`}
           </pre>
-          <pre className="overflow-x-auto rounded-lg bg-zinc-900 p-3 text-xs text-zinc-100">
+          <pre className="overflow-x-auto rounded-xl bg-[#102f45] p-4 text-xs leading-relaxed text-[#e6f3fb]">
             {`export TELEGRAM_STORAGE_TOKEN=YOUR_SCOPED_API_TOKEN
 codex mcp add telegram-storage --url ${origin}/mcp --bearer-token-env-var TELEGRAM_STORAGE_TOKEN`}
           </pre>

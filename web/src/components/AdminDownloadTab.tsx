@@ -22,6 +22,7 @@ import {
 import { api } from "@/lib/api";
 import { fileKind } from "@/lib/file-kind";
 import { fmtBytes, fmtDate } from "@/lib/format";
+import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 type SortKey = "name" | "size" | "uploaded";
@@ -92,7 +93,10 @@ export function AdminDownloadTab({
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={() => void load()}>Refresh files</Button>
+          <Button variant="secondary" onClick={() => void load()}>
+            <RefreshCw aria-hidden="true" />
+            Refresh files
+          </Button>
           <Input
             placeholder="Filter by filename…"
             className="min-w-40 flex-1"
@@ -118,12 +122,18 @@ export function AdminDownloadTab({
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : null}
-        <div className="overflow-x-auto rounded-md border">
-          <Table>
-            <TableHeader>
-              <TableRow>
+        {/* Below lg the table's min-content cannot fit, so each row
+            stacks: name + size first, actions full-width below (same
+            pattern as DownloadTab). lg and up is the plain table. */}
+        <div className="overflow-x-auto rounded-xl border border-border/80">
+          <Table className="max-lg:block">
+            <TableHeader className="max-lg:block">
+              <TableRow className="max-lg:grid max-lg:grid-cols-[minmax(0,1fr)_auto]">
                 <SortHead label="Name" sortKey="name" sort={sort} onSort={toggleSort} />
-                <TableHead className="hidden lg:table-cell">Type</TableHead>
+                {/* Type only when there is room to spare: the icon and the
+                  extension already say it, and the width is better
+                  spent on the filename and one line of actions. */}
+                <TableHead className="hidden 2xl:table-cell">Type</TableHead>
                 <SortHead
                   label="Size"
                   sortKey="size"
@@ -132,24 +142,24 @@ export function AdminDownloadTab({
                   align="right"
                   className="text-right"
                 />
-                <TableHead className="hidden text-right md:table-cell">Chunks</TableHead>
-                <TableHead className="hidden md:table-cell">Bots</TableHead>
+                <TableHead className="hidden text-right lg:table-cell">Chunks</TableHead>
+                <TableHead className="hidden lg:table-cell">Bots</TableHead>
                 <SortHead
                   label="Uploaded"
                   sortKey="uploaded"
                   sort={sort}
                   onSort={toggleSort}
-                  className="hidden sm:table-cell"
+                  className="hidden lg:table-cell"
                 />
-                <TableHead>
+                <TableHead className="max-lg:hidden">
                   <span className="sr-only">Actions</span>
                 </TableHead>
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className="max-lg:block">
               {files.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={7} className="text-muted-foreground">
+                <TableRow className="max-lg:block">
+                  <TableCell colSpan={7} className="text-muted-foreground max-lg:block">
                     {appliedQuery ? "No files match your filter." : "No files yet."}
                   </TableCell>
                 </TableRow>
@@ -157,13 +167,16 @@ export function AdminDownloadTab({
                 files.map((f) => {
                   const kind = fileKind(f.filename, f.mime_type);
                   return (
-                    <TableRow key={f.file_id}>
-                      <TableCell>
-                        <div className="flex min-w-0 items-center gap-2">
+                    <TableRow
+                      key={f.file_id}
+                      className="max-lg:grid max-lg:grid-cols-[minmax(0,1fr)_auto]"
+                    >
+                      <TableCell className="min-w-0">
+                        <div className="flex min-w-0 items-center gap-3">
                           <FileTypeIcon kind={kind} />
                           <button
                             type="button"
-                            className="max-w-36 truncate text-left font-medium hover:underline sm:max-w-56"
+                            className="min-w-0 truncate text-left font-medium hover:underline lg:max-w-36 xl:max-w-44 min-[87.5rem]:max-w-64"
                             title={f.filename}
                             onClick={() => setDetailId(f.file_id)}
                           >
@@ -173,31 +186,31 @@ export function AdminDownloadTab({
                             <Badge variant="destructive">{f.status}</Badge>
                           ) : null}
                         </div>
-                        <div className="mt-0.5 pl-6 text-xs text-muted-foreground sm:hidden">
+                        <div className="mt-1 truncate pl-12 text-xs text-muted-foreground lg:hidden">
                           {kind.label} · {fmtDate(f.created_at)}
                         </div>
                       </TableCell>
-                      <TableCell className="hidden whitespace-nowrap lg:table-cell">
+                      <TableCell className="hidden whitespace-nowrap 2xl:table-cell">
                         {kind.label}
                       </TableCell>
-                      <TableCell className="whitespace-nowrap text-right">
+                      <TableCell className="whitespace-nowrap text-right max-lg:self-center">
                         {fmtBytes(f.size_bytes)}
                       </TableCell>
-                      <TableCell className="hidden text-right md:table-cell">
+                      <TableCell className="hidden text-right lg:table-cell">
                         {f.chunk_count}
                       </TableCell>
-                      <TableCell className="hidden whitespace-nowrap md:table-cell">
+                      <TableCell className="hidden whitespace-nowrap lg:table-cell">
                         {f.bot_count === 0
                           ? "—"
                           : f.bot_count === 1
                             ? (f.bot_name ?? "1 bot")
                             : `${f.bot_count} bots`}
                       </TableCell>
-                      <TableCell className="hidden whitespace-nowrap sm:table-cell">
+                      <TableCell className="hidden whitespace-nowrap lg:table-cell">
                         {fmtDate(f.created_at)}
                       </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap gap-1.5">
+                      <TableCell className="max-lg:col-span-2 max-lg:pt-0">
+                        <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap">
                           {f.status === "active" ? (
                             <FileActions
                               token={token}

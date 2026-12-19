@@ -1,5 +1,6 @@
 import { AdminDownloadTab } from "@/components/AdminDownloadTab";
 import { ApiTab } from "@/components/ApiTab";
+import { LogoMark } from "@/components/LogoMark";
 import { McpTab } from "@/components/McpTab";
 import { OverviewTab } from "@/components/OverviewTab";
 import { SettingsTab } from "@/components/SettingsTab";
@@ -11,11 +12,32 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Toaster } from "@/components/ui/sonner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDashboard } from "@/hooks/useDashboard";
+import {
+  Activity,
+  Blocks,
+  Braces,
+  CloudDownload,
+  CloudUpload,
+  LayoutDashboard,
+  type LucideIcon,
+  Settings,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 
 const TAB_KEY = "tcs_admin_tab";
 const TABS = ["overview", "telemetry", "upload", "download", "api", "mcp", "settings"] as const;
 type TabName = (typeof TABS)[number];
+
+/** The real tabs, in order, with the icon the nav shows beside each. */
+const NAV = [
+  { value: "overview", label: "Overview", icon: LayoutDashboard },
+  { value: "telemetry", label: "Telemetry", icon: Activity },
+  { value: "upload", label: "Upload", icon: CloudUpload },
+  { value: "download", label: "Download", icon: CloudDownload },
+  { value: "api", label: "API", icon: Braces },
+  { value: "mcp", label: "MCP", icon: Blocks },
+  { value: "settings", label: "Settings", icon: Settings },
+] as const satisfies ReadonlyArray<{ value: TabName; label: string; icon: LucideIcon }>;
 
 function savedTab(): TabName {
   try {
@@ -67,13 +89,19 @@ export default function App() {
     }
   }, [tab]);
 
+  // Wider than the files page from xl up: the sidebar plus a
+  // seven-column file table need the room, or filenames truncate and
+  // every row's actions wrap.
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 py-4">
-      <header className="mb-4">
-        <h1 className="text-2xl font-bold tracking-tight">Telegram Cloud Storage — Admin</h1>
+    <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-5 sm:py-8 xl:max-w-[96rem]">
+      <header className="mb-6 flex items-center gap-3.5">
+        <LogoMark className="size-11 sm:size-12" />
+        <h1 className="text-xl font-bold tracking-tight sm:text-2xl">
+          Telegram Cloud Storage — Admin
+        </h1>
       </header>
 
-      <div className="space-y-4">
+      <div className="space-y-5">
         <TokenBar
           tokenInput={dash.tokenInput}
           onTokenInput={dash.setTokenInput}
@@ -92,15 +120,26 @@ export default function App() {
             }}
           />
         ) : (
-          <Tabs value={tab} onValueChange={(v) => setTab(v as TabName)}>
-            <TabsList className="sticky top-0 z-10 flex w-full justify-start overflow-x-auto">
-              <TabsTrigger value="overview">Overview</TabsTrigger>
-              <TabsTrigger value="telemetry">Telemetry</TabsTrigger>
-              <TabsTrigger value="upload">Upload</TabsTrigger>
-              <TabsTrigger value="download">Download</TabsTrigger>
-              <TabsTrigger value="api">API</TabsTrigger>
-              <TabsTrigger value="mcp">MCP</TabsTrigger>
-              <TabsTrigger value="settings">Settings</TabsTrigger>
+          <Tabs
+            value={tab}
+            onValueChange={(v) => setTab(v as TabName)}
+            className="gap-5 xl:flex-row xl:items-start xl:gap-5"
+          >
+            {/* One Tabs, two shapes: a scrollable pill bar on small
+                screens, a sticky sidebar card from xl up (below that the
+                table needs the full width, so the nav stays on top). Same triggers,
+                same saved tab, same keyboard behaviour either way. */}
+            <TabsList className="sticky top-3 z-10 flex w-full justify-start gap-1 overflow-x-auto border border-border/70 p-1.5 shadow-soft [scrollbar-width:none] xl:top-6 xl:w-44 xl:shrink-0 xl:flex-col xl:items-stretch xl:overflow-visible xl:rounded-2xl xl:p-2.5">
+              {NAV.map((item) => (
+                <TabsTrigger
+                  key={item.value}
+                  value={item.value}
+                  className="xl:h-11 xl:flex-none xl:justify-start xl:px-3.5"
+                >
+                  <item.icon aria-hidden="true" />
+                  {item.label}
+                </TabsTrigger>
+              ))}
             </TabsList>
             <TabsContent value="overview">
               <OverviewTab
