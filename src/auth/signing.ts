@@ -4,6 +4,15 @@
 // `base64url(payload).base64url(mac)`. Verified with a constant-time MAC
 // comparison. Capabilities bind version, subject, scope, expiry, method,
 // and (for uploads) max part size to one upload or file.
+//
+// Four capability types, one per scope: part write, download, upload
+// invitation, guest session. The scope is domain separation, not just a
+// claim: the MAC covers `tcs/capability/v1/<scope>` before the payload,
+// so a MAC minted for one type can never verify as another even if a
+// future claim shape collides. Part and download links minted before
+// domain separation (MAC over the payload alone) still verify, for those
+// two scopes only — invitations and guest sessions never existed in the
+// legacy form, so they get no legacy path.
 
 import {
   base64UrlDecode,
@@ -21,10 +30,23 @@ export interface SignedCapability {
   exp: number;
   max_part_size?: number;
   methods: string[];
+  /** Invitation and guest session only: the owner the upload belongs to. */
+  owner?: string;
+  /** Invitation only: largest file, in bytes, the guest may start. */
+  max_size?: number;
 }
 
 export const UPLOAD_SCOPE = "upload:part";
 export const DOWNLOAD_SCOPE = "download";
+export const INVITATION_SCOPE = "upload:invite";
+export const GUEST_SESSION_SCOPE = "upload:guest";
+
+/** Scopes that existed before domain-separated MACs. */
+const LEGACY_SCOPES = new Set([UPLOAD_SCOPE, DOWNLOAD_SCOPE]);
+
+function macInput(scope: string, payload: string): string {
+  return `tcs/capability/v1/${scope}\n${payload}`;
+}
 
 async function hmacKey(secret: string): Promise<CryptoKey> {
   return crypto.subtle.importKey(
@@ -47,11 +69,39 @@ export async function signCapability(
   }
   const payload = base64UrlEncode(utf8Bytes(canonicalJson(capability)));
   const key = await hmacKey(secret);
-  const mac = await crypto.subtle.sign("HMAC", key, utf8Bytes(payload));
+  const mac = await crypto.subtle.sign("HMAC", key, utf8Bytes(macInput(capability.scope, payload)));
   return `${payload}.${base64UrlEncode(new Uint8Array(mac))}`;
 }
 
-export async function verifyCapability(token: string, secret: string): Promise<SignedCapability> {
+/** Domain-separated MAC, plus the legacy payload-only MAC for the two
+ *  scopes that predate it. */
+async function macMatches(
+  scope: string,
+  payload: string,
+  macBytes: Uint8Array,
+  secret: string,
+): Promise<boolean> {
+  const key = await hmacKey(secret);
+  const sign = async (input: string) =>
+    new Uint8Array(await crypto.subtle.sign("HMAC", key, utf8Bytes(input)));
+  if (timingSafeEqual(macBytes, await sign(macInput(scope, payload)))) return true;
+  return LEGACY_SCOPES.has(scope) && timingSafeEqual(macBytes, await sign(payload));
+}
+
+export interface VerifyOptions {
+  /** Skip the expiry check. Only invitation redemption uses this: expiry
+   *  stops a *new* redemption, but a guest recovering the session it
+   *  already redeemed must not be locked out by the 15-minute window.
+   *  The caller enforces expiry itself for anything new. */
+  allowExpired?: boolean;
+  now?: Date;
+}
+
+export async function verifyCapability(
+  token: string,
+  secret: string,
+  options: VerifyOptions = {},
+): Promise<SignedCapability> {
   const fail = () =>
     new HttpError(401, "invalid_capability", "Invalid or expired transfer capability");
   const parts = token.split(".");
@@ -66,15 +116,17 @@ export async function verifyCapability(token: string, secret: string): Promise<S
   } catch {
     throw fail();
   }
-  const key = await hmacKey(secret);
-  const expected = new Uint8Array(await crypto.subtle.sign("HMAC", key, utf8Bytes(payload)));
-  if (!timingSafeEqual(macBytes, expected)) throw fail();
   let capability: SignedCapability;
   try {
     capability = JSON.parse(new TextDecoder().decode(payloadBytes)) as SignedCapability;
   } catch {
     throw fail();
   }
+  // The scope is read before the MAC checks out, but only to pick the
+  // domain the MAC must cover: editing the scope edits the expected MAC
+  // input too, so nothing here trusts the payload.
+  if (typeof capability.scope !== "string") throw fail();
+  if (!(await macMatches(capability.scope, payload, macBytes, secret))) throw fail();
   if (
     capability.v !== 1 ||
     typeof capability.sub !== "string" ||
@@ -86,7 +138,9 @@ export async function verifyCapability(token: string, secret: string): Promise<S
   ) {
     throw fail();
   }
-  if (capability.exp * 1000 <= Date.now()) throw fail();
+  if (!options.allowExpired && capability.exp * 1000 <= (options.now?.getTime() ?? Date.now())) {
+    throw fail();
+  }
   return capability;
 }
 
@@ -123,6 +177,51 @@ export async function mintDownloadCapability(
       scope: DOWNLOAD_SCOPE,
       exp: Math.floor(Date.now() / 1000) + ttlSeconds,
       methods: ["GET", "HEAD"],
+    },
+    secret,
+  );
+}
+
+/** Mint a one-file upload invitation (TECHNICAL.md §12.4). The subject is
+ *  the invitation's random ID; owner and size allowance are bound in, so
+ *  the guest chooses neither. */
+export async function mintInvitationCapability(
+  invitationId: string,
+  ownerId: string,
+  maxSize: number,
+  expiresAt: Date,
+  secret: string,
+): Promise<string> {
+  return signCapability(
+    {
+      v: 1,
+      sub: invitationId,
+      scope: INVITATION_SCOPE,
+      exp: Math.floor(expiresAt.getTime() / 1000),
+      methods: ["POST"],
+      owner: ownerId,
+      max_size: maxSize,
+    },
+    secret,
+  );
+}
+
+/** Mint the guest's credential for one redeemed session (§12.4): status,
+ *  complete, cancel — that session only, expiring with the session. */
+export async function mintGuestSessionCapability(
+  uploadId: string,
+  ownerId: string,
+  sessionExpiresAt: string,
+  secret: string,
+): Promise<string> {
+  return signCapability(
+    {
+      v: 1,
+      sub: uploadId,
+      scope: GUEST_SESSION_SCOPE,
+      exp: Math.floor(Date.parse(sessionExpiresAt) / 1000),
+      methods: ["GET", "POST", "DELETE"],
+      owner: ownerId,
     },
     secret,
   );

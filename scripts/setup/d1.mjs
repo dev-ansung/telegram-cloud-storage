@@ -31,6 +31,7 @@ export const KNOWN_TABLES = new Set([
   "telemetry_archives",
   "physical_chunks",
   "owners",
+  "upload_invitations",
   "d1_migrations",
   "sqlite_sequence",
 ]);

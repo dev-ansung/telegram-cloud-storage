@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Sharing links, both directions** — **Share** on a file puts its
+  signed link in one dialog: locally generated QR code, copy, native
+  share. **Request a file** mints a one-file guest upload link
+  (15 minutes, up to 1 GiB, your own files) that anyone can use from
+  a minimal no-login page, through the same resumable multipart
+  engine. Redemption is atomic and recoverable by the same browser
+  only; capabilities are domain-separated per type, with legacy
+  part/download links still valid. Migration `0007_guest_uploads`;
+  apply it before deploying. [TECHNICAL.md](./TECHNICAL.md) §12.4.
+
 ## v0.1.0-beta — 2026-12-19
 
 First public release. Self-hosted file storage on one Cloudflare

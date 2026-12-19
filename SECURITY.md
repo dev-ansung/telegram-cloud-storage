@@ -41,11 +41,20 @@ Fixes land on the latest release. There are no backported patches.
   it can reach every file by ID, see all owners in the dashboard,
   manage tokens and bots, and read telemetry. Treat it as a
   superuser credential, not a daily driver.
-- **Signed links are bearer credentials.** A download or upload link
-  is HMAC-signed, scoped to one file or session, and short-lived —
-  and anyone holding it can use it until it expires. Minting one is
-  ownership-checked; using one is not, which is what makes a link
-  shareable. There is no per-link revocation.
+- **Signed links are bearer secrets.** A download, upload, or
+  file-request link is HMAC-signed, scoped to one file, session, or
+  single guest upload, and short-lived — and anyone holding it can
+  use it until it expires. Minting one is ownership-checked; using
+  one is not, which is what makes a link shareable. There is no
+  per-link revocation.
+- **A file-request link admits one guest, once.** It is bound to the
+  issuing token's owner, one file up to 1 GiB, and 15 minutes to
+  redeem; the first browser to redeem it is the guest, a second is
+  refused, and the guest credential reaches only that session's
+  status, completion, and cancel — no listing, reading, or deleting.
+  The capability rides in a URL fragment and request bodies, never a
+  query string, and QR codes are generated in the page. Forwarding
+  the link forwards the invitation; that is what a bearer link is.
 - **Bot tokens are encrypted at rest** (AES-256-GCM under your
   master key) and never returned by the API, written to telemetry,
   or put in errors. Telemetry records operations, not bodies,
@@ -144,7 +153,8 @@ Contracts in [TECHNICAL.md](./TECHNICAL.md); the short list:
   archives. Back both up offline.
 - **Single-copy storage.** Each chunk is one Telegram message, with
   no replication, and the database holds the only chunk maps.
-- **No sharing, quotas, or ownership transfer** between owners, and
+- **No quotas or ownership transfer** between owners — sharing is
+  short-lived capability links, not access grants — and
   some scopes stay instance-wide: aggregate stats and bot-pool
   management are not per-owner.
 - **Beta.** Load testing has not been done, backup/restore is

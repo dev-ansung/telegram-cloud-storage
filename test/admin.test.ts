@@ -92,7 +92,9 @@ describe("admin dashboard (GET /dashboard)", () => {
       // Filetype-agnostic files: one primary "Open" action per file (the
       // browser plays video/audio/PDF/images inline and downloads the
       // rest). No Watch/Listen buttons, no in-page player.
-      expect(res.text).toContain("Copy signed link");
+      // Sharing is one dialog (link, QR, native share), both directions.
+      expect(res.text).toContain("Request a file");
+      expect(res.text).toContain("Copy link");
       expect(res.text).not.toContain('"Watch"');
       expect(res.text).not.toContain('"Listen"');
       expect(res.text).not.toContain("playerOverlay");

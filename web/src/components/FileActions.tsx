@@ -1,6 +1,6 @@
+import { ShareAction } from "@/components/ShareDialog";
 import { Button } from "@/components/ui/button";
 import { api, mintDownloadUrl } from "@/lib/api";
-import { fmtTime } from "@/lib/format";
 import { absUrl } from "@/lib/tokens";
 import type { FileInfo } from "@/lib/types";
 import { useState } from "react";
@@ -10,13 +10,13 @@ interface FileActionsProps {
   token: string;
   file: FileInfo;
   /** False when the token lacks files:download — no signed link can be
-   *  minted, so Open / Download / Copy simply do not exist. */
+   *  minted, so Open / Download / Share simply do not exist. */
   canDownload?: boolean;
   canDelete?: boolean;
   onFilesChanged: () => Promise<void>;
 }
 
-/** Open / Download / Copy signed link / Delete for one active file.
+/** Open / Download / Share / Delete for one active file.
  *  Filetype-agnostic: Open opens the signed link in a new tab — the
  *  browser plays video/audio/PDF/images inline and downloads the rest. */
 export function FileActions({
@@ -27,7 +27,6 @@ export function FileActions({
   onFilesChanged,
 }: FileActionsProps) {
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -42,20 +41,6 @@ export function FileActions({
     run(async () => {
       const res = await mintDownloadUrl(token, f.file_id);
       window.open(download ? `${res.download_url}&download=1` : absUrl(res.download_url), "_blank");
-    });
-
-  const copyLink = () =>
-    run(async () => {
-      const res = await mintDownloadUrl(token, f.file_id);
-      const url = absUrl(res.download_url);
-      if (!navigator.clipboard?.writeText) {
-        window.prompt(`Copy the signed link (expires ${fmtTime(res.expires_at)}):`, url);
-        return;
-      }
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-      toast.success(`Signed link copied — expires ${fmtTime(res.expires_at)}`);
-      window.setTimeout(() => setCopied(false), 1500);
     });
 
   const remove = () => {
@@ -87,16 +72,16 @@ export function FileActions({
           <Button size="sm" variant="secondary" onClick={() => void open(true)} disabled={busy}>
             Download
           </Button>
-          <Button size="sm" variant="secondary" onClick={() => void copyLink()} disabled={busy}>
-            {copied ? (
-              "Copied"
-            ) : (
-              <>
-                <span className="sm:hidden">Copy link</span>
-                <span className="hidden sm:inline">Copy signed link</span>
-              </>
-            )}
-          </Button>
+          <ShareAction
+            label="Share"
+            title="Share file"
+            description={`Anyone with this link can download ${f.filename} until it expires.`}
+            disabled={busy}
+            mint={async () => {
+              const res = await mintDownloadUrl(token, f.file_id);
+              return { url: absUrl(res.download_url), expiresAt: res.expires_at };
+            }}
+          />
         </>
       ) : null}
       {canDelete ? (

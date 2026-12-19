@@ -21,7 +21,7 @@ import {
   telemetrySummaryRoute,
 } from "../telemetry/routes";
 import { adminFilesRoute, fileMetadataRoute } from "./admin-file-routes";
-import { adminPageResponse, rootPageResponse } from "./admin-ui";
+import { adminPageResponse, guestPageResponse, rootPageResponse } from "./admin-ui";
 import {
   createChannelRoute,
   disableChannelRoute,
@@ -47,6 +47,13 @@ import {
   getUploadRoute,
   listFilesRoute,
 } from "./file-routes";
+import {
+  createInvitationRoute,
+  guestCancelRoute,
+  guestCompleteRoute,
+  guestStatusRoute,
+  redeemInvitationRoute,
+} from "./guest-routes";
 import { type RouteEntry, jsonResponse } from "./route-helpers";
 import { createTokenRoute, listTokensRoute, meRoute, revokeTokenRoute } from "./token-routes";
 import { getTransferDownload, putUploadPart } from "./transfer-routes";
@@ -69,6 +76,18 @@ const ROUTES: RouteEntry[] = [
     handler: getTransferDownload,
   },
   { methods: ["POST"], pattern: ["api", "uploads"], handler: createUploadRoute },
+  // File requests (§12.4): authenticated mint, capability-only guest
+  // calls. Capabilities ride in bodies and a header, never the path,
+  // so route names and resource IDs stay clean in telemetry.
+  { methods: ["POST"], pattern: ["api", "upload-invitations"], handler: createInvitationRoute },
+  { methods: ["POST"], pattern: ["api", "guest", "redeem"], handler: redeemInvitationRoute },
+  { methods: ["GET"], pattern: ["api", "guest", "uploads", ":id"], handler: guestStatusRoute },
+  {
+    methods: ["POST"],
+    pattern: ["api", "guest", "uploads", ":id", "complete"],
+    handler: guestCompleteRoute,
+  },
+  { methods: ["DELETE"], pattern: ["api", "guest", "uploads", ":id"], handler: guestCancelRoute },
   { methods: ["GET"], pattern: ["api", "uploads", ":id"], handler: getUploadRoute },
   {
     methods: ["POST"],
@@ -199,6 +218,10 @@ async function publicRoute(
   if (method === "GET" && url.pathname === "/dashboard") {
     ctx.telemetry.routeName = "GET /dashboard";
     return adminPageResponse();
+  }
+  if (method === "GET" && url.pathname === "/request") {
+    ctx.telemetry.routeName = "GET /request";
+    return guestPageResponse();
   }
   if (method === "GET" && url.pathname === "/admin") {
     ctx.telemetry.routeName = "GET /admin";

@@ -4,6 +4,7 @@
 // GET /dashboard, both built on the management APIs.
 
 import { type Env, buildContext } from "./context";
+import { deleteExpiredRedemptions } from "./db/guest-redemptions";
 import { handleRequest } from "./http/router";
 import { processDueCleanupJobs } from "./storage/cleanup-service";
 import { reclaimExpiredUploads } from "./storage/upload-service";
@@ -17,8 +18,9 @@ export default {
     return handleRequest(request, env, { waitUntil: (p) => ctx.waitUntil(p) });
   },
 
-  /** Cron trigger (§10.2, §8.6, §17): cleanup work, expired upload
-   *  reclaim, and telemetry cold archive/prune. Every 5 minutes. */
+  /** Cron trigger (§10.2, §8.6, §12.4, §17): cleanup work, expired
+   *  upload reclaim, redemption retention, and telemetry cold
+   *  archive/prune. Every 5 minutes. */
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
     const appCtx = await buildContext(env);
     ctx.waitUntil(
@@ -27,6 +29,7 @@ export default {
         try {
           await processDueCleanupJobs(appCtx);
           await reclaimExpiredUploads(appCtx);
+          await deleteExpiredRedemptions(appCtx.db, appCtx.now().toISOString());
           await archiveAndPruneTelemetry(appCtx);
           appCtx.telemetry.record({
             category: "system",

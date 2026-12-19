@@ -30,6 +30,7 @@ const MIGRATIONS = [
   "0004_chunk_dedup.sql",
   "0005_upload_creator.sql",
   "0006_ownership.sql",
+  "0007_guest_uploads.sql",
 ];
 const whoamiTable = (rows) =>
   [

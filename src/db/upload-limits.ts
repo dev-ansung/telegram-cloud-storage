@@ -4,7 +4,6 @@
 // split into — are capped. Constants, not config: the defaults are far
 // above personal use, and every new env var is a setup question.
 
-import { run } from "./index";
 import type { UploadSessionRow } from "./repositories";
 
 /** Live (not yet expired, not terminal) sessions one owner may hold.
@@ -22,17 +21,14 @@ export const MAX_CHUNKS_PER_FILE = 4096;
 /**
  * Insert a session only if its owner is under the live-session cap.
  * One conditional INSERT, so concurrent creates cannot race past the
- * cap between a count and a write. Returns false when capped.
+ * cap between a count and a write; zero changes means capped.
  * Expired-but-not-yet-reclaimed sessions do not count: the cron runs
  * every five minutes, and a stale session must not block a real upload.
+ * A statement, not a call, so session creation can batch it atomically
+ * with the routing snapshot (upload-create.ts).
  */
-export async function insertUploadSessionCapped(
-  db: D1Database,
-  row: UploadSessionRow,
-  now: string,
-): Promise<boolean> {
-  const result = await run(
-    db,
+export function cappedSessionStatement(row: UploadSessionRow, now: string): [string, unknown[]] {
+  return [
     `INSERT INTO upload_sessions
        (id, idempotency_key, request_fingerprint, filename, mime_type, expected_size,
         chunk_size, total_chunks, preferred_channel_id, active_channel_id, routing_version,
@@ -44,28 +40,29 @@ export async function insertUploadSessionCapped(
          AND status IN ('created', 'uploading', 'finalizing')
          AND expires_at > ?
      ) < ?`,
-    row.id,
-    row.idempotency_key,
-    row.request_fingerprint,
-    row.filename,
-    row.mime_type,
-    row.expected_size,
-    row.chunk_size,
-    row.total_chunks,
-    row.preferred_channel_id,
-    row.active_channel_id,
-    row.routing_version,
-    row.status,
-    row.version,
-    row.created_at,
-    row.expires_at,
-    row.completed_at,
-    row.created_by_token_id ?? null,
-    row.owner_id,
-    row.owner_id,
-    row.owner_id,
-    now,
-    MAX_LIVE_SESSIONS_PER_OWNER,
-  );
-  return (result.meta?.changes ?? 0) === 1;
+    [
+      row.id,
+      row.idempotency_key,
+      row.request_fingerprint,
+      row.filename,
+      row.mime_type,
+      row.expected_size,
+      row.chunk_size,
+      row.total_chunks,
+      row.preferred_channel_id,
+      row.active_channel_id,
+      row.routing_version,
+      row.status,
+      row.version,
+      row.created_at,
+      row.expires_at,
+      row.completed_at,
+      row.created_by_token_id ?? null,
+      row.owner_id,
+      row.owner_id,
+      row.owner_id,
+      now,
+      MAX_LIVE_SESSIONS_PER_OWNER,
+    ],
+  ];
 }

@@ -1,0 +1,165 @@
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { qrMatrix, qrPath } from "@/lib/qr";
+import { useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+
+export interface ShareLink {
+  url: string;
+  expiresAt: string;
+  /** One plain line about what the link does, e.g. its size allowance. */
+  note?: string;
+}
+
+interface ShareActionProps {
+  /** Trigger label, in the user's words: "Share", "Request a file". */
+  label: string;
+  title: string;
+  description: string;
+  /** Mint a fresh link. Called on every open, so the dialog never
+   *  shows a link that expired while the page sat there. */
+  mint: () => Promise<ShareLink>;
+  size?: "sm" | "default";
+  disabled?: boolean;
+}
+
+/** "6:29 PM" today, a date once it is not — links live minutes. */
+function fmtExpiry(iso: string): string {
+  const at = new Date(iso);
+  return at.toDateString() === new Date().toDateString()
+    ? at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+    : at.toLocaleString(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      });
+}
+
+/**
+ * The one sharing dialog, for sending a file and for requesting one:
+ * the link is the feature, QR and native share are ways to move it.
+ * Copy is the primary action; the QR is for the phone in front of you.
+ */
+export function ShareAction({
+  label,
+  title,
+  description,
+  mint,
+  size = "sm",
+  disabled,
+}: ShareActionProps) {
+  const [open, setOpen] = useState(false);
+  const [link, setLink] = useState<ShareLink | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const urlInput = useRef<HTMLInputElement>(null);
+
+  const show = async () => {
+    setOpen(true);
+    setLink(null);
+    setError(null);
+    setCopied(false);
+    try {
+      setLink(await mint());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const copy = async () => {
+    if (!link) return;
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("no clipboard");
+      await navigator.clipboard.writeText(link.url);
+    } catch {
+      // Clipboard refused (permissions, insecure context): select the
+      // link so one keystroke or long-press finishes the job.
+      urlInput.current?.focus();
+      urlInput.current?.select();
+      toast("Link selected — copy it from the field.");
+      return;
+    }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 2000);
+  };
+
+  const nativeShare = async () => {
+    if (!link) return;
+    try {
+      await navigator.share({ title, url: link.url });
+    } catch {
+      // Dismissed or unsupported mid-flight: the link is still here.
+    }
+  };
+
+  const matrix = useMemo(() => (link ? qrMatrix(link.url) : null), [link]);
+  const canNativeShare = typeof navigator !== "undefined" && "share" in navigator;
+
+  return (
+    <>
+      <Button size={size} variant="secondary" onClick={() => void show()} disabled={disabled}>
+        {label}
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription>{description}</DialogDescription>
+          </DialogHeader>
+          {error ? (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          ) : !link || !matrix ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">Making a link…</p>
+          ) : (
+            <div className="space-y-4">
+              <svg
+                viewBox={`0 0 ${matrix.length} ${matrix.length}`}
+                className="mx-auto size-56 rounded-xl border border-border/70 bg-white"
+                role="img"
+                aria-label={`QR code for this ${title.toLowerCase()} link`}
+                shapeRendering="crispEdges"
+              >
+                <rect width={matrix.length} height={matrix.length} fill="#ffffff" />
+                <path d={qrPath(matrix)} fill="#0c1d33" />
+              </svg>
+              <div className="space-y-1.5">
+                <Input
+                  ref={urlInput}
+                  readOnly
+                  value={link.url}
+                  aria-label="Share link"
+                  onFocus={(e) => e.target.select()}
+                  className="text-xs"
+                />
+                <p className="text-center text-sm text-muted-foreground">
+                  {link.note ? `${link.note} ` : ""}Expires {fmtExpiry(link.expiresAt)}.
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <Button className="flex-1" onClick={() => void copy()}>
+                  {copied ? "Copied" : "Copy link"}
+                </Button>
+                {canNativeShare ? (
+                  <Button variant="secondary" onClick={() => void nativeShare()}>
+                    Share…
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

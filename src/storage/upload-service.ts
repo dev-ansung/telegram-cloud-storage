@@ -13,7 +13,6 @@ import { mintUploadCapability } from "../auth/signing";
 import type { AppContext } from "../context";
 import { newId, nowIso } from "../context";
 import { sha256Hex } from "../crypto/utils";
-import { insertPartAssignments } from "../db/assignments";
 import { insertFreshPartIfActive } from "../db/physical-chunks";
 import {
   type UploadPartRow,
@@ -26,7 +25,6 @@ import {
   findUploadPart,
   findUploadSession,
   insertIdempotencyKey,
-  insertUploadCandidates,
   listEnabledChannels,
   listFileChunks,
   listUploadCandidates,
@@ -34,11 +32,8 @@ import {
   setCandidateState,
   setSessionStatus,
 } from "../db/repositories";
-import {
-  MAX_CHUNKS_PER_FILE,
-  MAX_LIVE_SESSIONS_PER_OWNER,
-  insertUploadSessionCapped,
-} from "../db/upload-limits";
+import { insertUploadSession } from "../db/upload-create";
+import { MAX_CHUNKS_PER_FILE, MAX_LIVE_SESSIONS_PER_OWNER } from "../db/upload-limits";
 import {
   HttpError,
   badRequest,
@@ -95,7 +90,7 @@ export interface UploadSessionInfo {
 
 const MIME_RE = /^[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]{0,126}\/[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]{0,126}$/;
 
-function validateCreateInput(
+export function validateCreateInput(
   ctx: AppContext,
   input: CreateUploadInput,
 ): {
@@ -166,7 +161,8 @@ async function findIdempotentSession(
   return session ? sessionInfo(ctx, session) : null;
 }
 
-/** Persist a new session, its routing snapshot, and its idempotency key. */
+/** Persist a new session, its routing snapshot, and its idempotency
+ *  key in one atomic batch (db/upload-create.ts). */
 async function persistSession(
   ctx: AppContext,
   session: UploadSessionRow,
@@ -176,47 +172,57 @@ async function persistSession(
   fingerprint: string,
   nowStr: string,
 ): Promise<void> {
-  if (!(await insertUploadSessionCapped(ctx.db, session, nowStr))) {
-    throw rateLimited(
-      `Too many live upload sessions (limit ${MAX_LIVE_SESSIONS_PER_OWNER} per owner); finish, cancel, or let some expire first`,
-    );
-  }
   const assigned = new Set(assignments);
-  await insertUploadCandidates(
+  const created = await insertUploadSession(
     ctx.db,
+    session,
     candidates.map((c, i) => ({
       upload_id: session.id,
       ordinal: i,
       storage_channel_id: c.id,
-      state: assigned.has(c.id) ? "active" : "pending",
+      state: assigned.has(c.id) ? ("active" as const) : ("pending" as const),
       failure_code: null,
       updated_at: nowStr,
     })),
-  );
-  await insertPartAssignments(
-    ctx.db,
     assignments.map((channelId, part) => ({
       upload_id: session.id,
       part_number: part,
       storage_channel_id: channelId,
       updated_at: nowStr,
     })),
+    input.idempotencyKey
+      ? {
+          key: scopedUploadKey(ctx, input.idempotencyKey),
+          operation: "uploads:create",
+          request_fingerprint: fingerprint,
+          resource_id: session.id,
+          created_at: nowStr,
+          expires_at: session.expires_at,
+        }
+      : null,
+    nowStr,
   );
-  if (input.idempotencyKey) {
-    await insertIdempotencyKey(ctx.db, {
-      key: scopedUploadKey(ctx, input.idempotencyKey),
-      operation: "uploads:create",
-      request_fingerprint: fingerprint,
-      resource_id: session.id,
-      created_at: nowStr,
-      expires_at: session.expires_at,
-    });
+  if (!created) {
+    throw rateLimited(
+      `Too many live upload sessions (limit ${MAX_LIVE_SESSIONS_PER_OWNER} per owner); finish, cancel, or let some expire first`,
+    );
   }
+}
+
+/**
+ * Server-side creation overrides, never client input: guest redemption
+ * (§12.4) has already authorized one predetermined session for the
+ * invitation's owner, with no actor token. Routes and MCP pass nothing.
+ */
+export interface CreateUploadInternal {
+  uploadId?: string;
+  ownerId?: string;
 }
 
 export async function createUpload(
   ctx: AppContext,
   input: CreateUploadInput,
+  internal: CreateUploadInternal = {},
 ): Promise<UploadSessionInfo> {
   const { filename, mimeType, size } = validateCreateInput(ctx, input);
   const now = ctx.now();
@@ -243,7 +249,7 @@ export async function createUpload(
   if (enabled.length === 0) {
     throw unprocessable("No enabled storage destination is available", "no_destination");
   }
-  const uploadId = newId("upl_");
+  const uploadId = internal.uploadId ?? newId("upl_");
   const placed = await selectCandidates(
     uploadId,
     enabled.map((c) => ({ id: c.id, name: c.name, priority: c.priority })),
@@ -278,8 +284,9 @@ export async function createUpload(
     expires_at: expiresAt,
     completed_at: null,
     created_by_token_id: ctx.actor?.tokenId ?? null,
-    // No actor is a system upload (telemetry archive): NULL, root-only.
-    owner_id: ctx.actor?.ownerId ?? null,
+    // No actor and no override is a system upload (telemetry archive):
+    // NULL, root-only. A guest session carries the invitation's owner.
+    owner_id: internal.ownerId ?? ctx.actor?.ownerId ?? null,
   };
   await persistSession(ctx, session, candidates, assignments, input, fingerprint, nowStr);
   return sessionInfo(ctx, session);

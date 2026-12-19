@@ -8,12 +8,14 @@
       "coverage/**",
       "web/dist/**",
       "web/dist-root/**",
+      "web/dist-guest/**",
       "web/node_modules/**",
       "web/tsconfig.json",
       "web/tsconfig.app.json",
       "web/tsconfig.node.json",
       "src/http/admin-html.ts",
-      "src/http/root-html.ts"
+      "src/http/root-html.ts",
+      "src/http/guest-html.ts"
     ]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },

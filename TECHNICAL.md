@@ -38,7 +38,8 @@ polling, alerting (§10.3, §12, §13, §18.4).
 ## 3. Components
 
 Architecture diagram and plane split: [DESIGN.md](./DESIGN.md#2-metadatadata-plane-separation-d1-is-the-map-telegram-is-the-bytes) §2. Cron
-`*/5` runs cleanup, expiry, telemetry archival (§16).
+`*/5` runs cleanup, expiry, redemption retention, telemetry
+archival (§16).
 
 `buildContext` validates config and both secrets before routing,
 so invalid config makes **every** route 500, including `/healthz`
@@ -56,12 +57,12 @@ and the pages.
 | `src/auth/`, `src/crypto/` | API tokens, HMAC capabilities, AES-GCM |
 | `src/db/` | All SQL, grouped by concern |
 | `src/mcp/`, `src/telemetry/` | MCP transport/tools; events, archive, routes |
-| `web/` | React source for `/` and `/dashboard` (separate package) |
+| `web/` | Page source: React `/` and `/dashboard`, framework-free `/request` (separate package) |
 | `migrations/`, `test/` | D1 migrations; Vitest suite (mock Telegram, fake D1, mocked setup wizard) |
 | `scripts/` | Setup wizard (`setup.mjs`, `setup/`), deploy config detection, web-freshness check, screenshots |
 
 REST and MCP call the same services. Pages build to single HTML
-files committed as `src/http/root-html.ts` and `admin-html.ts`.
+files committed as `src/http/*-html.ts`.
 
 ## 4. Telegram pool model
 
@@ -199,7 +200,8 @@ Migrations are the schema; this is only a map. Entity diagram:
 `0002_part_assignments`, `0003_telemetry`, `0004_chunk_dedup`
 (`physical_chunks` + links), `0005_upload_creator`
 (`created_by_token_id`), `0006_ownership` (`owners`; `owner_id` on
-tokens, sessions, files). Upgrade = apply new migrations, then
+tokens, sessions, files), `0007_guest_uploads`
+(`upload_invitations`, §12.4). Upgrade = apply new migrations, then
 deploy promptly — old code running against 0006 inserts NULL
 session/file owners, which read as system. There is no downgrade
 path. 0004 backfills active files and live staging only, and does
@@ -214,6 +216,7 @@ archive files/sessions, which stay NULL (system, §12).
 | `physical_chunks` | One row per confirmed Telegram document: content hash, origin, `live`/`retiring`/`retired` |
 | `upload_sessions`, `upload_session_candidates`, `upload_part_assignments`, `upload_parts` | Session state (incl. creator token, nullable), candidate snapshot, part→bot map, accepted staging parts |
 | `owners`, `api_tokens`, `idempotency_keys` | Owners (§12); token hashes/scopes/owner; upload idempotency, part reservations, dedup claims |
+| `upload_invitations` | One redemption row per guest link: reserved session, guest-secret hash, fingerprint (§12.4) |
 | `cleanup_jobs`, `cleanup_job_items` | Durable deletion work (§10.2) |
 | `telemetry_events`, `telemetry_archives` | Hot events; archive manifest (§17) |
 
@@ -254,7 +257,11 @@ covers filename, MIME type, size, and `channel` — **not**
 `allow_failover`, so a replay that only flips it returns the
 original session unchanged. Keys are scoped by owner (the owner is
 folded into the stored key), not per-token; pre-0006 keys are
-honoured only for the owner of the session they name.
+honoured only for the owner of the session they name. Session,
+routing snapshot, and key commit in one D1 batch, the session
+insert conditional on the owner's live-session cap — a capped
+owner writes nothing, and no crash leaves a session without
+placement.
 
 ### 8.2 Signed upload capability
 
@@ -482,6 +489,7 @@ shown. "Admin" = all 12 scopes.
 | Method | Path | Auth | Notes |
 |---|---|---|---|
 | GET | `/`, `/dashboard` | public HTML | Token checked by the page via `/api/me` |
+| GET | `/request` | public HTML | Guest upload page (§12.4); strict CSP, no-store |
 | GET | `/admin` | public | 302 → `/dashboard` |
 | GET | `/healthz` | public | `{"ok":true}`; still needs valid config |
 | OPTIONS | `/api/*`, `/transfer/*`, `/healthz`, `/mcp` | public | 204 CORS preflight; 404 elsewhere |
@@ -492,6 +500,10 @@ shown. "Admin" = all 12 scopes.
 | GET | `/api/uploads/{id}` | `uploads:read` | §8.5 |
 | POST | `/api/uploads/{id}/complete` | `uploads:complete` | Idempotent |
 | DELETE | `/api/uploads/{id}` | `uploads:cancel` | `{status:"cancelled"}` even if already completed |
+| POST | `/api/upload-invitations` | `uploads:create` + `uploads:complete` | 201; one guest link for the caller's owner (§12.4) |
+| POST | `/api/guest/redeem` | invitation in body | 201; claim or recover the one session |
+| GET, DELETE | `/api/guest/uploads/{id}` | `X-Guest-Capability` | That session only |
+| POST | `/api/guest/uploads/{id}/complete` | `X-Guest-Capability` | Publish; no file ID returned |
 | GET | `/api/files` | `files:read` | Active, caller's owner only (admin included); `limit` 1–100 (50), `cursor` |
 | GET | `/api/files/{id}` | `files:read` | Active only |
 | GET, HEAD | `/api/files/{id}/content` | `files:download` | §9 |
@@ -549,7 +561,8 @@ Scopes say what a token may do; its **owner** says whose files.
 Every token belongs to exactly one owner; sessions and files carry
 their creator token's owner. A NULL owner is the system (telemetry
 archives, §17.2). Owner names are unique case-insensitively; owners
-are never deleted; no sharing, quota, or transfer.
+are never deleted; no quota or transfer, and the only sharing is
+a short-lived capability link (§12.3–§12.4).
 
 - **Normal listing is own-owner only, for everyone** — the admin
   included. The admin endpoints (§10.4) are the one all-owners view.
@@ -613,7 +626,12 @@ convenience — the API enforces scopes per route.
 
 HMAC-SHA-256 over canonical JSON, `base64url(payload).base64url(mac)`,
 constant-time verify. Binds version 1, subject (one session or
-file), scope, methods, expiry, and for uploads max part size. No
+file), scope, methods, expiry, and for uploads max part size. The
+scope is domain separation, not just a claim: the MAC covers
+`tcs/capability/v1/<scope>` before the payload, so one capability
+type can never verify as another. Part and download links minted
+before that (MAC over the payload alone) still verify, for those two
+scopes only. No
 key ID, no rotation, no revocation: a capability is valid until it
 expires or `SIGNING_SECRET` changes (which invalidates all of
 them). Download links are not re-checked against scopes, only that the
@@ -630,6 +648,71 @@ cookie sessions ([DESIGN.md](./DESIGN.md#13-alternatives-and-trade-offs) §13); 
 stored content reaching it. Optional extra gate: Cloudflare Access
 in front of `/dashboard`
 ([docs/SETUP.md](docs/SETUP.md#optional-cloudflare-access)).
+
+### 12.4 Capability-based sharing: guest upload invitations, atomic redemption
+
+Sharing a file is §12.3 unchanged — the pages put the signed download
+URL in one dialog with copy, a locally generated QR code (uqr in the
+page; no QR service sees a bearer link), and native share where the
+browser has it. Requesting a file adds an authorization path, not a
+storage path: the guest ends up in the same multipart engine, with
+the same budgets, striping, dedup, and cleanup.
+
+**Invitation.** `POST /api/upload-invitations` requires
+`uploads:create` *and* `uploads:complete` and mints an
+`upload:invite` capability: random ID, the caller's owner (there is
+no owner parameter, so root mints for its own owner like everyone),
+one file up to 1 GiB clamped to `MAX_FILE_SIZE`, 15 minutes to
+redeem. The link is `/request#<capability>` — a fragment, never sent
+to the server, so it stays out of request logs until the guest page
+POSTs it in a body. Placement is the server's normal striping at
+redemption; neither side pins a bot through a link.
+
+**Atomic redemption, as a reservation protocol.** The claim and the
+session cannot be one transaction — the session insert is conditional
+on the owner's live-session cap and its routing snapshot is computed
+between the two — so the invariants are held in order. (1) Claim:
+one `upload_invitations` row keyed by invitation ID, storing a
+predetermined session ID, SHA-256 of a 32-byte secret the guest's
+browser generated, and the file fingerprint (sanitized filename,
+MIME type, size). Concurrent redemptions insert one row and read the
+winner's back. (2) Create that exact session through the normal
+atomic batch (§8.1). A crash after the claim, a lost response, or a
+429 from the owner's session cap all leave the same reservation; the
+same guest retrying the same file finds the session or finishes
+creating it. A consumed invitation with no recoverable session
+cannot occur. (3) Replay is bound to the guest secret plus the
+fingerprint: the invitation ID alone recovers nothing, a second
+browser holding the link gets 409 without learning the session ID,
+and a different file under one link is 409, never a silent swap.
+Size is refused before the claim (413 consumes nothing) and part
+sizes stay the session's own.
+
+**Guest session credential.** Redemption returns an `upload:guest`
+capability in a header thereafter (`X-Guest-Capability`): status,
+complete, cancel, that one session, expiring with the session.
+Parts use the ordinary signed part URL. There is no guest list, read,
+download, delete, or admin route, and the guest view carries no bot
+names, owner, or file ID. Invitation expiry stops new redemptions
+only — a redeemed guest recovers under the reservation's retention
+(session expiry plus a day; cron drops the row, never while its
+session is live), and the session follows the normal TTL.
+
+**Guarantees and limits.** At most one session per invitation, into
+the issuing owner, under every existing budget; no capability or
+guest secret in telemetry (routes are patterns, bodies and headers
+are never recorded, §17) or third-party resources. A link is a bearer
+secret: whoever redeems it first, in whatever browser, is the guest —
+forwarding risk is the sender's, bounded by 15 minutes and one file.
+Stateless links are not individually revocable (§12.3): let it
+expire, cancel the session once redeemed, or rotate the secret.
+Concurrency is D1's: primary keys and conditional inserts decide
+races; there is no global rate limit on redemption attempts beyond
+the signature check and the owner's session cap. The guest page is
+framework-free (~9 KB), strict CSP, `no-store`, `no-referrer`; it
+strips the fragment from the address bar, keeps the invitation in
+`sessionStorage` and the guest secret in `localStorage`, so reopening
+the link in the same browser resumes.
 
 ## 13. Credential encryption and key management
 
@@ -823,7 +906,9 @@ and re-placement, signing and AES-GCM, tokens/presets, CORS,
 router/pages, upload races (complete/cancel/expire, concurrent
 parts), dedup reuse/retirement races, download failover and abort,
 cleanup leases, ownership (isolation, root, system rows, 0006
-backfill), admin files/metadata, telemetry/archives, MCP
+backfill), admin files/metadata, guest links (concurrent/competing
+redemption, recovery after refused creation, isolation, retention,
+telemetry leakage, QR decode), telemetry/archives, MCP
 tools/scopes with the official client, a mock-Telegram end-to-end
 flow. Security (`security-*.test.ts`): file-header matrix (sandbox
 only for scriptable types; 200/206/HEAD, both routes), negative

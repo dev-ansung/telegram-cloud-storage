@@ -1,10 +1,12 @@
 import { ChunkTiles } from "@/components/LogoMark";
+import { ShareAction } from "@/components/ShareDialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { useUpload } from "@/hooks/useUpload";
+import { mintUploadInvitation } from "@/lib/api";
 import { fmtBytes } from "@/lib/format";
 import { CloudUpload } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
@@ -64,6 +66,26 @@ export function UploadCard({
     <Card>
       <CardHeader>
         <CardTitle>Upload a file</CardTitle>
+        {/* The other direction, quiet: a link someone else uploads
+            through, into this token's own files. Both pages only show
+            this card to a token that can create and complete uploads,
+            which is exactly what minting requires. */}
+        <CardAction>
+          <ShareAction
+            label="Request a file"
+            title="Request a file"
+            description="Send this link to anyone. They upload one file, no account needed, and it lands in your files."
+            disabled={!connected}
+            mint={async () => {
+              const res = await mintUploadInvitation(token);
+              return {
+                url: res.request_url,
+                expiresAt: res.expires_at,
+                note: `One file, up to ${fmtBytes(res.max_size_bytes)}.`,
+              };
+            }}
+          />
+        </CardAction>
       </CardHeader>
       <CardContent className="space-y-4">
         <Input

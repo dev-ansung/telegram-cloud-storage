@@ -16,6 +16,7 @@ import { makeTestChannel, uploadBuffer, utf8 } from "./test-context";
 /** [method, path] for every scoped route a stats:read token must not use. */
 const REST_ROUTES: Array<[string, string]> = [
   ["POST", "/api/uploads"],
+  ["POST", "/api/upload-invitations"],
   ["GET", "/api/uploads/upl_x"],
   ["POST", "/api/uploads/upl_x/complete"],
   ["DELETE", "/api/uploads/upl_x"],

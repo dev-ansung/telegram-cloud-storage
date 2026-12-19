@@ -67,6 +67,13 @@ export async function mintDownloadUrl(
   });
 }
 
+/** Mint a one-file guest upload link for the token's own owner. */
+export async function mintUploadInvitation(
+  token: string,
+): Promise<{ request_url: string; expires_at: string; max_size_bytes: number }> {
+  return api(token, "/api/upload-invitations", { method: "POST", body: {} });
+}
+
 /**
  * Why the /api/me connect probe failed. Only a 401 forgets the saved
  * token: any other answer (or no answer) says nothing about the token

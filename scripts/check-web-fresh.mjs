@@ -1,5 +1,5 @@
 // Fail `npm run check` when a committed page HTML is stale.
-// Rebuilds both web apps (dashboard and root page), regenerates each
+// Rebuilds every web app (dashboard, root page, guest page), regenerates each
 // embedded HTML module to a temp file, and compares byte-for-byte with
 // the committed src/http/*-html.ts. Run `npm run build:web` from the
 // repo root to refresh the committed files.
@@ -25,6 +25,13 @@ const pages = [
     committed: join(root, "src", "http", "root-html.ts"),
     html: join(webDir, "dist-root", "root.html"),
     exportName: "ROOT_HTML",
+  },
+  {
+    name: "guest page",
+    build: ["--prefix", webDir, "run", "vite:guest"],
+    committed: join(root, "src", "http", "guest-html.ts"),
+    html: join(webDir, "dist-guest", "guest.html"),
+    exportName: "GUEST_HTML",
   },
 ];
 

@@ -10,7 +10,9 @@
     "build:admin": "npm run build && node scripts/build-admin-html.mjs",
     "preview": "vite preview",
     "build:root": "tsc -b && vite build --mode root && node scripts/build-admin-html.mjs ../src/http/root-html.ts dist-root/root.html ROOT_HTML",
-    "vite:root": "vite build --mode root"
+    "vite:root": "vite build --mode root",
+    "build:guest": "tsc -b && vite build --mode guest && node scripts/build-admin-html.mjs ../src/http/guest-html.ts dist-guest/guest.html GUEST_HTML",
+    "vite:guest": "vite build --mode guest"
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",
@@ -23,7 +25,8 @@
     "react-dom": "^19.3.1",
     "recharts": "^3.11.3",
     "sonner": "^2.0.8",
-    "tailwind-merge": "^3.7.3"
+    "tailwind-merge": "^3.7.3",
+    "uqr": "^0.1.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

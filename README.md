@@ -28,10 +28,10 @@ Self-hosted on Cloudflare Workers, powered by the Telegram Bot API. No VPS, no M
 
 ## Screenshots
 
-Drop a file in, then open, download, share a signed link, or
-delete it:
+Drop a file in, then open, download, share it by link or QR code,
+or delete it:
 
-![The files page: a drop zone, then every file with open, download, copy a signed link, or delete](docs/screenshots/files.png)
+![The files page: a drop zone, then every file with open, download, share, or delete](docs/screenshots/files.png)
 
 Every chunk is inspectable — which bot holds it, its hash, message
 id, and whether another file shares it:
@@ -60,6 +60,8 @@ The wizard guides you through creating one bot and a private channel (a public `
 ## Usage
 
 `/` is the simple files page — any valid token, phone-friendly. `/dashboard` is admin only (full 12-scope token; `/admin` redirects there): all owners' files, bots, tokens, chunk maps, and local telemetry — no external telemetry ([TECHNICAL.md](TECHNICAL.md#17-telemetry-and-operations) §17). Both are unauthenticated HTML; the token you paste stays in that origin's localStorage and is sent only as a Bearer header to same-origin `/api/*`. Use generated tokens, especially for administrators ([SECURITY.md](SECURITY.md)).
+
+**Share** on a file shows its signed link as a QR code, a copy button, and native share where the browser has it — the QR is generated in the page, so no QR service sees the link. **Request a file** mints the other direction: one link (or QR) that lets anyone upload a single file, up to 1 GiB, into your files from a minimal page with no account or token. The link works for 15 minutes and one browser; an interrupted upload resumes by reopening it there and picking the same file. Links are bearer secrets and are not individually revocable — short lifetimes are the control ([TECHNICAL.md](TECHNICAL.md#124-capability-based-sharing-guest-upload-invitations-atomic-redemption) §12.4).
 
 ### API in five steps
 
@@ -97,7 +99,7 @@ Worker vars, all optional: `CHUNK_SIZE` 16 MiB (capped at 20 MiB — the Bot API
 **v0.1.0-beta**, running in a real deployment, scoped for personal self-hosted operation ([CHANGELOG.md](CHANGELOG.md)). No load test, backup/restore documented not rehearsed, wizard and free tier unverified on a fresh account, MCP verified with the official client in tests only. Gates: [§18.4](TECHNICAL.md#184-production-release-gates).
 
 - **Single-copy storage.** Each chunk is one Telegram message, no replication. Every bot dead, channel deleted, or D1 lost = data gone. Keep independent backups of irreplaceable data.
-- **Ownership is API-level.** The normal file list is own-owner only, even for the admin (all owners = dashboard); no sharing, quotas, transfer, or sign-up. Dedup is global, so `deduplicated: true` reveals identical chunk content exists somewhere on the instance, and every bot can read the shared channel. `stats:read` and bot management stay instance-wide (TECHNICAL.md §12).
+- **Ownership is API-level.** The normal file list is own-owner only, even for the admin (all owners = dashboard); no quotas, transfer, or sign-up; sharing is short-lived capability links only (§12.4). Dedup is global, so `deduplicated: true` reveals identical chunk content exists somewhere on the instance, and every bot can read the shared channel. `stats:read` and bot management stay instance-wide (TECHNICAL.md §12).
 - **Telegram limits apply** — file size, rate limits, permissions, availability. A rate-limited origin bot is retried, then surfaced; it never triggers failover. A send whose outcome is ambiguous can leave a permanently unreferenced message (TECHNICAL.md §10.3).
 - **Chunks are not encrypted.** A private channel and opaque random names are the protection; encrypt before uploading if you need more. Bot tokens and telemetry archives are encrypted.
 - **Key management.** One master key (version `1`), one signing secret, no rotation tool; changing either is manual and breaking (TECHNICAL.md §13).

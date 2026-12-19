@@ -64,6 +64,7 @@ export class FakeD1Statement {
 
 export class FakeD1 {
   readonly #db: SqliteDb;
+  #batchQueue: Promise<unknown> = Promise.resolve();
 
   constructor() {
     this.#db = new DatabaseSync(":memory:");
@@ -80,7 +81,18 @@ export class FakeD1 {
   async batch(
     statements: FakeD1Statement[],
   ): Promise<Array<{ success: boolean; meta: { changes: number }; results: unknown[] }>> {
-    // D1 batch() is atomic: wrap in a transaction.
+    // D1 batch() is atomic and D1 serializes writes; one SQLite
+    // connection here would otherwise see BEGIN inside BEGIN when two
+    // requests batch concurrently, so queue batches like D1 does.
+    const run = () => this.#batchNow(statements);
+    const result = this.#batchQueue.then(run, run);
+    this.#batchQueue = result.catch(() => {});
+    return result;
+  }
+
+  async #batchNow(
+    statements: FakeD1Statement[],
+  ): Promise<Array<{ success: boolean; meta: { changes: number }; results: unknown[] }>> {
     this.#db.exec("BEGIN");
     try {
       const results = [];
