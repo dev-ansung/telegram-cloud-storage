@@ -82,9 +82,12 @@ use the [manual setup](docs/SETUP.md#manual-setup).
 The interactive wizard guides you through creating one Telegram bot
 and a private channel, finds the channel's `chat_id` from a marker
 post you make in the channel, creates the database, deploys the
-Worker to `workers.dev`, and verifies a test upload and download. Follow the
+Worker to `workers.dev`, and verifies a test upload and download. A
+public channel (one with a public `@username`) is refused. Follow the
 prompts to back up your credentials. If interrupted, rerun
-`npm run setup` to resume.
+`npm run setup` to resume — reruns keep your edits to the generated
+`.setup/wrangler.json` (custom domain, vars), and later
+`npm run deploy` finds that config on its own.
 
 One bot is enough to start. Add more bots later in the dashboard
 (**Settings**) for parallel transfers and failover.

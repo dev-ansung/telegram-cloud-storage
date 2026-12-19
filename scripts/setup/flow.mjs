@@ -58,7 +58,10 @@ async function connectTelegram(ctx) {
     try {
       title = (await verifyChannel(telegram, bot, chatId)).title;
       ctx.ui.log(`Channel: "${title}" (${chatId}) — permissions verified.`);
-    } catch {
+    } catch (error) {
+      // A channel that has since gone public is a hard stop with a
+      // clear fix, not a reason to silently discover another one.
+      if (error?.code === "public_channel") throw error;
       chatId = undefined;
     }
   }
@@ -162,7 +165,9 @@ dashboard is at ${ctx.state.workerUrl}/dashboard. Create a narrower
 token for daily use or agents in Settings → Tokens. Keep independent
 backups of important files.
 
-Later Wrangler commands for this instance need the generated config:
-  ./node_modules/.bin/wrangler deploy --config .setup/wrangler.json`);
+Later deploys are just \`npm run deploy\` — it detects the generated
+.setup/wrangler.json automatically. Other Wrangler commands for this
+instance still need it passed explicitly, e.g.
+  ./node_modules/.bin/wrangler d1 migrations apply telegram-cloud-storage --remote --config .setup/wrangler.json`);
   return ctx.state;
 }

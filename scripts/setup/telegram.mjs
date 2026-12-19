@@ -89,9 +89,26 @@ export function parseChatId(raw) {
   return Number.isSafeInteger(value) && value !== 0 ? value : null;
 }
 
+/** Public usernames on a chat, if any (see verifyChannel). */
+function publicUsernames(chat) {
+  return [
+    ...(typeof chat.username === "string" ? [chat.username] : []),
+    ...(Array.isArray(chat.active_usernames) ? chat.active_usernames : []),
+  ].filter((name) => typeof name === "string" && name.trim().length > 0);
+}
+
 /**
- * Prove the chat is a channel and the bot can post and delete there.
- * Returns the channel title; names the exact missing permissions.
+ * Prove the chat is a *private* channel and the bot can post and
+ * delete there. Returns the channel title; names the exact missing
+ * permissions.
+ *
+ * Privacy signal: the Bot API has no "private" flag, but a public
+ * channel is exactly one with a public username — `getChat` returns
+ * `username` (and any collectible `active_usernames`) only then. A
+ * private channel has neither; its `invite_link` proves nothing, so
+ * it is deliberately not consulted. This is the one gate every path
+ * goes through (marker discovery, manual ID, and resume), so no
+ * path can register a channel anyone can read the file chunks from.
  */
 export async function verifyChannel(telegram, bot, chatId) {
   const chat = await telegram.call("getChat", { chat_id: chatId });
@@ -99,6 +116,15 @@ export async function verifyChannel(telegram, bot, chatId) {
     throw new SetupError(
       `Chat ${chatId} is a ${chat?.type ?? "unknown"} chat, not a channel. Create a private channel, add the bot as administrator, and retry.`,
     );
+  }
+  const usernames = publicUsernames(chat);
+  if (usernames.length > 0) {
+    const error = new SetupError(
+      `"${chat.title ?? chatId}" (@${usernames[0]}) is a public channel: anyone can find it and read the stored file chunks, so setup will not use it. In Telegram: channel → Edit → Channel Type → Private (this removes the public username), or create a new private channel and add the bot as administrator, then rerun setup.`,
+    );
+    // Resume must surface this, not quietly fall back to discovery.
+    error.code = "public_channel";
+    throw error;
   }
   const member = await telegram.call("getChatMember", { chat_id: chatId, user_id: bot.id });
   const missing = [];

@@ -7,26 +7,45 @@ troubleshooting and recovery.
 
 ## If you used the setup wizard
 
-The wizard sets up one bot and deploys the Worker to `workers.dev`. Add more bots later in
-the dashboard (**Settings**) — every bot must be an administrator of
-the same private channel — and see [Custom domains](#custom-domains)
-to move off `workers.dev`.
+**Beta:** the wizard is mock-tested and has not yet been verified
+end to end on a fresh Cloudflare account, and Cloudflare free-tier
+compatibility is unverified. The manual steps below are the fallback
+if it misbehaves.
+
+The wizard sets up one bot and deploys the Worker to `workers.dev`. It
+refuses a public channel — one with a public `@username` — because
+anyone could read the stored file chunks; make the channel private
+(channel → Edit → Channel Type → Private) or use a new private one.
+Keep it private afterwards too: adding bots in the dashboard checks
+channel access, not privacy. Add more bots later in the dashboard
+(**Settings**) — every bot must be an administrator of the same
+private channel — and see [Custom domains](#custom-domains) to move
+off `workers.dev`.
 
 It writes a generated config to `.setup/wrangler.json`. Keep `.setup/`
 local: do not commit it, and do not delete it between deploys.
-**Subsequent Wrangler commands for a wizard install must pass that
-config**, for example:
+`npm run deploy` detects that config automatically when it exists
+(and otherwise falls back to the tracked `wrangler.jsonc`, the manual
+install). **Other Wrangler commands for a wizard install must still
+pass it explicitly**, for example:
 
 ```bash
-npx wrangler deploy --config .setup/wrangler.json
+npm run deploy
 npx wrangler d1 migrations apply telegram-cloud-storage --remote --config .setup/wrangler.json
 ```
 
 Without `--config`, Wrangler reads the tracked `wrangler.jsonc`
-template instead, which still has placeholder values. That includes
-`npm run deploy`, so do not use it for a wizard install. The manual
+template instead, which still has placeholder values. The manual
 commands below are the opposite case: they assume you edited
-`wrangler.jsonc` yourself, so they take no `--config`.
+`wrangler.jsonc` yourself, so they take no `--config` — and if a
+`.setup/wrangler.json` is also lying around, `npm run deploy` will
+prefer it, so pass `-- --config wrangler.jsonc` to override.
+
+Rerunning the wizard merges into `.setup/wrangler.json` instead of
+rewriting it: your `routes`/custom domain, `workers_dev`, vars, cron,
+and other keys are kept, while the wizard updates the worker name,
+entry point, account, and database it owns. A corrupt config is an
+error, never silently replaced.
 
 If setup was interrupted, rerun `npm run setup` to resume rather than
 deleting the resources it already created.
@@ -137,10 +156,11 @@ a `routes` block to `.setup/wrangler.json`:
 ]
 ```
 
-Then redeploy with the generated config and check the new origin:
+Then redeploy (`npm run deploy` picks up the generated config) and
+check the new origin:
 
 ```bash
-npx wrangler deploy --config .setup/wrangler.json
+npm run deploy
 curl https://storage.example.com/healthz   # {"ok":true}
 ```
 

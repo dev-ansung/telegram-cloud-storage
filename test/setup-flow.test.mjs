@@ -29,7 +29,7 @@ const MIGRATIONS = [
 ];
 
 /** One fake world (Cloudflare + Telegram + Worker) shared across runs. */
-function world() {
+function world({ publicChannel = false } = {}) {
   const db = {
     databases: [],
     admin: null,
@@ -88,7 +88,13 @@ function world() {
         const params = JSON.parse(init.body ?? "{}");
         if (method === "getMe") return tgOk({ id: 42, is_bot: true, username: "files_bot" });
         if (method === "getWebhookInfo") return tgOk({ url: "" });
-        if (method === "getChat") return tgOk({ type: "channel", title: "My Files" });
+        if (method === "getChat") {
+          return tgOk({
+            type: "channel",
+            title: "My Files",
+            ...(publicChannel ? { username: "my_files_public" } : {}),
+          });
+        }
         if (method === "getChatMember") {
           return tgOk({
             status: "administrator",
@@ -208,5 +214,18 @@ describe("setup flow", () => {
     expect(db.channels).toHaveLength(1);
     expect(second.logs.join("\n")).toContain("already registered");
     expect(second.logs.join("\n")).toContain("already passed");
+  });
+  it("hard-stops a resume whose remembered channel has gone public", async () => {
+    const { db, onWrangler, fetchFor } = world({ publicChannel: true });
+    const ctx = makeCtx({
+      state: { workerName: "telegram-cloud-storage", botId: 42, chatId: -100123 },
+      onWrangler,
+      queues: { secret: [BOT_TOKEN] },
+    });
+    ctx.fetch = fetchFor(ctx);
+    // Not swallowed into discovery, and nothing billable was touched.
+    await expect(runSetup(ctx)).rejects.toThrow(/public channel/);
+    expect(db.databases).toEqual([]);
+    expect(db.deployed).toBe(false);
   });
 });

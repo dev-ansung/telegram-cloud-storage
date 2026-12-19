@@ -13,7 +13,7 @@
     "test:unit": "vitest run test/unit.test.ts test/chunk-math.test.ts",
     "test:integration": "vitest run test/integration.test.ts test/router.test.ts",
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "deploy": "node scripts/deploy.mjs",
     "build:web": "npm --prefix web run build:admin && npm --prefix web run build:root",
     "check:web": "node scripts/check-web-fresh.mjs",
     "setup": "node scripts/setup.mjs"

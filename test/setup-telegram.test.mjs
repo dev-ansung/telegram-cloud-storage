@@ -187,3 +187,80 @@ describe("channel permissions", () => {
     expect(parseChatId("99999999999999999999")).toBeNull();
   });
 });
+
+describe("public channels are rejected", () => {
+  const bot = { id: 42, username: "files_bot" };
+  const admin = { status: "administrator", can_post_messages: true, can_delete_messages: true };
+  // Bot API shape: only a public channel carries a username.
+  const publicChat = { type: "channel", title: "Files", username: "my_files_public" };
+
+  it("rejects a channel with a public username, before any permission check", async () => {
+    const calls = [];
+    const ctx = makeCtx({
+      fetch: telegramFetch(
+        (method) => (method === "getChat" ? tgOk(publicChat) : tgOk(admin)),
+        calls,
+      ),
+    });
+    const error = await verifyChannel(createTelegram(ctx, BOT_TOKEN), bot, -1001).catch((e) => e);
+    expect(error.message).toMatch(/@my_files_public.*public channel/);
+    expect(error.message).toMatch(/Channel Type → Private/);
+    expect(error.code).toBe("public_channel"); // resume must not swallow this
+    expect(calls.map((c) => c.method)).toEqual(["getChat"]);
+  });
+
+  it("rejects collectible active_usernames too", async () => {
+    const chat = { type: "channel", title: "Files", active_usernames: ["files_ton"] };
+    const ctx = makeCtx({
+      fetch: telegramFetch((method) => (method === "getChat" ? tgOk(chat) : tgOk(admin))),
+    });
+    await expect(verifyChannel(createTelegram(ctx, BOT_TOKEN), bot, -1001)).rejects.toThrow(
+      /public channel/,
+    );
+  });
+
+  it("accepts a private channel (no username; an invite link proves nothing)", async () => {
+    const chat = { type: "channel", title: "Files", invite_link: "https://t.me/+abc123" };
+    const ctx = makeCtx({
+      fetch: telegramFetch((method) => (method === "getChat" ? tgOk(chat) : tgOk(admin))),
+    });
+    expect(await verifyChannel(createTelegram(ctx, BOT_TOKEN), bot, -1001)).toEqual({
+      title: "Files",
+    });
+  });
+
+  // verifyChannel is the gate flow.mjs runs after either discovery
+  // path; prove both compositions, not just the gate in isolation.
+  it("rejects a public channel found by marker discovery", async () => {
+    const ctx = makeCtx({
+      fetch: telegramFetch((method, params) => {
+        if (method === "getWebhookInfo") return tgOk({ url: "" });
+        if (method === "getChat") return tgOk(publicChat);
+        if (method === "getChatMember") return tgOk(admin);
+        if (params.allowed_updates) {
+          const marker = ctx.logs.join("\n").match(/tcs-setup-[0-9a-f]+/)[0];
+          return tgOk([{ ...post(), channel_post: { ...post().channel_post, text: marker } }]);
+        }
+        return tgOk([]);
+      }),
+    });
+    const telegram = createTelegram(ctx, BOT_TOKEN);
+    const chatId = await discoverChannel(ctx, telegram);
+    await expect(verifyChannel(telegram, bot, chatId)).rejects.toThrow(/public channel/);
+  });
+
+  it("rejects a public channel entered by manual ID", async () => {
+    const ctx = makeCtx({
+      queues: { ask: ["-100999"] },
+      fetch: telegramFetch((method) => {
+        if (method === "getWebhookInfo") return tgOk({ url: "https://example.com/hook" });
+        if (method === "getChat") return tgOk(publicChat);
+        return tgOk(admin);
+      }),
+    });
+    const telegram = createTelegram(ctx, BOT_TOKEN);
+    const chatId = await discoverChannel(ctx, telegram); // webhook → manual entry
+    expect(chatId).toBe(-100999);
+    await expect(verifyChannel(telegram, bot, chatId)).rejects.toThrow(/public channel/);
+  });
+});
