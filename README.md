@@ -7,16 +7,31 @@ Telegram user sessions.
 
 ## Features
 
-![Key features: large files up to 10 GiB with automatic chunking; parallel transfers across multiple bots; automatic failover that continues interrupted uploads and retrieves files through other bots; deduplication that reuses identical chunks; media streaming with play and seek without a full download; resumable uploads; file sharing via expiring download links; serverless on Cloudflare Workers and D1, no VPS or storage disk](docs/features.png)
+<table>
+<tr>
+<td align="center" width="33%" valign="top"><img src="docs/features/large-files.webp" width="300" alt="A document labeled 10 GiB"><br><strong>Large files</strong><br><sub>Up to 10 GiB by default</sub></td>
+<td align="center" width="33%" valign="top"><img src="docs/features/parallel-transfers.webp" width="300" alt="Three bots each transferring a chunk"><br><strong>Parallel transfers</strong><br><sub>Chunks across multiple bots</sub></td>
+<td align="center" width="33%" valign="top"><img src="docs/features/automatic-failover.webp" width="300" alt="A failed bot handing work to two healthy bots"><br><strong>Automatic failover</strong><br><sub>Siblings cover a failed bot</sub></td>
+</tr>
+<tr>
+<td align="center" width="33%" valign="top"><img src="docs/features/deduplication.webp" width="300" alt="Two files sharing stored chunks"><br><strong>Deduplication</strong><br><sub>Identical chunks reused</sub></td>
+<td align="center" width="33%" valign="top"><img src="docs/features/media-streaming.webp" width="300" alt="A video player with a seek bar"><br><strong>Media streaming</strong><br><sub>Play and seek with HTTP Range</sub></td>
+<td align="center" width="33%" valign="top"><img src="docs/features/resumable-uploads.webp" width="300" alt="Completed chunks and an upload resuming"><br><strong>Resumable uploads</strong><br><sub>Continue where you left off</sub></td>
+</tr>
+<tr>
+<td align="center" width="33%" valign="top"><img src="docs/features/rest-mcp.webp" width="300" alt="A terminal with an MCP badge"><br><strong>REST &amp; MCP</strong><br><sub>For apps and AI agents</sub></td>
+<td align="center" width="33%" valign="top"><img src="docs/features/file-ownership.webp" width="300" alt="Two owners, each with their own files"><br><strong>File ownership</strong><br><sub>Tokens see their owner's files</sub></td>
+<td align="center" width="33%" valign="top"><img src="docs/features/serverless.webp" width="300" alt="A database in a cloud"><br><strong>Serverless</strong><br><sub>Cloudflare Workers + D1</sub></td>
+</tr>
+</table>
 
 ### Developer capabilities
 
-- **REST + MCP** — scoped API tokens grouped by owner (a token
-  sees only its owner's files; the full-scope admin sees all), and
-  an MCP server for Claude Code, Codex, and other agents.
 - **Dashboard** — browse files, manage bots and tokens, inspect
   every file's chunk map, watch local telemetry. No external
   telemetry.
+- **Expiring links** — signed download URLs for sharing a file
+  without handing out a token, with a configurable lifetime.
 - **Transfer mechanics** — 16 MiB chunks, one part in flight per
   bot (add bots, add parallelism); dedup happens server-side on
   each uploaded chunk; streaming is HTTP `Range`, fetching only the
@@ -259,7 +274,7 @@ Page changes: edit `web/`, run `npm run build:web`, and commit the
 regenerated `src/http/admin-html.ts` / `root-html.ts` with it —
 `check` fails if either is stale. README screenshots are regenerated
 from demo fixtures by `scripts/screenshots.mjs`; `docs/banner.png`
-and `docs/features.png` are supplied artwork, not generated here.
+and `docs/features/` are supplied artwork, not generated here.
 Tests run against a mock Telegram API and SQLite fake D1; a live
 end-to-end suite is not included (§18).
 
