@@ -9,7 +9,7 @@ Telegram user sessions.
 
 ![Key features: large files up to 10 GiB with automatic chunking; parallel transfers across multiple bots; automatic failover that continues interrupted uploads and retrieves files through other bots; deduplication that reuses identical chunks; media streaming with play and seek without a full download; resumable uploads; file sharing via expiring download links; serverless on Cloudflare Workers and D1, no VPS or storage disk](docs/features.png)
 
-What the grid doesn't say:
+### Developer capabilities
 
 - **REST + MCP** — scoped API tokens grouped by owner (a token
   sees only its owner's files; the full-scope admin sees all), and
@@ -17,19 +17,22 @@ What the grid doesn't say:
 - **Dashboard** — browse files, manage bots and tokens, inspect
   every file's chunk map, watch local telemetry. No external
   telemetry.
-- **The fine print** — 16 MiB chunks, one part in flight per bot
-  (add bots, add parallelism); dedup is server-side, so clients
-  still upload every byte; streaming is HTTP `Range`, fetching only
-  the chunks it touches.
+- **Transfer mechanics** — 16 MiB chunks, one part in flight per
+  bot (add bots, add parallelism); dedup happens server-side on
+  each uploaded chunk; streaming is HTTP `Range`, fetching only the
+  chunks it touches.
 
 ## Screenshots
+
+Drop a file in, then open, download, share a signed link, or
+delete it:
+
+![The files page: a drop zone, then every file with open, download, copy a signed link, or delete](docs/screenshots/files.png)
 
 Every chunk is inspectable — which bot holds it, its hash, message
 id, and whether another file shares it:
 
 <img src="docs/screenshots/file-details.png" width="620" alt="Admin file details: an 11-chunk video striped across four bots, each chunk with its bot, message id, and hash, one chunk shared with another file">
-
-![The files page: a drop zone, then every file with open, download, copy a signed link, or delete](docs/screenshots/files.png)
 
 ## How it works
 
@@ -50,8 +53,8 @@ examples.
 1. Create one or more bots with [@BotFather](https://t.me/BotFather)
    (`/newbot`) and save each token. More bots = more parallel parts.
 2. Create **one private channel** and add every bot as an
-   administrator with post permission. Grant delete permission
-   too, or physical cleanup may not be able to remove messages.
+   administrator with post and delete permission — delete is what
+   lets physical cleanup remove messages.
 3. Note the channel's numeric `chat_id` (like `-1001234567890`),
    e.g. by forwarding a channel message to a chat-ID helper bot
    you trust.
@@ -91,14 +94,13 @@ printf %s "$MASTER_ENCRYPTION_KEY" | npx wrangler secret put MASTER_ENCRYPTION_K
 printf %s "$SIGNING_SECRET" | npx wrangler secret put SIGNING_SECRET
 ```
 
-Config is validated before routing, so even `/healthz` returns 500
-until valid secrets are set. After that,
+Config is validated before routing: `/healthz` returns 500 until
+valid secrets are set. After that,
 `GET https://storage.example.com/healthz` returns `{"ok":true}`.
 
 ### 3. First API token
 
-There is no sign-up endpoint; the first token goes directly into
-D1 as a SHA-256 hash. This one has all 12 scopes (admin — treat it
+The first token is created directly in D1 as a SHA-256 hash. This one has all 12 scopes (admin — treat it
 like a password):
 
 ```bash
@@ -109,7 +111,7 @@ npx wrangler d1 execute telegram-cloud-storage --remote --command \
 "INSERT INTO api_tokens (id, name, token_hash, scopes_json, created_at) VALUES ('tok_admin', 'admin', '$HASH', '[\"uploads:create\",\"uploads:read\",\"uploads:complete\",\"uploads:cancel\",\"files:read\",\"files:download\",\"files:delete\",\"channels:read\",\"channels:write\",\"channels:delete\",\"credentials:write\",\"stats:read\"]', strftime('%Y-%m-%dT%H:%M:%SZ','now'));"
 ```
 
-That insert needs no `owner_id`: it defaults to the seeded
+`owner_id` defaults to the seeded
 `Default` owner (`owner_default`). After this, manage tokens in the
 dashboard (**Settings → Tokens**): one per client or device, each
 assigned to an owner (existing, or a new name), from a preset
@@ -122,8 +124,8 @@ Open `https://storage.example.com/dashboard`, paste the admin
 token, and in **Settings** use **Add bot** per bot (bot token +
 channel `chat_id`; name defaults to the bot's username). The
 Worker checks the token and channel access with `getMe`/`getChat`
-before saving — it does not verify post/delete permission, so a
-mis-permissioned bot fails on first use, not here.
+before saving. Post/delete permission is exercised on first use,
+so set both when adding the bot to the channel.
 
 Then open `https://storage.example.com/` and drop a file.
 
@@ -146,8 +148,8 @@ TECHNICAL.md §11.
    `total_chunks`, `part_assignments`, `expires_at`.
 2. `PUT` each part's raw bytes to `upload_url` with `/{part_number}`
    inserted before `?token=...`. The signed capability authorizes
-   it; no bearer token. Send one part in flight per bot — that
-   scheduling is the client's job, not server-enforced.
+   it; no bearer token. Send one part in flight per bot;
+   concurrency scheduling is client-side.
 3. `GET /api/uploads/{id}` — accepted/missing parts and current
    assignments. This is the resume endpoint.
 4. `POST /api/uploads/{id}/complete` — publish the file
@@ -170,8 +172,9 @@ Stateless Streamable HTTP at `POST /mcp`, scoped bearer token on
 every request; `tools/list` shows only what the scopes allow.
 Tools never carry file bytes — `create_upload` returns a signed
 part-URL template, `get_download_url` a signed download URL. MCP
-covers files, transfers, stats, and pool administration, **not**
-tokens, telemetry, admin metadata, or health (§15).
+covers files, transfers, stats, and pool administration; tokens,
+telemetry, admin metadata, and health stay in REST and the
+dashboard (§15).
 
 ```bash
 claude mcp add --transport http telegram-storage https://storage.example.com/mcp \
@@ -208,37 +211,37 @@ and archives telemetry.
 
 ## Project status & limitations
 
-Implemented and running a real deployment, but not
-production-hardened — no load testing, alerting, runbooks, or
-tested backup/restore ([TECHNICAL.md](./TECHNICAL.md) §18.4). MCP
-has not been verified with a second real client or mid-call
-disconnects. Cloudflare free tier is untested: hashing and
-streaming 16 MiB chunks may hit free-plan CPU/subrequest limits.
+Running in a real deployment, scoped for personal self-hosted
+operation. Load testing, alerting, runbooks, and tested
+backup/restore are outside the current release
+([TECHNICAL.md](./TECHNICAL.md) §18.4); second-client MCP and
+mid-call disconnect verification is pending. Cloudflare free tier
+is untested: hashing and streaming 16 MiB chunks may hit free-plan
+CPU/subrequest limits.
 
-- **Owners, not full multi-tenancy.** Tokens belong to an owner,
+- **Ownership and access model.** Tokens belong to an owner,
   and the normal file list shows only that owner's files — even for
   the admin, whose all-owners view is the dashboard. Direct access
   by ID is the owner plus any full 12-scope (admin) token, which is
-  a superuser for the whole instance. There is no sharing between
-  owners, no quotas, no ownership transfer, and no sign-up; owners
-  are created by the admin when minting a token. Dedup is global,
+  a superuser for the whole instance. Owners are created by the
+  admin when minting a token; sharing between owners, quotas,
+  ownership transfer, and sign-up are outside the model. Dedup is global,
   so a `deduplicated: true` response reveals that identical chunk
   content already exists somewhere on the instance. Instance-wide
   scopes stay instance-wide: `stats:read` sees aggregate counts and
   hot telemetry, and bot management is not per-owner
   (TECHNICAL.md §12).
-- **No replication.** Telegram is not object storage; each chunk is
-  one Telegram message. If every bot dies, the channel is deleted,
+- **Single-copy storage.** Each chunk is one Telegram message,
+  with no replication. If every bot dies, the channel is deleted,
   or D1 is lost, the data is gone. Keep independent backups of
   irreplaceable data.
 - **Telegram limits apply** — file size, rate limits, permissions,
   availability. Rate limiting is retried, then surfaced; it never
   triggers failover.
-- **Orphans are possible.** A Telegram send whose outcome is
-  ambiguous (timeout after acceptance) is not reconciled; the
-  message can stay in the channel unreferenced. This is accepted,
-  not planned work (§10.3).
-- **No key rotation.** One master key (version `1`), one signing
+- **Ambiguous sends.** A Telegram send whose outcome is ambiguous
+  (timeout after acceptance) is left unreconciled by design; the
+  message can stay in the channel unreferenced (§10.3).
+- **Key management.** One master key (version `1`), one signing
   secret; changing either is a manual, breaking operation (§13).
 
 ## Development
@@ -257,7 +260,8 @@ regenerated `src/http/admin-html.ts` / `root-html.ts` with it —
 `check` fails if either is stale. README screenshots are regenerated
 from demo fixtures by `scripts/screenshots.mjs`; `docs/banner.png`
 and `docs/features.png` are supplied artwork, not generated here.
-Tests use a mock Telegram API and SQLite fake D1, not a live end-to-end suite (§18).
+Tests run against a mock Telegram API and SQLite fake D1; a live
+end-to-end suite is not included (§18).
 
 ## Documentation
 
