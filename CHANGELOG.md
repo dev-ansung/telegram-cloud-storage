@@ -56,6 +56,10 @@ matter: [SECURITY.md](./SECURITY.md).
   token and signing-secret floors, per-owner session and per-file
   chunk budgets, opaque chunk names in Telegram. See
   [SECURITY.md](./SECURITY.md).
+- **Docs** — [DESIGN.md](./DESIGN.md) is the system-design case
+  study (capacity model, striping, failover, deduplication,
+  alternatives), with diagrams; [TECHNICAL.md](./TECHNICAL.md)
+  holds the contracts.
 
 ### Known limitations
 
