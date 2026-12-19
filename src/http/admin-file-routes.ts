@@ -38,6 +38,10 @@ export async function adminFilesRoute({ request, ctx, url }: HandlerArgs): Promi
   const pageSize = intParam(url, "page_size", 25, 1, MAX_PAGE_SIZE);
   const query = (url.searchParams.get("q") ?? "").trim();
   if (query.length > 200) throw badRequest("q must be at most 200 characters");
+  // Exact owner ID, or "system" for NULL-owner telemetry archives;
+  // absent or empty is every owner. An unknown ID matches no files.
+  const ownerId = (url.searchParams.get("owner_id") ?? "").trim();
+  if (ownerId.length > 128) throw badRequest("owner_id must be at most 128 characters");
   const deleted = url.searchParams.get("include_deleted");
   if (deleted !== null && deleted !== "0" && deleted !== "1") {
     throw badRequest("include_deleted must be 0 or 1");
@@ -47,6 +51,7 @@ export async function adminFilesRoute({ request, ctx, url }: HandlerArgs): Promi
       ...sortParams(url),
       query,
       includeDeleted: deleted === "1",
+      ...(ownerId ? { ownerId } : {}),
       limit: pageSize,
       offset: (page - 1) * pageSize,
       page,

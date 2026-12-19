@@ -54,30 +54,50 @@ const bots = [1, 2, 3, 4].map((n) => ({
   updated_at: "2026-11-02T09:00:00Z",
 }));
 
-// [name, mime, bytes, created, bot count]
-const specs = [
-  ["vacation-kyoto.mp4", "video/mp4", 183_402_112, "2026-12-14T18:24:00Z", 4],
-  ["photos-2026.tar", "application/x-tar", 1_241_902_080, "2026-12-12T10:08:00Z", 4],
-  ["backup-2026-12.zip", "application/zip", 842_731_520, "2026-12-10T03:15:00Z", 4],
-  ["podcast-ep12.mp3", "audio/mpeg", 48_318_464, "2026-12-08T16:42:00Z", 3],
-  ["dataset-export.csv", "text/csv", 23_199_744, "2026-12-01T09:31:00Z", 2],
-  ["annual-report.pdf", "application/pdf", 2_412_544, "2026-11-27T11:05:00Z", 1],
+const owners = [
+  { id: "own_alex", name: "Alex" },
+  { id: "own_sam", name: "Sam" },
 ];
 
-const files = specs.map(([filename, mime_type, size_bytes, created_at, bot_count], i) => ({
-  file_id: `upl_demo${i + 1}`,
-  filename,
-  mime_type,
-  size_bytes,
-  chunk_size: CHUNK,
-  chunk_count: Math.ceil(size_bytes / CHUNK),
-  status: "active",
-  created_at,
-  deleted_at: null,
-  bot_count,
-  bot_name: bot_count === 1 ? "storage_bot_2" : null,
-  cleanup: null,
-}));
+// [name, mime, bytes, created, bot count, owner id — null is a system file]
+// The signed-in token is Alex's, so the files page only ever gets Alex's
+// rows; Sam's file and the telemetry archive exist for the dashboard.
+const specs = [
+  ["vacation-kyoto.mp4", "video/mp4", 183_402_112, "2026-12-14T18:24:00Z", 4, "own_alex"],
+  ["design-handoff.zip", "application/zip", 312_475_648, "2026-12-13T15:20:00Z", 4, "own_sam"],
+  [
+    "telemetry-2026-12-12.jsonl.gz.enc",
+    "application/octet-stream",
+    188_416,
+    "2026-12-13T00:10:00Z",
+    1,
+    null,
+  ],
+  ["photos-2026.tar", "application/x-tar", 1_241_902_080, "2026-12-12T10:08:00Z", 4, "own_alex"],
+  ["backup-2026-12.zip", "application/zip", 842_731_520, "2026-12-10T03:15:00Z", 4, "own_alex"],
+  ["podcast-ep12.mp3", "audio/mpeg", 48_318_464, "2026-12-08T16:42:00Z", 3, "own_alex"],
+  ["dataset-export.csv", "text/csv", 23_199_744, "2026-12-01T09:31:00Z", 2, "own_alex"],
+  ["annual-report.pdf", "application/pdf", 2_412_544, "2026-11-27T11:05:00Z", 1, "own_alex"],
+];
+
+const files = specs.map(
+  ([filename, mime_type, size_bytes, created_at, bot_count, owner_id], i) => ({
+    file_id: `upl_demo${i + 1}`,
+    filename,
+    mime_type,
+    size_bytes,
+    chunk_size: CHUNK,
+    chunk_count: Math.ceil(size_bytes / CHUNK),
+    status: "active",
+    created_at,
+    deleted_at: null,
+    owner_id,
+    owner_name: owners.find((o) => o.id === owner_id)?.name ?? null,
+    bot_count,
+    bot_name: bot_count === 1 ? "storage_bot_2" : null,
+    cleanup: null,
+  }),
+);
 
 function metadata(file) {
   const chunks = Array.from({ length: file.chunk_count }, (_, p) => {
@@ -100,7 +120,12 @@ function metadata(file) {
   return {
     ...file,
     manifest_hash: createHash("sha256").update(`${manifest}\n`).digest("hex"),
-    uploaded_by: { token_id: "tok_admin", token_name: "admin" },
+    uploaded_by:
+      file.owner_id === "own_sam"
+        ? { token_id: "tok_sam", token_name: "sam-laptop" }
+        : file.owner_id
+          ? { token_id: "tok_admin", token_name: "admin" }
+          : null,
     chunks,
   };
 }
@@ -119,10 +144,31 @@ const tokens = [
     scopes: [...SCOPES.slice(0, 6)],
     last_used_at: "2026-12-12T10:08:00Z",
   },
-].map((t) => ({ ...t, created_at: "2026-11-02T09:05:00Z", expires_at: null }));
+  {
+    id: "tok_sam",
+    name: "sam-laptop",
+    scopes: SCOPES.slice(0, 7),
+    last_used_at: "2026-12-13T15:20:00Z",
+    owner_id: "own_sam",
+  },
+].map((t) => ({
+  owner_id: "own_alex",
+  ...t,
+  owner_name: owners.find((o) => o.id === (t.owner_id ?? "own_alex"))?.name ?? null,
+  created_at: "2026-11-02T09:05:00Z",
+  expires_at: null,
+}));
 
-function apiBody(path) {
-  if (path === "/api/me") return { id: "tok_admin", name: "admin", scopes: SCOPES };
+function apiBody(path, url) {
+  if (path === "/api/me") {
+    return {
+      id: "tok_admin",
+      name: "admin",
+      scopes: SCOPES,
+      owner_id: "own_alex",
+      owner_name: "Alex",
+    };
+  }
   if (path === "/api/stats") {
     return {
       files: { count: files.length, bytes: files.reduce((s, f) => s + f.size_bytes, 0) },
@@ -143,10 +189,16 @@ function apiBody(path) {
       last_checked_at: "2026-12-14T18:30:00Z",
     };
   }
-  if (path === "/api/tokens") return { tokens };
-  if (path === "/api/files") return { files, next_cursor: null };
+  if (path === "/api/tokens") return { tokens, owners };
+  if (path === "/api/files") {
+    return { files: files.filter((f) => f.owner_id === "own_alex"), next_cursor: null };
+  }
   if (path === "/api/admin/files") {
-    return { files, page: 1, page_size: 25, total: files.length, total_pages: 1 };
+    const owner = url?.searchParams.get("owner_id");
+    const shown = !owner
+      ? files
+      : files.filter((f) => (owner === "system" ? f.owner_id === null : f.owner_id === owner));
+    return { files: shown, page: 1, page_size: 25, total: shown.length, total_pages: 1 };
   }
   if (path.endsWith("/metadata")) {
     return metadata(files.find((f) => path.includes(f.file_id)) ?? files[0]);
@@ -159,7 +211,7 @@ async function openPage(browser, path, html, tab) {
   await page.route(`${ORIGIN}/**`, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.startsWith("/api/")) {
-      await route.fulfill({ json: apiBody(url.pathname) });
+      await route.fulfill({ json: apiBody(url.pathname, url) });
     } else {
       await route.fulfill({ contentType: "text/html", body: html });
     }

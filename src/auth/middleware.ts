@@ -9,6 +9,9 @@ export interface AuthContext {
   tokenId: string;
   name: string;
   scopes: string[];
+  /** Owner the token acts for; every ownership check reads this. */
+  ownerId: string;
+  ownerName: string;
 }
 
 export async function authenticate(
@@ -24,7 +27,13 @@ export async function authenticate(
   if (!token) throw unauthorized();
   const verified = await verifyApiToken(token, db, now);
   if (!verified) throw unauthorized();
-  return { tokenId: verified.id, name: verified.name, scopes: verified.scopes };
+  return {
+    tokenId: verified.id,
+    name: verified.name,
+    scopes: verified.scopes,
+    ownerId: verified.ownerId,
+    ownerName: verified.ownerName,
+  };
 }
 
 export function requireScope(auth: AuthContext, scope: string): void {

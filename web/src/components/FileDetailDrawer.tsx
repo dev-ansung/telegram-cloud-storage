@@ -77,6 +77,9 @@ function FileFacts({ meta }: { meta: FileMetadata }) {
         <span className="truncate font-mono text-xs">{meta.manifest_hash.slice(0, 16)}…</span>
         <CopyButton label="Manifest hash" value={meta.manifest_hash} />
       </Fact>
+      <Fact label="Owner">
+        {meta.owner_name ?? <span className="text-muted-foreground">System</span>}
+      </Fact>
       <Fact label="Uploaded by">{meta.uploaded_by?.token_name ?? "—"}</Fact>
       <Fact label="Type">{meta.mime_type}</Fact>
       <Fact label="Size">{`${meta.size_bytes.toLocaleString()} bytes`}</Fact>

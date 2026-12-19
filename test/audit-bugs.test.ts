@@ -34,12 +34,11 @@ const FUTURE = "2999-01-01T00:00:00.000Z";
 const DATA = utf8("0123456789abcdefghijklmnopqrstuvwxyzABCD"); // 40 bytes, 3 chunks
 
 /** Upload and complete DATA; returns the file (= upload) ID. */
-async function completedFile(ctx: AppContext, idempotencyKey?: string): Promise<string> {
+async function completedFile(ctx: AppContext): Promise<string> {
   const info = await createUpload(ctx, {
     filename: "audit.bin",
     mime_type: "application/octet-stream",
     size: DATA.length,
-    idempotencyKey: idempotencyKey ?? null,
   });
   await uploadBuffer(ctx, info.upload_id, DATA, 16);
   return (await completeUpload(ctx, info.upload_id)).file_id;
@@ -126,7 +125,20 @@ describe("completed and terminal upload status", () => {
     const h = await makeMcpHarness();
     await initialize(h, h.admin);
     await makeTestChannel(h.testEnv.ctx);
-    const fileId = await completedFile(h.testEnv.ctx, "audit-replay");
+    // Created over HTTP as the admin, not through the actor-less
+    // context: that would be a system upload, and an idempotency key
+    // is scoped to its owner, so the admin's replay below would be a
+    // new session rather than this one.
+    const created = await h.call("POST", "/api/uploads", {
+      token: h.admin,
+      headers: { "Idempotency-Key": "audit-replay" },
+      body: { filename: "audit.bin", mime_type: "application/octet-stream", size: DATA.length },
+    });
+    const uploadId = created.json.upload_id as string;
+    await uploadBuffer(h.testEnv.ctx, uploadId, DATA, 16);
+    const fileId = (
+      await h.call("POST", `/api/uploads/${uploadId}/complete`, { token: h.admin, body: {} })
+    ).json.file_id as string;
 
     const rest = await h.call("GET", `/api/uploads/${fileId}`, { token: h.admin });
     expect(rest.status).toBe(200);

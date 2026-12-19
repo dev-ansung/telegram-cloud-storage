@@ -50,6 +50,8 @@ export interface FileRow {
   status: "active" | "deleting" | "deleted";
   created_at: string;
   deleted_at: string | null;
+  /** Null = system (telemetry archive), root-only. */
+  owner_id: string | null;
 }
 
 export interface FileChunkRow {
@@ -91,6 +93,8 @@ export interface UploadSessionRow {
   expires_at: string;
   completed_at: string | null;
   created_by_token_id?: string | null;
+  /** Null = system upload; the published file inherits this. */
+  owner_id: string | null;
 }
 
 export interface UploadCandidateRow {
@@ -125,6 +129,7 @@ export interface ApiTokenRow {
   last_used_at: string | null;
   expires_at: string | null;
   revoked_at: string | null;
+  owner_id: string;
 }
 
 export interface IdempotencyRow {
@@ -374,8 +379,8 @@ export async function updateChannelSettings(
 export async function insertFile(db: D1Database, row: FileRow): Promise<void> {
   await run(
     db,
-    `INSERT INTO files (id, filename, mime_type, size_bytes, chunk_size, chunk_count, status, created_at, deleted_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO files (id, filename, mime_type, size_bytes, chunk_size, chunk_count, status, created_at, deleted_at, owner_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     row.id,
     row.filename,
     row.mime_type,
@@ -385,6 +390,7 @@ export async function insertFile(db: D1Database, row: FileRow): Promise<void> {
     row.status,
     row.created_at,
     row.deleted_at,
+    row.owner_id,
   );
 }
 
@@ -392,27 +398,30 @@ export async function findFileById(db: D1Database, id: string): Promise<FileRow 
   return first<FileRow>(db, "SELECT * FROM files WHERE id = ?", id);
 }
 
+/** Active files, newest first. `ownerId` scopes the page to that one
+ * owner (normal listing, root included); undefined is internal work. */
 export async function listActiveFilesPage(
   db: D1Database,
   limit: number,
+  ownerId?: string,
   cursorCreatedAt?: string,
   cursorId?: string,
 ): Promise<FileRow[]> {
+  const clauses = ["status = 'active'"];
+  const params: unknown[] = [];
+  if (ownerId !== undefined) {
+    clauses.push("owner_id = ?");
+    params.push(ownerId);
+  }
   if (cursorCreatedAt !== undefined && cursorId !== undefined) {
-    return all<FileRow>(
-      db,
-      `SELECT * FROM files WHERE status = 'active'
-         AND (created_at < ? OR (created_at = ? AND id < ?))
-       ORDER BY created_at DESC, id DESC LIMIT ?`,
-      cursorCreatedAt,
-      cursorCreatedAt,
-      cursorId,
-      limit,
-    );
+    clauses.push("(created_at < ? OR (created_at = ? AND id < ?))");
+    params.push(cursorCreatedAt, cursorCreatedAt, cursorId);
   }
   return all<FileRow>(
     db,
-    "SELECT * FROM files WHERE status = 'active' ORDER BY created_at DESC, id DESC LIMIT ?",
+    `SELECT * FROM files WHERE ${clauses.join(" AND ")}
+     ORDER BY created_at DESC, id DESC LIMIT ?`,
+    ...params,
     limit,
   );
 }
@@ -485,8 +494,8 @@ export async function insertUploadSession(db: D1Database, row: UploadSessionRow)
     `INSERT INTO upload_sessions
        (id, idempotency_key, request_fingerprint, filename, mime_type, expected_size,
         chunk_size, total_chunks, preferred_channel_id, active_channel_id, routing_version,
-        status, version, created_at, expires_at, completed_at, created_by_token_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        status, version, created_at, expires_at, completed_at, created_by_token_id, owner_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     row.id,
     row.idempotency_key,
     row.request_fingerprint,
@@ -504,6 +513,7 @@ export async function insertUploadSession(db: D1Database, row: UploadSessionRow)
     row.expires_at,
     row.completed_at,
     row.created_by_token_id ?? null,
+    row.owner_id,
   );
 }
 
@@ -694,19 +704,20 @@ export async function insertApiToken(
   db: D1Database,
   row: Pick<
     ApiTokenRow,
-    "id" | "name" | "token_hash" | "scopes_json" | "created_at" | "expires_at"
+    "id" | "name" | "token_hash" | "scopes_json" | "created_at" | "expires_at" | "owner_id"
   >,
 ): Promise<void> {
   await run(
     db,
-    `INSERT INTO api_tokens (id, name, token_hash, scopes_json, created_at, last_used_at, expires_at, revoked_at)
-     VALUES (?, ?, ?, ?, ?, NULL, ?, NULL)`,
+    `INSERT INTO api_tokens (id, name, token_hash, scopes_json, created_at, last_used_at, expires_at, revoked_at, owner_id)
+     VALUES (?, ?, ?, ?, ?, NULL, ?, NULL, ?)`,
     row.id,
     row.name,
     row.token_hash,
     row.scopes_json,
     row.created_at,
     row.expires_at,
+    row.owner_id,
   );
 }
 

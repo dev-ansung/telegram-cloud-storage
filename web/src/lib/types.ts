@@ -140,6 +140,13 @@ export interface TelemetrySummary {
   duration_ms_max: number;
 }
 
+/** Who files belong to. Every token sits under one owner; there is no
+ *  separate owners screen — owners are made by creating a token. */
+export interface Owner {
+  id: string;
+  name: string;
+}
+
 export interface ApiTokenInfo {
   id: string;
   name: string;
@@ -147,10 +154,14 @@ export interface ApiTokenInfo {
   created_at: string;
   last_used_at: string | null;
   expires_at: string | null;
+  owner_id: string | null;
+  owner_name: string | null;
 }
 
 export interface Me {
   id: string;
   name: string;
   scopes: string[];
+  owner_id: string | null;
+  owner_name: string | null;
 }

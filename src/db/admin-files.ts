@@ -28,6 +28,9 @@ export interface AdminFileRow {
   bot_name: string | null;
   cleanup_job_id: string | null;
   cleanup_status: string | null;
+  /** Nulls = system file (telemetry archive). */
+  owner_id: string | null;
+  owner_name: string | null;
 }
 
 export interface AdminListOptions {
@@ -37,6 +40,8 @@ export interface AdminListOptions {
   dir: SortDir;
   limit: number;
   offset: number;
+  /** Exact owner ID, "system" for NULL owner, or undefined for all. */
+  ownerId?: string;
 }
 
 function likePattern(query: string): string {
@@ -51,12 +56,17 @@ function filter(options: AdminListOptions): { sql: string; params: unknown[] } {
     clauses.push("LOWER(f.filename) LIKE ? ESCAPE '\\'");
     params.push(likePattern(options.query));
   }
+  if (options.ownerId === "system") clauses.push("f.owner_id IS NULL");
+  else if (options.ownerId !== undefined) {
+    clauses.push("f.owner_id = ?");
+    params.push(options.ownerId);
+  }
   return { sql: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "", params };
 }
 
 const FILE_COLUMNS = `
   f.id, f.filename, f.mime_type, f.size_bytes, f.chunk_size, f.chunk_count,
-  f.status, f.created_at, f.deleted_at,
+  f.status, f.created_at, f.deleted_at, f.owner_id, o.name AS owner_name,
   (SELECT COUNT(DISTINCT c.storage_channel_id) FROM file_chunks c
     WHERE c.file_id = f.id) AS bot_count,
   (SELECT s.name FROM file_chunks c
@@ -80,7 +90,7 @@ export async function listAdminFiles(
   );
   const rows = await all<AdminFileRow>(
     db,
-    `SELECT ${FILE_COLUMNS} FROM files f ${where.sql}
+    `SELECT ${FILE_COLUMNS} FROM files f LEFT JOIN owners o ON o.id = f.owner_id ${where.sql}
      ORDER BY ${SORT_COLUMNS[options.sort]} ${options.dir === "asc" ? "ASC" : "DESC"}, f.id ASC
      LIMIT ? OFFSET ?`,
     ...where.params,
@@ -105,6 +115,7 @@ export async function findAdminFile(
     `SELECT ${FILE_COLUMNS},
        u.created_by_token_id, t.name AS created_by_token_name
      FROM files f
+     LEFT JOIN owners o ON o.id = f.owner_id
      LEFT JOIN upload_sessions u ON u.id = f.id
      LEFT JOIN api_tokens t ON t.id = u.created_by_token_id
      WHERE f.id = ?`,

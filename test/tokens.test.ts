@@ -135,7 +135,13 @@ describe("token management authorization and guards", () => {
     expect((await call("GET", "/api/tokens")).status).toBe(401);
     const me = await call("GET", "/api/me", limited.token);
     expect(me.status).toBe(200);
-    expect(me.json).toEqual({ id: limited.id, name: "mcp", scopes: limited.scopes });
+    expect(me.json).toEqual({
+      id: limited.id,
+      name: "mcp",
+      scopes: limited.scopes,
+      owner_id: "owner_default",
+      owner_name: "Default",
+    });
   });
 
   it("refuses to revoke the last admin token", async () => {

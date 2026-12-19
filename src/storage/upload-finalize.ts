@@ -8,6 +8,7 @@
 // expiry cannot steal it, which is what makes retrying a crashed or
 // stranded completion safe without leases.
 
+import { canAccess } from "../auth/ownership";
 import type { AppContext } from "../context";
 import { newId, nowIso } from "../context";
 import { deletePartAssignments } from "../db/assignments";
@@ -113,7 +114,9 @@ function validateParts(
  */
 export async function completeUpload(ctx: AppContext, uploadId: string): Promise<CompletedFile> {
   const session = await findUploadSession(ctx.db, uploadId);
-  if (!session) throw notFound("Upload session not found");
+  if (!session || !canAccess(ctx.actor, session.owner_id)) {
+    throw notFound("Upload session not found");
+  }
   if (session.status === "completed") return completedFile(ctx, uploadId);
   if (!["created", "uploading", "finalizing"].includes(session.status)) {
     throw conflict(`Upload session is ${session.status}`, "session_state");
@@ -170,7 +173,9 @@ export async function cancelUpload(ctx: AppContext, uploadId: string): Promise<v
   // and retry a few times before giving up.
   for (let attempt = 0; attempt < 3; attempt++) {
     const session = await findUploadSession(ctx.db, uploadId);
-    if (!session) throw notFound("Upload session not found");
+    if (!session || !canAccess(ctx.actor, session.owner_id)) {
+      throw notFound("Upload session not found");
+    }
     if (session.status === "cancelled" || session.status === "completed") return;
     if (!["created", "uploading", "cancelling"].includes(session.status)) {
       throw conflict(`Upload session is ${session.status}`, "session_state");

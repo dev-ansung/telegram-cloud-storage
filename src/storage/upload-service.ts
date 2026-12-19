@@ -8,6 +8,7 @@
 // message whose D1 commit fails is recorded as a cleanup item so it can
 // be reconciled instead of silently orphaned (§8.3 step 11).
 
+import { canAccess } from "../auth/ownership";
 import { mintUploadCapability } from "../auth/signing";
 import type { AppContext } from "../context";
 import { newId, nowIso } from "../context";
@@ -54,6 +55,7 @@ import {
   currentAssignments,
   uploadPartWithFailover,
 } from "./part-placement";
+import { findIdempotentSessionRow, scopedUploadKey } from "./upload-idempotency";
 
 export interface CreateUploadInput {
   filename: string;
@@ -145,8 +147,9 @@ async function resolveCandidates(
 
 /**
  * Idempotency (§8.1 step 6): same key + same fingerprint returns the
- * original session; same key + different fingerprint conflicts.
- * Returns the original session info when it exists, else null.
+ * original session; same key + different fingerprint conflicts. Keys
+ * are scoped by owner (upload-idempotency.ts), so two owners may use
+ * the same string independently.
  */
 async function findIdempotentSession(
   ctx: AppContext,
@@ -154,15 +157,7 @@ async function findIdempotentSession(
   fingerprint: string,
 ): Promise<UploadSessionInfo | null> {
   if (!input.idempotencyKey) return null;
-  const existing = await findIdempotencyKey(ctx.db, input.idempotencyKey);
-  if (!existing) return null;
-  if (existing.request_fingerprint !== fingerprint) {
-    throw conflict(
-      "Idempotency-Key was already used with a different request",
-      "idempotency_conflict",
-    );
-  }
-  const session = await findUploadSession(ctx.db, existing.resource_id);
+  const session = await findIdempotentSessionRow(ctx, input.idempotencyKey, fingerprint);
   return session ? sessionInfo(ctx, session) : null;
 }
 
@@ -200,7 +195,7 @@ async function persistSession(
   );
   if (input.idempotencyKey) {
     await insertIdempotencyKey(ctx.db, {
-      key: input.idempotencyKey,
+      key: scopedUploadKey(ctx, input.idempotencyKey),
       operation: "uploads:create",
       request_fingerprint: fingerprint,
       resource_id: session.id,
@@ -267,6 +262,8 @@ export async function createUpload(
     expires_at: expiresAt,
     completed_at: null,
     created_by_token_id: ctx.actor?.tokenId ?? null,
+    // No actor is a system upload (telemetry archive): NULL, root-only.
+    owner_id: ctx.actor?.ownerId ?? null,
   };
   await persistSession(ctx, session, candidates, assignments, input, fingerprint, nowStr);
   return sessionInfo(ctx, session);
@@ -277,7 +274,9 @@ export async function getUploadStatus(
   uploadId: string,
 ): Promise<UploadSessionInfo> {
   const session = await findUploadSession(ctx.db, uploadId);
-  if (!session) throw notFound("Upload session not found");
+  if (!session || !canAccess(ctx.actor, session.owner_id)) {
+    throw notFound("Upload session not found");
+  }
   return sessionInfo(ctx, session);
 }
 
@@ -545,7 +544,11 @@ export async function acceptPart(
   bytes: Uint8Array,
 ): Promise<AcceptedPart> {
   const session = await findUploadSession(ctx.db, uploadId);
-  if (!session) throw notFound("Upload session not found");
+  // Signed parts arrive with no actor (the capability authorizes the
+  // one session); an authenticated caller would need owner-or-root.
+  if (!session || !canAccess(ctx.actor, session.owner_id)) {
+    throw notFound("Upload session not found");
+  }
   if (session.status === "completed") {
     return handleCompletedSessionPart(ctx, session, partNumber, bytes);
   }

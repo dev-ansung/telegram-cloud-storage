@@ -27,8 +27,8 @@ export interface AppContext {
   masterKeyVersion: string;
   telegramFactory: TelegramClientFactory;
   telemetry: TelemetryBuffer;
-  /** Authenticated token for this request; null for cron/system work.
-   *  Ownership will read the owner from here too when it lands. */
+  /** Authenticated token (and its owner) for this request; null for
+   *  cron/system work and signed transfer routes (auth/ownership.ts). */
   actor: AuthContext | null;
   /** Clock, injectable in tests; defaults to the real current time. */
   now: () => Date;

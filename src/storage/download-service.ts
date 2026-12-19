@@ -5,6 +5,7 @@
 // is never buffered. Telegram's internal file URL stays server-side; the
 // client receives one continuous stream and never sees chunk boundaries.
 
+import { canAccess } from "../auth/ownership";
 import { mintDownloadCapability } from "../auth/signing";
 import { isCancelled } from "../cancellation";
 import type { AppContext } from "../context";
@@ -47,7 +48,11 @@ export async function planDownload(
   ifRange: string | null = null,
 ): Promise<DownloadPlan> {
   const file = await findFileById(ctx.db, fileId);
-  if (!file || file.status !== "active") throw notFound("File not found or not visible");
+  // A bearer caller needs owner-or-root; a signed link arrives with no
+  // actor, its verified capability being the authorization.
+  if (!file || file.status !== "active" || !canAccess(ctx.actor, file.owner_id)) {
+    throw notFound("File not found or not visible");
+  }
   const etag = fileEtag(file.id);
   let range: ByteRange | null = null;
   let status: 200 | 206 = 200;
@@ -243,7 +248,10 @@ export async function createDownloadUrl(
   fileId: string,
 ): Promise<{ download_url: string; expires_at: string; token: string }> {
   const file = await findFileById(ctx.db, fileId);
-  if (!file || file.status !== "active") throw notFound("File not found or not visible");
+  // Minting is ownership-checked even though using the link is not.
+  if (!file || file.status !== "active" || !canAccess(ctx.actor, file.owner_id)) {
+    throw notFound("File not found or not visible");
+  }
   const token = await mintDownloadCapability(
     fileId,
     ctx.config.downloadTtlSeconds,

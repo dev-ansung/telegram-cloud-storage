@@ -13,7 +13,7 @@ bytes as document messages in private channels — normally one
 shared channel. Hosted Bot API only: no MTProto, user sessions, R2,
 or S3.
 
-Not built: per-user ownership, replication, hash preflight,
+Not built: sharing/quotas/ownership transfer, replication, hash preflight,
 ambiguous-send reconciliation, key rotation, health polling,
 alerting. See §10.3, §12, §13, §18.4.
 
@@ -206,9 +206,14 @@ Migrations are the schema; this is only a map.
 `0001_init` (pool, files, sessions, tokens, cleanup),
 `0002_part_assignments`, `0003_telemetry`, `0004_chunk_dedup`
 (`physical_chunks` + links), `0005_upload_creator`
-(`created_by_token_id`). Upgrade = apply new migrations, then
-deploy; there is no downgrade path. 0004 backfills active files
-and live staging only, and does not merge historical duplicates.
+(`created_by_token_id`), `0006_ownership` (`owners`; `owner_id` on
+tokens, sessions, files). Upgrade = apply new migrations, then
+deploy promptly — old code running against 0006 inserts NULL
+session/file owners, which read as system. There is no downgrade
+path. 0004 backfills active files and live staging only, and does
+not merge historical duplicates. 0006 seeds a `Default` owner
+(`owner_default`) and backfills everything to it except telemetry
+archive files/sessions, which stay NULL (system, §12).
 
 | Table | Holds |
 |---|---|
@@ -216,7 +221,7 @@ and live staging only, and does not merge historical duplicates.
 | `files`, `file_chunks` | Published files; logical chunk map with origin + `physical_chunk_id` |
 | `physical_chunks` | One row per confirmed Telegram document: content hash, origin, `live`/`retiring`/`retired` |
 | `upload_sessions`, `upload_session_candidates`, `upload_part_assignments`, `upload_parts` | Session state (incl. creator token, nullable), candidate snapshot, part→bot map, accepted staging parts |
-| `api_tokens`, `idempotency_keys` | Token hashes/scopes; upload idempotency, part reservations, dedup claims |
+| `owners`, `api_tokens`, `idempotency_keys` | Owners (§12); token hashes/scopes/owner; upload idempotency, part reservations, dedup claims |
 | `cleanup_jobs`, `cleanup_job_items` | Durable deletion work (§10.2) |
 | `telemetry_events`, `telemetry_archives` | Hot events; archive manifest (§17) |
 
@@ -251,7 +256,9 @@ fingerprint returns the original session, even if terminal;
 different fingerprint → 409 `idempotency_conflict`. The fingerprint
 covers filename, MIME type, size, and `channel` — **not**
 `allow_failover`, so a replay that only flips it returns the
-original session unchanged. Keys are global, not per-token.
+original session unchanged. Keys are scoped by owner (the owner is
+folded into the stored key), not per-token; pre-0006 keys are
+honoured only for the owner of the session they name.
 
 ### 8.2 Signed upload capability
 
@@ -313,14 +320,15 @@ retiring/retired and unreferenced chunks are ineligible; historical
 duplicates were never merged; a slow concurrent race can leave two
 physical copies. Files stay independent: own IDs, own deletion,
 and a message is deleted only when its last live reference goes.
-A `deduplicated: true` response does reveal that identical chunk
-content already exists on the instance — one more reason tokens
-are trusted-only (§12).
+Dedup stays global across owners, so a
+`deduplicated: true` response does reveal that identical chunk
+content already exists somewhere on the instance, though not whose
+file holds it (§12).
 
 ## 9. Downloads and Range
 
 Two doors, same service: `GET|HEAD /api/files/{id}/content`
-(bearer, `files:read`) and `GET|HEAD /transfer/downloads/{id}`
+(bearer, `files:download`) and `GET|HEAD /transfer/downloads/{id}`
 (signed link, `DOWNLOAD_TTL_SECONDS`, default 900). Only `active`
 files are visible; anything else is 404. `?download=1` forces
 `attachment` **on the signed route only**; playable types (video,
@@ -418,7 +426,9 @@ do get cleanup jobs (§8.3). Decided won't-fix, not pending work.
 Full 12-scope token only. `GET /api/admin/files`: `page` (1),
 `page_size` (25, max 100), `sort` = `name|size|uploaded`
 (`uploaded`), `dir` (`desc`), `q` (filename substring, ≤200 chars),
-`include_deleted` (`0|1`). Returns page, totals, bot count/name,
+`include_deleted` (`0|1`), `owner_id` (exact owner, or `system`
+for NULL-owner rows; omitted = all owners). This is the one
+all-owners listing. Returns page, totals, owner, bot count/name,
 latest cleanup job. `GET /api/files/{id}/metadata`: the same view
 plus `manifest_hash` (§6.3), `uploaded_by` (token ID/name or null),
 and per-chunk hash, bot, credential version, message ID, physical
@@ -444,18 +454,18 @@ shown. "Admin" = all 12 scopes.
 | GET | `/api/uploads/{id}` | `uploads:read` | §8.5 |
 | POST | `/api/uploads/{id}/complete` | `uploads:complete` | Idempotent |
 | DELETE | `/api/uploads/{id}` | `uploads:cancel` | `{status:"cancelled"}` even if already completed |
-| GET | `/api/files` | `files:read` | Active only; `limit` 1–100 (50), `cursor` |
+| GET | `/api/files` | `files:read` | Active, caller's owner only (admin included); `limit` 1–100 (50), `cursor` |
 | GET | `/api/files/{id}` | `files:read` | Active only |
-| GET, HEAD | `/api/files/{id}/content` | `files:read` | Not `files:download`; §9 |
+| GET, HEAD | `/api/files/{id}/content` | `files:download` | §9 |
 | POST | `/api/files/{id}/download-url` | `files:download` | Signed URL + `expires_at` |
 | DELETE | `/api/files/{id}` | `files:delete` | 202 |
 | GET | `/api/admin/files`, `/api/files/{id}/metadata` | admin | §10.4 |
 | GET | `/api/cleanup-jobs/{id}` | `files:read` | §10.2 |
-| GET | `/api/stats` | `stats:read` | Active files/bytes, bots, queued/retry jobs |
-| GET | `/api/me` | any token | `{id, name, scopes}` |
+| GET | `/api/stats` | `stats:read` | Instance-wide active files/bytes, bots, queued/retry jobs |
+| GET | `/api/me` | any token | `{id, name, scopes, owner_id, owner_name}` |
 | GET, POST | `/api/tokens` | admin | POST 201, plaintext once (§12.1) |
 | DELETE | `/api/tokens/{id}` | admin | Revoke |
-| GET | `/api/telemetry/events`, `/summary`, `/archives`, `/archives/{day}/download` | `stats:read` | §17 |
+| GET | `/api/telemetry/events`, `/summary`, `/archives`, `/archives/{day}/download` | `stats:read` | §17; archived days are system files, so reading one effectively needs admin |
 | GET | `/api/channels`, `/api/channels/{id}` | `channels:read` | Safe metadata, incl. `chat_id` |
 | POST | `/api/channels` | `channels:write` | 201; `{chat_id, bot_token, name?, priority?, enabled?}` |
 | GET | `/api/channels/{id}/health` | `channels:read` | §5.3; 200 even when unreachable |
@@ -497,14 +507,32 @@ chars), so the stored name may differ from the uploaded one.
 
 ## 12. Authentication and authorization
 
-**There is no ownership.** Authorization is scopes only, instance-
-wide: `files:read` lists/reads/downloads every active file
-(telemetry archives included, as ciphertext), `files:delete`
-deletes any file, upload status/complete/cancel work on anyone's
-session ID, idempotency keys and dedup are global (§8.1, §8.7), and
-`stats:read` reads all telemetry. `created_by_token_id` is display
-only. Treat every token as trusted with everything its scopes
-touch.
+Scopes say what kind of thing a token may do; its **owner** says
+whose files. An owner is the identity shared by tokens (a person, a
+phone, an agent): every token belongs to exactly one, and upload
+sessions and files carry the owner of the token that created them.
+A NULL file/session owner is the system itself (telemetry archives,
+§17.2). Owner names are unique case-insensitively; owners are never
+deleted, and there is no sharing, quota, or transfer.
+
+- **Normal listing is own-owner only, for everyone** — the admin
+  included. The admin endpoints (§10.4) are the one all-owners view.
+- **Direct access by ID** (metadata, content, download URL, delete,
+  upload status/complete/cancel, cleanup job) is the owner, plus
+  **root**: any full 12-scope token, whichever owner it belongs to,
+  is a superuser for the whole instance, system rows included.
+  Anyone else gets the same 404 as a row that does not exist, never
+  a 403 confirming the ID. The rule lives in the shared services,
+  so REST and MCP inherit it.
+- **Signed capabilities are not re-checked against ownership**
+  (§12.3): minting one is checked, using one is not, which is what
+  makes a signed link shareable until it expires.
+- **Still instance-wide:** dedup (§8.7, with its chunk-existence
+  leak), `stats:read` aggregate counts and hot telemetry (archived
+  days are system files, so effectively root-only), and the bot
+  pool — `channels:*`/`credentials:write` are not per-owner.
+  Idempotency keys are per-owner (§8.1). `created_by_token_id`
+  remains display only.
 
 ### 12.1 API tokens
 
@@ -521,8 +549,15 @@ characters, no spaces or quotes, and must never have been used:
 the hash row remains). You cannot revoke your own token (409
 `current_token`) or the last live admin (409 `last_admin`).
 
-Note `files:read` alone already downloads content (§11.1);
-`files:download` only adds minting signed links.
+Creating a token takes `owner_id` (existing owner) or `owner_name`
+(creates one, reusing a case-insensitive match); neither means the
+caller's own owner, and both together must agree. `GET /api/tokens`
+also returns the owner list. The bootstrap insert in the README
+needs no `owner_id` — the column defaults to `owner_default`.
+
+`files:read` alone sees metadata, never bytes: content and signed
+links both need `files:download` (§11.1). Every preset that
+downloads carries it.
 
 ### 12.2 Scopes
 
@@ -609,7 +644,8 @@ serves them.
 
 ### 15.2 Tool rules
 
-Same services, same scopes, same no-ownership rules as REST.
+Same services, same scopes, same ownership rules as REST (§12):
+tools are filtered by scope, files by owner.
 `create_upload` accepts `idempotency_key` and returns
 `part_url_template`, assignments, and a state-appropriate
 instruction; terminal sessions get null URLs and `file_id` when
@@ -688,9 +724,12 @@ hot rows only for archived days older than yesterday — so today
 and yesterday stay hot, and an archive failure keeps the rows. An
 archive is a regular file, `telemetry-YYYY-MM-DD.jsonl.gz.enc`,
 uploaded through the normal path: JSONL → gzip → AES-256-GCM with
-a domain-separated master subkey. It is visible and counted like
-any file, downloadable as ciphertext by any `files:read` token,
-and deletable by any `files:delete` token. Reading an old day
+a domain-separated master subkey. Cron has no actor, so the file is
+system-owned (NULL): absent from every normal listing, visible in
+the admin listing under the `system` filter, and reachable or
+deletable directly only by root. Hot telemetry is still plain
+`stats:read`; an archived day therefore effectively needs root.
+Aggregate stats still count archive files. Reading an old day
 buffers and decrypts the whole day in the Worker — the one
 whole-file buffer in the codebase — with no decrypted cache.
 Losing the master key, the archive file, or every usable bot loses
@@ -715,7 +754,8 @@ Unit and integration together, by file in `test/`: chunk math,
 range/ETag/`If-Range`, striping and re-placement, signing and
 AES-GCM, tokens and presets, CORS, router and pages, upload races
 (complete/cancel/expire, concurrent parts), dedup reuse/retirement
-races, download failover and abort, cleanup leases, admin
+races, download failover and abort, cleanup leases, ownership
+(isolation, root, system rows, 0006 backfill), admin
 files/metadata, telemetry and archives, MCP tools/scopes with the
 official client, and a mock-Telegram end-to-end flow.
 
@@ -740,8 +780,8 @@ Not production-ready until, at minimum:
 - Backup/restore for D1 and the master key documented and actually
   rehearsed.
 - Monitoring, alerting, and runbooks exist.
-- Ownership (§12) built, or the instance stays explicitly
-  single-operator.
+- Ownership (§12) exercised live with more than one real owner, or
+  the instance stays explicitly single-operator.
 
 Accepted as-is, not gates: ambiguous-send orphans (§10.3),
 client-scheduled per-bot concurrency (§5.1), no key rotation

@@ -4,6 +4,7 @@
 // constant-time hash comparison.
 
 import { base64UrlEncode, randomBytes, sha256Hex, timingSafeEqual } from "../crypto/utils";
+import { DEFAULT_OWNER } from "../db/owners";
 import { insertApiToken, revokeApiToken, updateTokenLastUsed } from "../db/repositories";
 import type { ApiTokenRow } from "../db/repositories";
 import { HttpError } from "../http/errors";
@@ -50,7 +51,13 @@ export interface ApiToken {
   scopes: string[];
   createdAt: string;
   expiresAt: string | null;
+  /** The one owner this token acts for (migration 0006). */
+  ownerId: string;
+  ownerName: string;
 }
+
+/** A token row with its owner's name joined in. */
+type TokenWithOwner = ApiTokenRow & { owner_name: string | null };
 
 export interface CreatedApiToken {
   token: ApiToken;
@@ -66,13 +73,17 @@ export async function hashApiToken(token: string): Promise<string> {
   return sha256Hex(token);
 }
 
-export function tokenRowToApiToken(row: ApiTokenRow): ApiToken {
+export function tokenRowToApiToken(row: TokenWithOwner): ApiToken {
   return {
     id: row.id,
     name: row.name,
     scopes: JSON.parse(row.scopes_json) as string[],
     createdAt: row.created_at,
     expiresAt: row.expires_at,
+    ownerId: row.owner_id,
+    // Owners are never deleted, so a missing name means hand-written
+    // SQL named an owner that does not exist; show the ID, not a guess.
+    ownerName: row.owner_name ?? row.owner_id,
   };
 }
 
@@ -88,6 +99,7 @@ export async function createApiToken(
   expiresAt: string | null,
   now: string,
   chosenValue?: string,
+  owner: { id: string; name: string } = DEFAULT_OWNER,
 ): Promise<CreatedApiToken> {
   if (!name || name.length > 128) {
     throw new HttpError(400, "invalid_request", "token name must be 1-128 characters");
@@ -101,9 +113,18 @@ export async function createApiToken(
     scopes_json: JSON.stringify(scopes),
     created_at: now,
     expires_at: expiresAt,
+    owner_id: owner.id,
   });
   return {
-    token: { id, name, scopes: [...scopes], createdAt: now, expiresAt },
+    token: {
+      id,
+      name,
+      scopes: [...scopes],
+      createdAt: now,
+      expiresAt,
+      ownerId: owner.id,
+      ownerName: owner.name,
+    },
     plaintext,
   };
 }
@@ -132,10 +153,13 @@ export async function revokeToken(db: D1Database, tokenId: string, now: string):
   if (!changed) throw new HttpError(404, "not_found", "API token not found");
 }
 
-async function findTokenByHash(db: D1Database, hash: string): Promise<ApiTokenRow | null> {
+async function findTokenByHash(db: D1Database, hash: string): Promise<TokenWithOwner | null> {
   const row = await db
-    .prepare("SELECT * FROM api_tokens WHERE token_hash = ?")
+    .prepare(
+      `SELECT t.*, o.name AS owner_name FROM api_tokens t
+       LEFT JOIN owners o ON o.id = t.owner_id WHERE t.token_hash = ?`,
+    )
     .bind(hash)
-    .first<ApiTokenRow>();
+    .first<TokenWithOwner>();
   return row ?? null;
 }

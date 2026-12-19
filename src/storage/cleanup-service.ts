@@ -4,9 +4,11 @@
 // bounded batches, and re-running a job is safe (idempotent). Per-item
 // outcomes: deleted, unavailable, retry_wait, failed.
 
+import { canAccess } from "../auth/ownership";
 import type { AppContext } from "../context";
 import { newId, nowIso } from "../context";
 import { deletePartAssignments } from "../db/assignments";
+import { cleanupJobOwnerId } from "../db/owners";
 import {
   type CleanupJobItemRow,
   type CleanupJobRow,
@@ -95,7 +97,11 @@ export async function createCleanupJobForParts(
 
 export async function getCleanupJobStatus(ctx: AppContext, jobId: string): Promise<CleanupJobInfo> {
   const job = await findCleanupJob(ctx.db, jobId);
-  if (!job) throw notFound("Cleanup job not found");
+  // Owner-or-root, through the file or session being cleaned up; a
+  // system job (or one naming neither) is root-only.
+  if (!job || !canAccess(ctx.actor, await cleanupJobOwnerId(ctx.db, jobId))) {
+    throw notFound("Cleanup job not found");
+  }
   const items = await listCleanupJobItems(ctx.db, jobId);
   return {
     job_id: job.id,

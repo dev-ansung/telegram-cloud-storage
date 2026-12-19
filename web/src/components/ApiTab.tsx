@@ -12,12 +12,12 @@ const ROWS: Array<[string, string, string]> = [
   ["GET", "/healthz", "Health check, no auth"],
   ["GET", "/", "Files page (HTML, no auth)"],
   ["GET", "/dashboard", "This dashboard (HTML, no auth); /admin redirects here"],
-  ["GET", "/api/me", "The calling token's name and scopes (any valid token)"],
-  ["GET", "/api/tokens", "List API tokens, never hashes (full admin only)"],
+  ["GET", "/api/me", "The calling token's name, owner, and scopes (any valid token)"],
+  ["GET", "/api/tokens", "List API tokens and owners, never hashes (full admin only)"],
   [
     "POST",
     "/api/tokens",
-    "Create a token from a preset or scopes; plaintext once (full admin only)",
+    "Create a token for an owner, from a preset or scopes; plaintext once (full admin only)",
   ],
   ["DELETE", "/api/tokens/:id", "Revoke a token (full admin only)"],
   ["POST", "/api/uploads", "Create an upload; response carries part_assignments (uploads:create)"],
@@ -29,12 +29,12 @@ const ROWS: Array<[string, string, string]> = [
   ["POST", "/api/uploads/:id/complete", "Complete an upload (uploads:complete)"],
   ["DELETE", "/api/uploads/:id", "Cancel an upload (uploads:cancel)"],
   ["PUT", "/transfer/uploads/:uploadId/:part?token=<redacted>", "Upload one part (signed link)"],
-  ["GET", "/api/files", "Cursor-paginated file list (files:read)"],
+  ["GET", "/api/files", "Cursor-paginated list of the token owner's files (files:read)"],
   ["GET", "/api/files/:id", "File metadata (files:read)"],
   [
     "GET, HEAD",
     "/api/files/:id/content",
-    "Authenticated file content, Range supported (files:read)",
+    "Authenticated file content, Range supported (files:download)",
   ],
   ["POST", "/api/files/:id/download-url", "Short-lived signed download URL (files:download)"],
   [
@@ -43,14 +43,26 @@ const ROWS: Array<[string, string, string]> = [
     "Signed content; playable types inline, ?download=1 forces download",
   ],
   ["DELETE", "/api/files/:id", "Delete; cleanup runs in the background (files:delete)"],
-  ["GET", "/api/admin/files", "Paginated admin file list (full admin only)"],
-  ["GET", "/api/files/:id/metadata", "Chunk map, manifest hash, bots, uploader (full admin only)"],
+  [
+    "GET",
+    "/api/admin/files",
+    "Paginated file list across all owners; owner_id filter, or system (full admin only)",
+  ],
+  [
+    "GET",
+    "/api/files/:id/metadata",
+    "Owner, chunk map, manifest hash, bots, uploader (full admin only)",
+  ],
   ["GET", "/api/cleanup-jobs/:id", "Cleanup job status (files:read)"],
   ["GET", "/api/stats", "Storage and pool statistics (stats:read)"],
   ["GET", "/api/telemetry/events?day=YYYY-MM-DD", "Telemetry events for one day (stats:read)"],
   ["GET", "/api/telemetry/summary?day=YYYY-MM-DD", "Telemetry summary for one day (stats:read)"],
   ["GET", "/api/telemetry/archives", "Telemetry archive index (stats:read)"],
-  ["GET", "/api/telemetry/archives/:day/download", "Telemetry archive log (stats:read)"],
+  [
+    "GET",
+    "/api/telemetry/archives/:day/download",
+    "Telemetry archive log (stats:read; archived days are system files, so effectively full admin)",
+  ],
   ["GET", "/api/channels", "List bots (channels:read)"],
   ["POST", "/api/channels", "Add a bot + credential (channels:write)"],
   ["GET", "/api/channels/:id", "One bot (channels:read)"],
@@ -63,7 +75,7 @@ const ROWS: Array<[string, string, string]> = [
     "/api/channels/:id/credentials/:credentialId/retire",
     "Retire a credential version (credentials:write)",
   ],
-  ["POST", "/mcp", "MCP Streamable HTTP; tools filtered by scope"],
+  ["POST", "/mcp", "MCP Streamable HTTP; tools filtered by scope, files by owner"],
 ];
 
 export function ApiTab() {
@@ -81,7 +93,8 @@ export function ApiTab() {
           <code className="rounded-md bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground">
             {"{error: {code, message, request_id}}"}
           </code>
-          . MCP errors are JSON-RPC.
+          . MCP errors are JSON-RPC. A token only sees its owner&apos;s files; the full-admin
+          dashboard endpoints see every owner, plus system files.
         </p>
         <div className="overflow-x-auto rounded-xl border border-border/80">
           <Table>

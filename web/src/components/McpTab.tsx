@@ -13,8 +13,9 @@ export function McpTab() {
           <code className="rounded-md bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground">
             {origin}/mcp
           </code>
-          . Create a Files token in Settings → Tokens — tools follow its scopes, and Files has no
-          stats:read, so <code>get_storage_stats</code> won&apos;t appear.
+          . Create a Files token in Settings → Tokens — it only sees its owner&apos;s files, tools
+          follow its scopes, and Files has no stats:read, so <code>get_storage_stats</code>{" "}
+          won&apos;t appear.
         </p>
 
         <div className="space-y-2">

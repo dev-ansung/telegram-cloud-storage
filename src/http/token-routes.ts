@@ -12,6 +12,9 @@ import {
   parseScopes,
   revokeToken,
 } from "../auth/api-tokens";
+import type { AuthContext } from "../auth/middleware";
+import type { AppContext } from "../context";
+import { ensureOwnerByName, findOwnerById, listOwners } from "../db/owners";
 import {
   type TokenListRow,
   findActiveToken,
@@ -52,19 +55,31 @@ function tokenView(row: TokenListRow) {
     created_at: row.created_at,
     last_used_at: row.last_used_at,
     expires_at: row.expires_at,
+    owner_id: row.owner_id,
+    owner_name: row.owner_name,
   };
 }
 
 /** GET /api/me — who the calling token is, so pages can adapt to its scopes. */
 export async function meRoute({ request, ctx }: HandlerArgs): Promise<Response> {
   const auth = await authRequest(request, ctx);
-  return jsonResponse({ id: auth.tokenId, name: auth.name, scopes: auth.scopes });
+  return jsonResponse({
+    id: auth.tokenId,
+    name: auth.name,
+    scopes: auth.scopes,
+    owner_id: auth.ownerId,
+    owner_name: auth.ownerName,
+  });
 }
 
 export async function listTokensRoute({ request, ctx }: HandlerArgs): Promise<Response> {
   await requireRoot(request, ctx);
   const rows = await listActiveTokens(ctx.db);
-  return jsonResponse({ tokens: rows.map(tokenView) });
+  const owners = await listOwners(ctx.db);
+  return jsonResponse({
+    tokens: rows.map(tokenView),
+    owners: owners.map((o) => ({ id: o.id, name: o.name })),
+  });
 }
 
 function scopesFromBody(body: Record<string, unknown>): Scope[] {
@@ -103,8 +118,40 @@ function expiryFromBody(body: Record<string, unknown>): string | null {
   return new Date(body.expires_at).toISOString();
 }
 
+/**
+ * Which owner the new token acts for: `owner_id` names an existing
+ * owner, `owner_name` creates one (reusing a case-insensitive name
+ * match), neither means the caller's own owner, so a root token minting
+ * a phone token keeps its files unless told otherwise. Both together
+ * must agree.
+ */
+async function ownerFromBody(
+  ctx: AppContext,
+  auth: AuthContext,
+  body: Record<string, unknown>,
+): Promise<{ id: string; name: string }> {
+  const text = (value: unknown, field: string): string => {
+    if (value === undefined || value === null) return "";
+    if (typeof value !== "string") throw badRequest(`${field} must be a string`);
+    return value.trim();
+  };
+  const ownerId = text(body.owner_id, "owner_id");
+  const ownerName = text(body.owner_name, "owner_name");
+  if (ownerName.length > 128) throw badRequest("owner_name must be at most 128 characters");
+  if (ownerId) {
+    const owner = await findOwnerById(ctx.db, ownerId);
+    if (!owner) throw badRequest("owner_id does not name an existing owner");
+    if (ownerName && owner.name.toLowerCase() !== ownerName.toLowerCase()) {
+      throw badRequest("owner_id and owner_name name different owners");
+    }
+    return owner;
+  }
+  if (ownerName) return ensureOwnerByName(ctx.db, ownerName, ctx.now().toISOString());
+  return { id: auth.ownerId, name: auth.ownerName };
+}
+
 export async function createTokenRoute({ request, ctx }: HandlerArgs): Promise<Response> {
-  await requireRoot(request, ctx);
+  const auth = await requireRoot(request, ctx);
   const body = await readJsonBody(request);
   const name = typeof body.name === "string" ? body.name.trim() : "";
   const scopes = scopesFromBody(body);
@@ -112,13 +159,18 @@ export async function createTokenRoute({ request, ctx }: HandlerArgs): Promise<R
   if (value !== undefined && (await tokenHashExists(ctx.db, await hashApiToken(value)))) {
     throw conflict("That token value is already in use", "token_exists");
   }
+  // Before ownerFromBody, which may create an owner: a rejected token
+  // must not leave an empty owner behind.
+  if (!name || name.length > 128) throw badRequest("token name must be 1-128 characters");
+  const expiresAt = expiryFromBody(body);
   const created = await createApiToken(
     ctx.db,
     name,
     scopes,
-    expiryFromBody(body),
+    expiresAt,
     ctx.now().toISOString(),
     value,
+    await ownerFromBody(ctx, auth, body),
   );
   return jsonResponse(
     {
@@ -127,6 +179,8 @@ export async function createTokenRoute({ request, ctx }: HandlerArgs): Promise<R
       scopes: created.token.scopes,
       created_at: created.token.createdAt,
       expires_at: created.token.expiresAt,
+      owner_id: created.token.ownerId,
+      owner_name: created.token.ownerName,
       // Shown exactly once; only the hash is stored.
       token: created.plaintext,
     },

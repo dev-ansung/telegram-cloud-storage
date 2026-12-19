@@ -22,6 +22,7 @@ import {
 import { api } from "@/lib/api";
 import { fileKind } from "@/lib/file-kind";
 import { fmtBytes, fmtDate } from "@/lib/format";
+import type { Owner } from "@/lib/types";
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -29,8 +30,8 @@ type SortKey = "name" | "size" | "uploaded";
 const PAGE_SIZE = 25;
 
 /** Dashboard file table: real server-side pages — filter and sort apply
- *  across every file, not just the ones already loaded. Root only; the
- *  simple page keeps its cursor list. */
+ *  across every owner's files, not just the ones already loaded. Admin
+ *  only; the simple page keeps its own-owner cursor list. */
 export function AdminDownloadTab({
   token,
   onChanged,
@@ -42,6 +43,9 @@ export function AdminDownloadTab({
   const [query, setQuery] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
   const [includeDeleted, setIncludeDeleted] = useState(false);
+  const [owners, setOwners] = useState<Owner[]>([]);
+  /** "" for everyone, an owner id, or "system" for ownerless files. */
+  const [ownerFilter, setOwnerFilter] = useState("");
   const [detailId, setDetailId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -51,6 +55,24 @@ export function AdminDownloadTab({
     }, 300);
     return () => window.clearTimeout(timer);
   }, [query]);
+
+  // The owners list rides along with GET /api/tokens; one quiet fetch
+  // per token is cheaper than deriving it from whichever page of files
+  // happens to be loaded (which would miss owners with no rows here).
+  // A failure only costs the dropdown its names — the files still load.
+  useEffect(() => {
+    setOwners([]);
+    setOwnerFilter("");
+    setPage(1);
+    if (!token) return;
+    let live = true;
+    api<{ owners: Owner[] }>(token, "/api/tokens")
+      .then((res) => live && setOwners(res.owners ?? []))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [token]);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -62,6 +84,7 @@ export function AdminDownloadTab({
       include_deleted: includeDeleted ? "1" : "0",
     });
     if (appliedQuery) params.set("q", appliedQuery);
+    if (ownerFilter) params.set("owner_id", ownerFilter);
     try {
       setError(null);
       const res = await api<AdminFilesPage>(token, `/api/admin/files?${params}`);
@@ -70,7 +93,7 @@ export function AdminDownloadTab({
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [token, page, sort, appliedQuery, includeDeleted]);
+  }, [token, page, sort, appliedQuery, includeDeleted, ownerFilter]);
 
   useEffect(() => {
     void load();
@@ -103,6 +126,26 @@ export function AdminDownloadTab({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
+          <Label htmlFor="file-owner" className="sr-only">
+            Owner
+          </Label>
+          <select
+            id="file-owner"
+            className="h-10 w-44 rounded-xl border border-input bg-card px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/25 max-sm:min-w-0 max-sm:flex-1"
+            value={ownerFilter}
+            onChange={(e) => {
+              setOwnerFilter(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="">All owners</option>
+            {owners.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.name}
+              </option>
+            ))}
+            <option value="system">System</option>
+          </select>
           <div className="flex items-center gap-2">
             <Checkbox
               id="show-deleted"
@@ -130,10 +173,10 @@ export function AdminDownloadTab({
             <TableHeader className="max-lg:block">
               <TableRow className="max-lg:grid max-lg:grid-cols-[minmax(0,1fr)_auto]">
                 <SortHead label="Name" sortKey="name" sort={sort} onSort={toggleSort} />
-                {/* Type only when there is room to spare: the icon and the
-                  extension already say it, and the width is better
-                  spent on the filename and one line of actions. */}
-                <TableHead className="hidden 2xl:table-cell">Type</TableHead>
+                <TableHead className="hidden lg:table-cell">Owner</TableHead>
+                {/* No Type column: the icon and the extension already say
+                  it, and with Owner here the width is better spent on
+                  the filename and one line of actions. */}
                 <SortHead
                   label="Size"
                   sortKey="size"
@@ -142,7 +185,9 @@ export function AdminDownloadTab({
                   align="right"
                   className="text-right"
                 />
-                <TableHead className="hidden text-right lg:table-cell">Chunks</TableHead>
+                {/* Chunks is drawer detail until 2xl; below that it is
+                  what pushes the actions onto a second line. */}
+                <TableHead className="hidden text-right 2xl:table-cell">Chunks</TableHead>
                 <TableHead className="hidden lg:table-cell">Bots</TableHead>
                 <SortHead
                   label="Uploaded"
@@ -160,7 +205,7 @@ export function AdminDownloadTab({
               {files.length === 0 ? (
                 <TableRow className="max-lg:block">
                   <TableCell colSpan={7} className="text-muted-foreground max-lg:block">
-                    {appliedQuery ? "No files match your filter." : "No files yet."}
+                    {appliedQuery || ownerFilter ? "No files match your filter." : "No files yet."}
                   </TableCell>
                 </TableRow>
               ) : (
@@ -176,7 +221,7 @@ export function AdminDownloadTab({
                           <FileTypeIcon kind={kind} />
                           <button
                             type="button"
-                            className="min-w-0 truncate text-left font-medium hover:underline lg:max-w-36 xl:max-w-44 min-[87.5rem]:max-w-64"
+                            className="min-w-0 truncate text-left font-medium hover:underline lg:max-w-36 xl:max-w-44 min-[87.5rem]:max-w-56"
                             title={f.filename}
                             onClick={() => setDetailId(f.file_id)}
                           >
@@ -187,24 +232,31 @@ export function AdminDownloadTab({
                           ) : null}
                         </div>
                         <div className="mt-1 truncate pl-12 text-xs text-muted-foreground lg:hidden">
-                          {kind.label} · {fmtDate(f.created_at)}
+                          {f.owner_name ?? "System"} · {kind.label} · {fmtDate(f.created_at)}
                         </div>
                       </TableCell>
-                      <TableCell className="hidden whitespace-nowrap 2xl:table-cell">
-                        {kind.label}
+                      <TableCell className="hidden lg:table-cell">
+                        <span
+                          className="block max-w-24 truncate 2xl:max-w-32"
+                          title={f.owner_name ?? undefined}
+                        >
+                          {f.owner_name ?? <span className="text-muted-foreground">System</span>}
+                        </span>
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-right max-lg:self-center">
                         {fmtBytes(f.size_bytes)}
                       </TableCell>
-                      <TableCell className="hidden text-right lg:table-cell">
+                      <TableCell className="hidden text-right 2xl:table-cell">
                         {f.chunk_count}
                       </TableCell>
-                      <TableCell className="hidden whitespace-nowrap lg:table-cell">
-                        {f.bot_count === 0
-                          ? "—"
-                          : f.bot_count === 1
-                            ? (f.bot_name ?? "1 bot")
-                            : `${f.bot_count} bots`}
+                      <TableCell className="hidden lg:table-cell">
+                        <span className="block max-w-24 truncate" title={f.bot_name ?? undefined}>
+                          {f.bot_count === 0
+                            ? "—"
+                            : f.bot_count === 1
+                              ? (f.bot_name ?? "1 bot")
+                              : `${f.bot_count} bots`}
+                        </span>
                       </TableCell>
                       <TableCell className="hidden whitespace-nowrap lg:table-cell">
                         {fmtDate(f.created_at)}

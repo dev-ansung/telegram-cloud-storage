@@ -1,8 +1,11 @@
 // Content-claim coordination for chunk deduplication (issue #7,
 // TECHNICAL.md §8.7). Sequential duplicates simply hit the atomic reuse
 // insert in db/physical-chunks.ts — the one place reuse eligibility is
-// defined, so a future owner boundary would be scoped there and only
-// there. This module only handles the concurrent case: the first
+// defined. Reuse is global across owners on purpose: the digest is
+// computed from bytes the uploader just sent, so no content crosses
+// the boundary and access stays per-file (a hit does reveal that the
+// same chunk exists somewhere, the accepted price of dedup). This
+// module only handles the concurrent case: the first
 // uploader of new content claims its key while sending, others poll
 // briefly for the confirmed chunk. If the claim vanishes (send failed)
 // or the wait expires, the caller sends its own copy. A duplicate

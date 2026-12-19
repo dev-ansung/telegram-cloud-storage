@@ -5,8 +5,10 @@
 // unarchived day (bounded: one per run), keeps yesterday hot for one
 // extra day as overlap, and deletes hot rows only for days with a
 // complete manifest. Archive upload reuses the normal storage path,
-// so archives are regular visible/counted files whose normal
-// download exposes ciphertext only.
+// so archives are regular counted files whose normal download exposes
+// ciphertext only. Cron has no actor, so they are system-owned (NULL):
+// root-only, absent from every normal listing, visible to the admin
+// listing under the system filter.
 
 import type { AppContext } from "../context";
 import { nowIso } from "../context";

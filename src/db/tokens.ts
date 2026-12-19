@@ -8,21 +8,25 @@ export interface TokenListRow {
   created_at: string;
   last_used_at: string | null;
   expires_at: string | null;
+  owner_id: string;
+  owner_name: string;
 }
 
-const COLUMNS = "id, name, scopes_json, created_at, last_used_at, expires_at";
+const COLUMNS = `t.id, t.name, t.scopes_json, t.created_at, t.last_used_at, t.expires_at,
+  t.owner_id, COALESCE(o.name, t.owner_id) AS owner_name`;
+const FROM = "api_tokens t LEFT JOIN owners o ON o.id = t.owner_id";
 
 /** Every unrevoked token, oldest first. */
 export async function listActiveTokens(db: D1Database): Promise<TokenListRow[]> {
   const result = await db
-    .prepare(`SELECT ${COLUMNS} FROM api_tokens WHERE revoked_at IS NULL ORDER BY created_at ASC`)
+    .prepare(`SELECT ${COLUMNS} FROM ${FROM} WHERE t.revoked_at IS NULL ORDER BY t.created_at ASC`)
     .all<TokenListRow>();
   return result.results;
 }
 
 export async function findActiveToken(db: D1Database, id: string): Promise<TokenListRow | null> {
   const row = await db
-    .prepare(`SELECT ${COLUMNS} FROM api_tokens WHERE id = ? AND revoked_at IS NULL`)
+    .prepare(`SELECT ${COLUMNS} FROM ${FROM} WHERE t.id = ? AND t.revoked_at IS NULL`)
     .bind(id)
     .first<TokenListRow>();
   return row ?? null;

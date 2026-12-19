@@ -14,7 +14,7 @@ import {
 import { ApiError, api } from "@/lib/api";
 import { fmtTime } from "@/lib/format";
 import { presetLabel } from "@/lib/token-presets";
-import type { ApiTokenInfo, Me } from "@/lib/types";
+import type { ApiTokenInfo, Me, Owner } from "@/lib/types";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -28,7 +28,9 @@ function isExpired(t: ApiTokenInfo): boolean {
  */
 export function TokensCard({ token }: { token: string }) {
   const [tokens, setTokens] = useState<ApiTokenInfo[]>([]);
+  const [owners, setOwners] = useState<Owner[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
+  const [currentOwnerId, setCurrentOwnerId] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -36,20 +38,24 @@ export function TokensCard({ token }: { token: string }) {
   const load = useCallback(async () => {
     if (!token) {
       setTokens([]);
+      setOwners([]);
       setNote("Connect above to manage tokens.");
       return;
     }
     try {
       const [me, list] = await Promise.all([
         api<Me>(token, "/api/me"),
-        api<{ tokens: ApiTokenInfo[] }>(token, "/api/tokens"),
+        api<{ tokens: ApiTokenInfo[]; owners: Owner[] }>(token, "/api/tokens"),
       ]);
       setCurrentId(me.id);
+      setCurrentOwnerId(me.owner_id);
       setTokens(list.tokens);
+      setOwners(list.owners ?? []);
       setNote(null);
       setError(null);
     } catch (e) {
       setTokens([]);
+      setOwners([]);
       if (e instanceof ApiError && e.status === 403) {
         setNote("Managing tokens needs a full admin token.");
         setError(null);
@@ -89,7 +95,7 @@ export function TokensCard({ token }: { token: string }) {
       </CardHeader>
       <CardContent className="space-y-4">
         <p className="text-sm text-muted-foreground">
-          One token per client or device. Shown once, when created.
+          One token per client or device, under an owner. Shown once, when created.
         </p>
         {note ? <p className="text-sm text-muted-foreground">{note}</p> : null}
         {error ? (
@@ -105,6 +111,7 @@ export function TokensCard({ token }: { token: string }) {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Name</TableHead>
+                    <TableHead>Owner</TableHead>
                     <TableHead>Access</TableHead>
                     <TableHead>Last used</TableHead>
                     <TableHead>Created</TableHead>
@@ -121,6 +128,11 @@ export function TokensCard({ token }: { token: string }) {
                         <span className="font-medium">{t.name}</span>{" "}
                         {t.id === currentId ? <Badge variant="secondary">This token</Badge> : null}{" "}
                         {isExpired(t) ? <Badge variant="destructive">Expired</Badge> : null}
+                      </TableCell>
+                      <TableCell>
+                        <span className="block max-w-36 truncate" title={t.owner_name ?? undefined}>
+                          {t.owner_name ?? "—"}
+                        </span>
                       </TableCell>
                       <TableCell>{presetLabel(t.scopes)}</TableCell>
                       <TableCell>{t.last_used_at ? fmtTime(t.last_used_at) : "Never"}</TableCell>
@@ -149,6 +161,8 @@ export function TokensCard({ token }: { token: string }) {
           open={createOpen}
           onOpenChange={setCreateOpen}
           token={token}
+          owners={owners}
+          defaultOwnerId={currentOwnerId}
           onCreated={load}
         />
       </CardContent>

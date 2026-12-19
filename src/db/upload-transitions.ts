@@ -77,14 +77,17 @@ export async function publishUpload(
   const guard = sessionGuard(session.id, claimedVersion, ["finalizing"]);
   const changes = await batch(db, [
     [
+      // The file inherits the session's owner here, in the publish
+      // batch itself; session owners never change after creation.
       `INSERT INTO files (id, filename, mime_type, size_bytes, chunk_size,
-         chunk_count, status, created_at, deleted_at)
-       SELECT ?, ?, ?, ?, ?, ?, 'active', ?, NULL WHERE ${guard.sql}
+         chunk_count, status, created_at, deleted_at, owner_id)
+       SELECT ?, ?, ?, ?, ?, ?, 'active', ?, NULL, ? WHERE ${guard.sql}
        ON CONFLICT(id) DO UPDATE SET
          filename = excluded.filename, mime_type = excluded.mime_type,
          size_bytes = excluded.size_bytes, chunk_size = excluded.chunk_size,
          chunk_count = excluded.chunk_count, status = 'active',
-         created_at = excluded.created_at, deleted_at = NULL`,
+         created_at = excluded.created_at, deleted_at = NULL,
+         owner_id = excluded.owner_id`,
       [
         session.id,
         session.filename,
@@ -93,6 +96,7 @@ export async function publishUpload(
         session.chunk_size,
         session.total_chunks,
         now,
+        session.owner_id,
         ...guard.params,
       ],
     ],

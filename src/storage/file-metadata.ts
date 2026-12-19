@@ -24,6 +24,8 @@ function fileView(row: AdminFileRow) {
     status: row.status,
     created_at: row.created_at,
     deleted_at: row.deleted_at,
+    owner_id: row.owner_id,
+    owner_name: row.owner_name,
     bot_count: row.bot_count,
     // A name is only a summary when there is exactly one bot.
     bot_name: row.bot_count === 1 ? row.bot_name : null,

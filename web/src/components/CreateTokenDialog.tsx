@@ -12,13 +12,23 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api";
 import { TOKEN_PRESETS } from "@/lib/token-presets";
+import type { Owner } from "@/lib/types";
 import { useState } from "react";
 import { toast } from "sonner";
+
+/** Select value for "New owner…" — never a real owner id. */
+const NEW_OWNER = "__new_owner__";
+
+const SELECT_CLASS =
+  "flex h-10 w-full rounded-xl border border-input bg-card px-3.5 py-1 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/25";
 
 interface CreateTokenDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   token: string;
+  owners: Owner[];
+  /** The caller's own owner, so the common case needs no thought. */
+  defaultOwnerId: string | null;
   onCreated: () => Promise<void>;
 }
 
@@ -26,17 +36,28 @@ export function CreateTokenDialog({
   open,
   onOpenChange,
   token,
+  owners,
+  defaultOwnerId,
   onCreated,
 }: CreateTokenDialogProps) {
   const [name, setName] = useState("");
+  // Null until the user picks: the dialog stays mounted while the owners
+  // load, so the default is derived below instead of frozen in state.
+  const [ownerChoice, setOwnerChoice] = useState<string | null>(null);
+  const [newOwnerName, setNewOwnerName] = useState("");
   const [preset, setPreset] = useState<string>("files");
   const [ownValue, setOwnValue] = useState("");
-  const [created, setCreated] = useState<string | null>(null);
+  const [created, setCreated] = useState<{ value: string; ownerName: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const callerOwner = owners.some((o) => o.id === defaultOwnerId) ? defaultOwnerId : owners[0]?.id;
+  const owner = ownerChoice ?? callerOwner ?? NEW_OWNER;
+
   const reset = () => {
     setName("");
+    setOwnerChoice(null);
+    setNewOwnerName("");
     setPreset("files");
     setOwnValue("");
     setCreated(null);
@@ -49,13 +70,22 @@ export function CreateTokenDialog({
       setError("Give the token a name.");
       return;
     }
+    if (owner === NEW_OWNER && !newOwnerName.trim()) {
+      setError("Give the new owner a name.");
+      return;
+    }
     setSaving(true);
     try {
-      const res = await api<{ token: string }>(token, "/api/tokens", {
+      const res = await api<{ token: string; owner_name: string | null }>(token, "/api/tokens", {
         method: "POST",
-        body: { name: name.trim(), preset, value: ownValue || undefined },
+        body: {
+          name: name.trim(),
+          preset,
+          value: ownValue || undefined,
+          ...(owner === NEW_OWNER ? { owner_name: newOwnerName.trim() } : { owner_id: owner }),
+        },
       });
-      setCreated(res.token);
+      setCreated({ value: res.token, ownerName: res.owner_name });
       setOwnValue("");
       await onCreated();
     } catch (e) {
@@ -68,11 +98,19 @@ export function CreateTokenDialog({
   const copy = async () => {
     if (!created) return;
     if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(created);
+      await navigator.clipboard.writeText(created.value);
       toast.success("Token copied");
     } else {
-      window.prompt("Copy the token:", created);
+      window.prompt("Copy the token:", created.value);
     }
+  };
+
+  // The footer buttons change the parent's state directly, which never
+  // reaches the Dialog's onOpenChange — reset here too, or a reopened
+  // dialog would still show the last token.
+  const close = () => {
+    reset();
+    onOpenChange(false);
   };
 
   const hint = TOKEN_PRESETS.find((p) => p.value === preset)?.hint;
@@ -85,7 +123,7 @@ export function CreateTokenDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{created ? "Token created" : "Create token"}</DialogTitle>
           <DialogDescription>
@@ -94,8 +132,13 @@ export function CreateTokenDialog({
         </DialogHeader>
         {created ? (
           <div className="space-y-3">
+            {created.ownerName ? (
+              <p className="text-sm text-muted-foreground">
+                Owner: <span className="font-medium text-foreground">{created.ownerName}</span>
+              </p>
+            ) : null}
             <code className="block overflow-x-auto rounded-xl bg-[#102f45] p-4 text-xs break-all text-[#e6f3fb]">
-              {created}
+              {created.value}
             </code>
             <Button onClick={() => void copy()}>Copy token</Button>
           </div>
@@ -112,10 +155,43 @@ export function CreateTokenDialog({
               />
             </div>
             <div className="space-y-1.5">
+              <Label htmlFor="tokenOwner">Owner</Label>
+              <select
+                id="tokenOwner"
+                className={SELECT_CLASS}
+                value={owner}
+                onChange={(e) => setOwnerChoice(e.target.value)}
+              >
+                {owners.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+                <option value={NEW_OWNER}>New owner…</option>
+              </select>
+              {owner === NEW_OWNER ? (
+                <div className="space-y-1.5 pt-1.5">
+                  <Label htmlFor="newOwnerName">New owner name</Label>
+                  <Input
+                    id="newOwnerName"
+                    placeholder="Sam"
+                    autoComplete="off"
+                    value={newOwnerName}
+                    onChange={(e) => setNewOwnerName(e.target.value)}
+                  />
+                </div>
+              ) : null}
+              <p className="text-sm text-muted-foreground">
+                {preset === "admin"
+                  ? "Uploads belong to this owner. In the dashboard, an admin can still see every owner's files."
+                  : "Tokens under an owner only see that owner's files."}
+              </p>
+            </div>
+            <div className="space-y-1.5">
               <Label htmlFor="tokenPreset">Access</Label>
               <select
                 id="tokenPreset"
-                className="flex h-10 w-full rounded-xl border border-input bg-card px-3.5 py-1 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/25"
+                className={SELECT_CLASS}
                 value={preset}
                 onChange={(e) => setPreset(e.target.value)}
               >
@@ -154,12 +230,12 @@ export function CreateTokenDialog({
         )}
         <DialogFooter>
           {created ? (
-            <Button variant="secondary" onClick={() => onOpenChange(false)}>
+            <Button variant="secondary" onClick={close}>
               Done
             </Button>
           ) : (
             <>
-              <Button variant="secondary" onClick={() => onOpenChange(false)}>
+              <Button variant="secondary" onClick={close}>
                 Cancel
               </Button>
               <Button onClick={() => void submit()} disabled={saving}>

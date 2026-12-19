@@ -98,7 +98,10 @@ export async function getFileRoute({ request, ctx, params }: HandlerArgs): Promi
 }
 
 export async function fileContentRoute({ request, ctx, params }: HandlerArgs): Promise<Response> {
-  await requireAuth(request, ctx, "files:read");
+  // Content is a download: files:read alone sees metadata, never bytes.
+  // Every preset that can download carries files:download, and MCP
+  // get_download_url already required it.
+  await requireAuth(request, ctx, "files:download");
   return serveDownload(
     ctx,
     routeParam(params, "id"),

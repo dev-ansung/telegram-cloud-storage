@@ -1,8 +1,11 @@
 // Listing, metadata, logical deletion (TECHNICAL.md §10.1, §11).
 // Listing is cursor-paginated over active files only; deleting/deleted
 // files are excluded from list and download. Logical deletion is
-// immediate and creates a durable cleanup job (§10.1).
+// immediate and creates a durable cleanup job (§10.1). Ownership
+// (auth/ownership.ts): listing is the caller's owner only, root
+// included; direct access is owner-or-root, anything else a 404.
 
+import { canAccess } from "../auth/ownership";
 import type { AppContext } from "../context";
 import { newId, nowIso } from "../context";
 import { base64UrlDecode, base64UrlEncode, utf8Bytes, utf8String } from "../crypto/utils";
@@ -84,8 +87,16 @@ export async function listFiles(
     throw badRequest("limit must be an integer between 1 and 100");
   }
   const cursor = options.cursor ? decodeCursor(options.cursor) : undefined;
-  // Fetch one extra row to know whether another page exists.
-  const rows = await listActiveFilesPage(ctx.db, limit + 1, cursor?.created_at, cursor?.id);
+  // Fetch one extra row to know whether another page exists. An
+  // authenticated caller lists only its own owner, root too (the admin
+  // listing is the all-owners view); no actor is internal work.
+  const rows = await listActiveFilesPage(
+    ctx.db,
+    limit + 1,
+    ctx.actor?.ownerId,
+    cursor?.created_at,
+    cursor?.id,
+  );
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
   const lastPageRow = page[page.length - 1];
@@ -98,7 +109,9 @@ export async function listFiles(
 
 export async function getFileInfo(ctx: AppContext, fileId: string): Promise<FileInfo> {
   const row = await findFileById(ctx.db, fileId);
-  if (!row || row.status !== "active") throw notFound("File not found or not visible");
+  if (!row || row.status !== "active" || !canAccess(ctx.actor, row.owner_id)) {
+    throw notFound("File not found or not visible");
+  }
   return toFileInfo(row);
 }
 
@@ -112,7 +125,11 @@ export async function deleteFile(
   fileId: string,
 ): Promise<{ cleanup_job_id: string; status: string }> {
   const row = await findFileById(ctx.db, fileId);
-  if (!row) throw notFound("File not found or not visible");
+  // Ownership before status: another owner's deleted file is a 404,
+  // never a 409 confirming it exists.
+  if (!row || !canAccess(ctx.actor, row.owner_id)) {
+    throw notFound("File not found or not visible");
+  }
   if (row.status === "deleting" || row.status === "deleted") {
     throw new HttpError(409, "conflict", `File is already ${row.status}`);
   }

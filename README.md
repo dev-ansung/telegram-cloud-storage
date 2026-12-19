@@ -11,8 +11,9 @@ Telegram user sessions.
 
 What the grid doesn't say:
 
-- **REST + MCP** — scoped API tokens, and an MCP server for Claude
-  Code, Codex, and other agents.
+- **REST + MCP** — scoped API tokens grouped by owner (a token
+  sees only its owner's files; the full-scope admin sees all), and
+  an MCP server for Claude Code, Codex, and other agents.
 - **Dashboard** — browse files, manage bots and tokens, inspect
   every file's chunk map, watch local telemetry. No external
   telemetry.
@@ -108,10 +109,12 @@ npx wrangler d1 execute telegram-cloud-storage --remote --command \
 "INSERT INTO api_tokens (id, name, token_hash, scopes_json, created_at) VALUES ('tok_admin', 'admin', '$HASH', '[\"uploads:create\",\"uploads:read\",\"uploads:complete\",\"uploads:cancel\",\"files:read\",\"files:download\",\"files:delete\",\"channels:read\",\"channels:write\",\"channels:delete\",\"credentials:write\",\"stats:read\"]', strftime('%Y-%m-%dT%H:%M:%SZ','now'));"
 ```
 
-After this, manage tokens in the dashboard (**Settings → Tokens**):
-one per client or device, from a preset (Admin, Files, Upload &
-download, Read only) or explicit scopes, optionally with your own
-memorable value.
+That insert needs no `owner_id`: it defaults to the seeded
+`Default` owner (`owner_default`). After this, manage tokens in the
+dashboard (**Settings → Tokens**): one per client or device, each
+assigned to an owner (existing, or a new name), from a preset
+(Admin, Files, Upload & download, Read only) or explicit scopes,
+optionally with your own memorable value.
 
 ### 4. Register bots, upload a file
 
@@ -149,7 +152,7 @@ TECHNICAL.md §11.
    assignments. This is the resume endpoint.
 4. `POST /api/uploads/{id}/complete` — publish the file
    (file ID = upload ID).
-5. Download via `GET /api/files/{id}/content` (`files:read`) or
+5. Download via `GET /api/files/{id}/content` (`files:download`) or
    mint a signed link with `POST /api/files/{id}/download-url`
    (`files:download`).
 
@@ -179,8 +182,11 @@ codex mcp add telegram-storage --url https://storage.example.com/mcp \
   --bearer-token-env-var TELEGRAM_STORAGE_TOKEN
 ```
 
-Give an agent only the scopes it needs — remembering there is no
-ownership, so `files:delete` means *any* file.
+Give an agent only the scopes it needs, under its own owner if it
+should not touch your files: a non-admin token lists and reaches
+only its owner's files, and another owner's file ID is a plain 404.
+A full 12-scope token is admin for the whole instance, whichever
+owner it belongs to.
 
 ### Telemetry
 
@@ -209,11 +215,18 @@ has not been verified with a second real client or mid-call
 disconnects. Cloudflare free tier is untested: hashing and
 streaming 16 MiB chunks may hit free-plan CPU/subrequest limits.
 
-- **Single-tenant. There is no per-user ownership yet.** Scopes are
-  the only boundary: any token with `files:read` sees every active
-  file, `files:delete` deletes anyone's file, and upload sessions
-  are not tied to their creator. Only hand tokens to people and
-  agents you trust with the whole instance (TECHNICAL.md §12).
+- **Owners, not full multi-tenancy.** Tokens belong to an owner,
+  and the normal file list shows only that owner's files — even for
+  the admin, whose all-owners view is the dashboard. Direct access
+  by ID is the owner plus any full 12-scope (admin) token, which is
+  a superuser for the whole instance. There is no sharing between
+  owners, no quotas, no ownership transfer, and no sign-up; owners
+  are created by the admin when minting a token. Dedup is global,
+  so a `deduplicated: true` response reveals that identical chunk
+  content already exists somewhere on the instance. Instance-wide
+  scopes stay instance-wide: `stats:read` sees aggregate counts and
+  hot telemetry, and bot management is not per-owner
+  (TECHNICAL.md §12).
 - **No replication.** Telegram is not object storage; each chunk is
   one Telegram message. If every bot dies, the channel is deleted,
   or D1 is lost, the data is gone. Keep independent backups of
