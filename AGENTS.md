@@ -28,8 +28,11 @@ Instructions for anyone — human or agent — changing this repo.
 - Never imply replication, exactly-once physical writes, global rate
   limiting or backpressure, formal saga orchestration, stored
   reference counters, or file encryption unless verified in code.
-  File chunks are not encrypted; say so plainly in DESIGN, TECHNICAL,
-  and SECURITY, and keep encryption out of README pitch material.
+  File chunks are not encrypted; state it plainly wherever it belongs,
+  README limitations included.
+- Never defensive or apologetic. Limitations are spec, stated once,
+  confidently, with the reason or the workaround — no hedging piles,
+  no honesty boxes, no apologizing for scope decisions.
 - Every line must be true and needed by a repo visitor. Source and
   tests are authoritative; verify a claim against code before writing it.
 
