@@ -13,6 +13,7 @@ import { TelegramError } from "../telegram/errors";
 export const MCP_TOOL_NAMES = [
   "create_upload",
   "get_upload_status",
+  "preflight_upload",
   "complete_upload",
   "cancel_upload",
   "list_files",
@@ -40,6 +41,7 @@ export interface McpToolMeta {
 export const MCP_TOOL_META: Record<McpToolName, McpToolMeta> = {
   create_upload: { scope: "uploads:create", readOnly: false },
   get_upload_status: { scope: "uploads:read", readOnly: true },
+  preflight_upload: { scope: "uploads:create", readOnly: false },
   complete_upload: { scope: "uploads:complete", readOnly: false },
   cancel_upload: { scope: "uploads:cancel", readOnly: false },
   list_files: { scope: "files:read", readOnly: true },

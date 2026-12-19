@@ -4,6 +4,7 @@
 import { getCleanupJobStatus } from "../storage/cleanup-service";
 import { createDownloadUrl, serveDownload } from "../storage/download-service";
 import { deleteFile, getFileInfo, getStorageStats, listFiles } from "../storage/file-service";
+import { type PreflightPart, preflightUpload } from "../storage/preflight";
 import {
   type UploadSessionInfo,
   cancelUpload,
@@ -63,6 +64,22 @@ export async function getUploadRoute({ request, ctx, params }: HandlerArgs): Pro
   await requireAuth(request, ctx, "uploads:read");
   const info = await getUploadStatus(ctx, routeParam(params, "id"));
   return jsonResponse({ ...info, upload_url: uploadUrl(request, info) });
+}
+
+/** POST /api/uploads/:id/preflight — source-side dedup (§8.7): the
+ *  client offers chunk digests, parts its own storage holds are
+ *  adopted, the rest stay missing. Body cap fits 4096 digests. */
+export async function preflightUploadRoute({
+  request,
+  ctx,
+  params,
+}: HandlerArgs): Promise<Response> {
+  await requireAuth(request, ctx, "uploads:create");
+  const body = await readJsonBody(request, 1_048_576);
+  if (!Array.isArray(body.parts)) throw badRequest("parts must be an array");
+  return jsonResponse(
+    await preflightUpload(ctx, routeParam(params, "id"), body.parts as PreflightPart[]),
+  );
 }
 
 export async function completeUploadRoute({

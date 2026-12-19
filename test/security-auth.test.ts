@@ -18,6 +18,7 @@ const REST_ROUTES: Array<[string, string]> = [
   ["POST", "/api/uploads"],
   ["POST", "/api/upload-invitations"],
   ["GET", "/api/uploads/upl_x"],
+  ["POST", "/api/uploads/upl_x/preflight"],
   ["POST", "/api/uploads/upl_x/complete"],
   ["DELETE", "/api/uploads/upl_x"],
   ["GET", "/api/files"],
@@ -50,6 +51,7 @@ const REST_ROUTES: Array<[string, string]> = [
 const MCP_TOOLS: Array<[string, Record<string, unknown>]> = [
   ["create_upload", { filename: "a.txt", size: 4 }],
   ["get_upload_status", { upload_id: "upl_x" }],
+  ["preflight_upload", { upload_id: "upl_x", parts: [] }],
   ["complete_upload", { upload_id: "upl_x" }],
   ["cancel_upload", { upload_id: "upl_x" }],
   ["list_files", {}],

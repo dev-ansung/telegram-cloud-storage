@@ -28,6 +28,22 @@ export const createUploadInput = z
   })
   .strict();
 export const uploadIdInput = z.object({ upload_id: id }).strict();
+// 256 digests a call keeps the MCP body bounded; call again for more.
+export const preflightInput = z
+  .object({
+    upload_id: id,
+    parts: z
+      .array(
+        z
+          .object({
+            part_number: z.number().int().min(0).max(100_000),
+            sha256: z.string().regex(/^[0-9a-f]{64}$/),
+          })
+          .strict(),
+      )
+      .max(256),
+  })
+  .strict();
 export const listFilesInput = z
   .object({
     cursor: z.string().min(1).max(1024).optional(),
@@ -118,6 +134,14 @@ export const completedFileOutput = z
     chunk_count: z.number().int().min(0),
     status: z.string().max(64),
     created_at: isoDateTime,
+  })
+  .strict();
+
+export const preflightOutput = z
+  .object({
+    upload_id: id,
+    adopted_chunks: z.array(z.number().int().min(0)).max(100_000),
+    missing_chunks: z.array(z.number().int().min(0)).max(100_000),
   })
   .strict();
 

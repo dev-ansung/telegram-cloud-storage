@@ -210,3 +210,77 @@ export async function deleteContentClaim(
 ): Promise<void> {
   await run(db, "DELETE FROM idempotency_keys WHERE key = ? AND resource_id = ?", key, owner);
 }
+
+export interface PreflightClaim {
+  partNumber: number;
+  sha256: string;
+  sizeBytes: number;
+}
+
+/**
+ * Source-side dedup adoption (issue #7 Phase 2, §8.7): the client
+ * hashed its own chunks and sent digests, not bytes, so eligibility
+ * is narrower than insertReusedPart — the physical chunk must be
+ * referenced by the SAME OWNER's active file or live staging, checked
+ * inside the adopting statement, never from an earlier lookup. A
+ * digest only another owner holds adopts nothing and reveals nothing:
+ * the part simply stays missing and is uploaded normally (where
+ * server-side dedup may still reuse it from proven bytes). Each claim
+ * is one conditional INSERT, so retirement or deletion racing it
+ * resolves exactly as at the top of this file; a loser stays missing.
+ * INSERT OR IGNORE makes a part landed concurrently a no-op.
+ * Statements batch 100 at a time; returns per-claim adopted flags.
+ */
+export async function adoptOwnParts(
+  db: D1Database,
+  uploadId: string,
+  ownerId: string,
+  claims: PreflightClaim[],
+  now: string,
+): Promise<boolean[]> {
+  const sql = `INSERT OR IGNORE INTO upload_parts
+       (upload_id, part_number, storage_channel_id, credential_version_id,
+        telegram_file_id, telegram_message_id, size_bytes, sha256, status,
+        uploaded_at, physical_chunk_id)
+     SELECT ?, ?, p.storage_channel_id, p.credential_version_id,
+            p.telegram_file_id, p.telegram_message_id, p.size_bytes,
+            p.sha256, 'accepted', ?, p.id
+     FROM physical_chunks p
+     WHERE p.sha256 = ? AND p.size_bytes = ? AND p.status = 'live'
+       AND (EXISTS (SELECT 1 FROM file_chunks fc JOIN files f ON f.id = fc.file_id
+                     WHERE fc.physical_chunk_id = p.id AND f.status = 'active'
+                       AND f.owner_id = ?)
+         OR EXISTS (SELECT 1 FROM upload_parts up
+                     JOIN upload_sessions s ON s.id = up.upload_id
+                     WHERE up.physical_chunk_id = p.id
+                       AND s.status IN ${LIVE_SESSIONS} AND s.owner_id = ?))
+       AND EXISTS (SELECT 1 FROM upload_sessions
+                    WHERE id = ? AND owner_id = ?
+                      AND status IN ('created', 'uploading') AND expires_at > ?)
+     ORDER BY p.created_at ASC, p.id ASC
+     LIMIT 1`;
+  const adopted: boolean[] = [];
+  for (let i = 0; i < claims.length; i += 100) {
+    const slice = claims.slice(i, i + 100);
+    const changes = await batch(
+      db,
+      slice.map((c) => [
+        sql,
+        [
+          uploadId,
+          c.partNumber,
+          now,
+          c.sha256,
+          c.sizeBytes,
+          ownerId,
+          ownerId,
+          uploadId,
+          ownerId,
+          now,
+        ],
+      ]),
+    );
+    adopted.push(...changes.map((n) => n === 1));
+  }
+  return adopted;
+}

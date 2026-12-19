@@ -7,6 +7,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { getCleanupJobStatus } from "../storage/cleanup-service";
 import { createDownloadUrl } from "../storage/download-service";
 import { deleteFile, getFileInfo, getStorageStats, listFiles } from "../storage/file-service";
+import { preflightUpload } from "../storage/preflight";
 import {
   type UploadSessionInfo,
   cancelUpload,
@@ -27,6 +28,8 @@ import {
   fileInfoOutput,
   listFilesInput,
   listFilesOutput,
+  preflightInput,
+  preflightOutput,
   storageStatsOutput,
   uploadIdInput,
   uploadOutput,
@@ -123,6 +126,26 @@ export function registerFileTools(server: McpServer, deps: McpToolDeps): void {
       runTool(deps, "get_upload_status", async () =>
         uploadResult(deps, await getUploadStatus(deps.ctx, args.upload_id)),
       ),
+  );
+
+  server.registerTool(
+    "preflight_upload",
+    {
+      title: "Preflight upload",
+      description:
+        "Source-side deduplication: offer SHA-256 digests of this session's chunks " +
+        "(hashed locally, at most 256 a call) and parts your own storage already " +
+        "holds are adopted without sending bytes. PUT only missing_chunks, then " +
+        "complete_upload. Other owners' content is never revealed or adopted. " +
+        "Requires uploads:create.",
+      inputSchema: preflightInput,
+      outputSchema: preflightOutput,
+      annotations: annotations({ readOnly: false, idempotent: true }),
+    },
+    async (args) =>
+      runTool(deps, "preflight_upload", async () => ({
+        ...(await preflightUpload(deps.ctx, args.upload_id, args.parts)),
+      })),
   );
 
   server.registerTool(

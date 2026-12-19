@@ -46,6 +46,7 @@ import {
   getStatsRoute,
   getUploadRoute,
   listFilesRoute,
+  preflightUploadRoute,
 } from "./file-routes";
 import {
   createInvitationRoute,
@@ -89,6 +90,11 @@ const ROUTES: RouteEntry[] = [
   },
   { methods: ["DELETE"], pattern: ["api", "guest", "uploads", ":id"], handler: guestCancelRoute },
   { methods: ["GET"], pattern: ["api", "uploads", ":id"], handler: getUploadRoute },
+  {
+    methods: ["POST"],
+    pattern: ["api", "uploads", ":id", "preflight"],
+    handler: preflightUploadRoute,
+  },
   {
     methods: ["POST"],
     pattern: ["api", "uploads", ":id", "complete"],

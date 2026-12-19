@@ -144,9 +144,14 @@ Contracts in [TECHNICAL.md](./TECHNICAL.md); the short list:
   archives are; file content is not. A private channel and opaque
   chunk names are the protection. If a file needs more than that,
   encrypt it before uploading.
-- **Deduplication is global**, so a deduplicated upload response
-  reveals that identical chunk content already exists somewhere on
-  the instance — not whose file holds it, but that it exists.
+- **Server-side deduplication is global**, so a deduplicated upload
+  response reveals that identical chunk content already exists
+  somewhere on the instance — not whose file holds it, but that it
+  exists. Learning that costs transmitting the bytes. Preflight by
+  digest is own-owner only, root included, with no global hash
+  lookup: a digest alone reveals and adopts nothing of anyone
+  else's, and guests have no preflight. Timing is not equalized;
+  owners are trusted parties, not hostile tenants.
 - **No key rotation tool.** One master key, one signing secret.
   Changing the signing secret breaks every outstanding signed link;
   losing the master key loses the stored bot tokens and telemetry

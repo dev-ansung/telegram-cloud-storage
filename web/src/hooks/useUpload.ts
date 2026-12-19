@@ -1,4 +1,5 @@
 import { ApiError, api } from "@/lib/api";
+import { planParts } from "@/lib/preflight";
 import { resumeMismatch } from "@/lib/resume-verify";
 import type {
   CompleteUploadResponse,
@@ -6,17 +7,18 @@ import type {
   UploadStatusResponse,
 } from "@/lib/types";
 import { type PartPlan, assignmentMap, isResumable, uploadParts } from "@/lib/upload-parts";
-import { forgetUpload, rememberUpload, rememberedUploadId } from "@/lib/upload-resume";
+import {
+  type ResumeOffer,
+  fetchResumeOffer,
+  forgetUpload,
+  rememberUpload,
+  rememberedUploadId,
+} from "@/lib/upload-resume";
+
+export type { ResumeOffer };
 import { useCallback, useRef, useState } from "react";
 
 export const CHUNK_SIZE = 16_777_216;
-
-/** An interrupted session that can be resumed for the picked file. */
-export interface ResumeOffer {
-  uploadId: string;
-  uploadedCount: number;
-  totalParts: number;
-}
 
 export interface UploadState {
   running: boolean;
@@ -27,6 +29,8 @@ export interface UploadState {
   resume: ResumeOffer | null;
   /** A previous session exists, so "Start over" should be offered. */
   canStartOver: boolean;
+  /** Phase line: hashing, already-stored parts. */
+  note: string | null;
 }
 
 interface Runner {
@@ -51,29 +55,7 @@ function freshState(): UploadState {
     error: null,
     resume: null,
     canStartOver: false,
-  };
-}
-
-/** Resume offer for a remembered session still live; a gone one is
- *  forgotten silently, a transient failure keeps the memory. */
-async function fetchResumeOffer(token: string, file: File): Promise<ResumeOffer | null> {
-  const id = rememberedUploadId(file);
-  if (!id) return null;
-  let status: UploadStatusResponse;
-  try {
-    status = await api<UploadStatusResponse>(token, `/api/uploads/${encodeURIComponent(id)}`);
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 404) forgetUpload(file);
-    return null;
-  }
-  if (!isResumable(status, file)) {
-    forgetUpload(file);
-    return null;
-  }
-  return {
-    uploadId: id,
-    uploadedCount: status.uploaded_chunks.length,
-    totalParts: status.total_chunks,
+    note: null,
   };
 }
 
@@ -188,7 +170,19 @@ export function useUpload(token: string, onComplete: () => Promise<void>): Runne
         });
         return;
       }
-      const parts = Array.from({ length: created.total_chunks }, (_, i) => i);
+      let parts = Array.from({ length: created.total_chunks }, (_, i) => i);
+      if (!channel) {
+        // Source-side dedup (§8.7); failure just uploads everything.
+        const abort = new AbortController();
+        abortRef.current = abort;
+        uploadIdRef.current = created.upload_id;
+        fileRef.current = file;
+        const planned = await planParts(token, file, created, abort.signal, (progress, note) =>
+          setState((prev) => ({ ...prev, progress: progress ?? prev.progress, note })),
+        );
+        if (!planned) return; // cancelled while hashing
+        parts = planned;
+      }
       await runPlan(file, {
         uploadId: created.upload_id,
         chunkSize: created.chunk_size || CHUNK_SIZE,

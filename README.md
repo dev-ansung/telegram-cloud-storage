@@ -15,7 +15,7 @@ Self-hosted on Cloudflare Workers, powered by the Telegram Bot API. No VPS, no M
 <td align="center" width="33%" valign="top"><img src="docs/features/automatic-failover.webp" width="300" alt="A failed bot handing work to two healthy bots"><br><strong>Automatic failover</strong><br><sub>Recover through healthy bots</sub></td>
 </tr>
 <tr>
-<td align="center" width="33%" valign="top"><img src="docs/features/deduplication.webp" width="300" alt="Two files sharing stored chunks"><br><strong>Deduplication</strong><br><sub>Identical chunks reused</sub></td>
+<td align="center" width="33%" valign="top"><img src="docs/features/deduplication.webp" width="300" alt="Two files sharing stored chunks"><br><strong>Deduplication</strong><br><sub>Stored chunks aren't re-sent</sub></td>
 <td align="center" width="33%" valign="top"><img src="docs/features/media-streaming.webp" width="300" alt="A video player with a seek bar"><br><strong>Media streaming</strong><br><sub>Play and seek with HTTP Range</sub></td>
 <td align="center" width="33%" valign="top"><img src="docs/features/resumable-uploads.webp" width="300" alt="Completed chunks and an upload resuming"><br><strong>Resumable uploads</strong><br><sub>Continue where you left off</sub></td>
 </tr>
@@ -99,7 +99,7 @@ Worker vars, all optional: `CHUNK_SIZE` 16 MiB (capped at 20 MiB — the Bot API
 **v0.1.0-beta**, running in a real deployment, scoped for personal self-hosted operation ([CHANGELOG.md](CHANGELOG.md)). No load test, backup/restore documented not rehearsed, wizard and free tier unverified on a fresh account, MCP verified with the official client in tests only. Gates: [§18.4](TECHNICAL.md#184-production-release-gates).
 
 - **Single-copy storage.** Each chunk is one Telegram message, no replication. Every bot dead, channel deleted, or D1 lost = data gone. Keep independent backups of irreplaceable data.
-- **Ownership is API-level.** The normal file list is own-owner only, even for the admin (all owners = dashboard); no quotas, transfer, or sign-up; sharing is short-lived capability links only (§12.4). Dedup is global, so `deduplicated: true` reveals identical chunk content exists somewhere on the instance, and every bot can read the shared channel. `stats:read` and bot management stay instance-wide (TECHNICAL.md §12).
+- **Ownership is API-level.** The normal file list is own-owner only, even for the admin (all owners = dashboard); no quotas, transfer, or sign-up; sharing is short-lived capability links only (§12.4). Server-side dedup is global, so `deduplicated: true` reveals identical chunk content exists somewhere on the instance, and every bot can read the shared channel. `stats:read` and bot management stay instance-wide (TECHNICAL.md §12).
 - **Telegram limits apply** — file size, rate limits, permissions, availability. A rate-limited origin bot is retried, then surfaced; it never triggers failover. A send whose outcome is ambiguous can leave a permanently unreferenced message (TECHNICAL.md §10.3).
 - **Chunks are not encrypted.** A private channel and opaque random names are the protection; encrypt before uploading if you need more. Bot tokens and telemetry archives are encrypted.
 - **Key management.** One master key (version `1`), one signing secret, no rotation tool; changing either is manual and breaking (TECHNICAL.md §13).

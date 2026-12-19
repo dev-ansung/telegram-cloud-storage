@@ -179,6 +179,7 @@ export function UploadCard({
               </span>
             </div>
             <Progress value={state.progress} className="w-full" />
+            {state.note ? <p className="text-sm text-muted-foreground">{state.note}</p> : null}
           </div>
         ) : null}
         {state.done && !state.running ? (

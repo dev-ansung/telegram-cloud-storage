@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Source-side deduplication** — signed-in uploads hash chunks in
+  the browser first and send only what your own storage does not
+  already hold; re-uploading a file you have is digests, not bytes.
+  `POST /api/uploads/{id}/preflight` and MCP `preflight_upload`,
+  own-owner only, no global hash lookup. TECHNICAL.md §8.7.
+- **Resume integrity** — an interrupted upload, guest or signed-in,
+  is verified against its accepted parts before resuming, so a
+  different file with the same name and size cannot produce a mixed
+  file. TECHNICAL.md §8.5.
+
 - **Sharing links, both directions** — **Share** on a file puts its
   signed link in one dialog: locally generated QR code, copy, native
   share. **Request a file** mints a one-file guest upload link

@@ -11,8 +11,8 @@ One Worker (API, two pages, MCP, cron), one D1, a bot pool storing
 bytes as documents in private channels — normally one shared
 channel. Hosted Bot API only ([DESIGN.md](./DESIGN.md#1-requirements-single-operator-single-copy-no-server) §1).
 
-Not built: sharing/quotas/ownership transfer, replication, hash
-preflight, ambiguous-send reconciliation, key rotation, health
+Not built: sharing/quotas/ownership transfer, replication,
+ambiguous-send reconciliation, key rotation, health
 polling, alerting (§10.3, §12, §13, §18.4).
 
 ## 2. Invariants
@@ -186,7 +186,10 @@ exactly its expected length.
 
 ### 6.3 Integrity
 
-Server-computed SHA-256 only; client digests are never accepted.
+Recorded digests are server-computed. A client digest is accepted
+in exactly one place — preflight (§8.7), where it can only adopt a
+chunk the server already hashed and the caller's owner already
+holds; it never becomes the record of new bytes.
 Downloads re-verify size + digest per chunk before emitting. No
 whole-file hash ([DESIGN.md](./DESIGN.md#6-random-access-range-and-chunk-checksumming-detection-not-repair) §6). Admin `manifest_hash` (§10.4)
 hashes `part:sha256:size` lines: chunk content and order, **not**
@@ -342,16 +345,31 @@ others poll ~15 s, then send their own copy.
 
 Edges (trade-offs: [DESIGN.md](./DESIGN.md#4-content-addressed-deduplication-internal-only-fixed-offsets) §4):
 
-- No preflight — clients upload every byte; issue #7 Phase 2 is
-  **not built**. Pinned uploads always send fresh.
+- **Source-side preflight** (`POST /api/uploads/{id}/preflight`,
+  `uploads:create`; MCP `preflight_upload`, ≤256 claims a call): the
+  client hashes its chunks locally and offers `{part_number,
+  sha256}` for one open session (≤4096, unique, in range; part sizes
+  derived from the session). Each claim is adopted in one
+  conditional insert requiring a `live` chunk referenced by the
+  **same owner's** active file or live staging — root included, no
+  global hash lookup exists. Returns `adopted_chunks` and the
+  session's `missing_chunks`; a chunk deleted or retired first
+  simply stays missing and uploads normally, and an adopted chunk's
+  new reference protects it from cleanup, so no check-then-adopt
+  window exists. Whole-file re-upload is the all-adopted case.
+  Pinned uploads adopt nothing; guest sessions have no preflight
+  route (a guest learns nothing about the owner's storage). The
+  bundled pages hash chunk by chunk with progress and fall back to
+  sending everything on any preflight failure.
 - Retiring/retired and unreferenced chunks are ineligible;
   historical duplicates were never merged; a slow concurrent race
   can leave two physical copies.
 - Files stay independent (own IDs, own deletion); a message is
   deleted only when its last live reference goes.
-- Dedup is global across owners: `deduplicated: true` reveals that
-  identical chunk content exists somewhere on the instance, not
-  whose file holds it (§12).
+- Server-side dedup is global across owners: `deduplicated: true`
+  reveals that identical chunk content exists somewhere on the
+  instance, not whose file holds it (§12). That crossing requires
+  transmitting the bytes; a bare digest crosses nothing.
 
 ## 9. Downloads and Range
 
@@ -517,6 +535,7 @@ shown. "Admin" = all 12 scopes.
 | GET, HEAD | `/transfer/downloads/{id}` | signed | `?download=1`; 200/206/416 |
 | POST | `/api/uploads` | `uploads:create` | 201, also for idempotent replays |
 | GET | `/api/uploads/{id}` | `uploads:read` | §8.5 |
+| POST | `/api/uploads/{id}/preflight` | `uploads:create` | Own-owner chunk adoption by digest (§8.7) |
 | POST | `/api/uploads/{id}/complete` | `uploads:complete` | Idempotent |
 | DELETE | `/api/uploads/{id}` | `uploads:cancel` | `{status:"cancelled"}` even if already completed |
 | POST | `/api/upload-invitations` | `uploads:create` + `uploads:complete` | 201; one guest link for the caller's owner (§12.4) |
@@ -798,9 +817,9 @@ authenticated content download.** Bytes never move through MCP.
 
 ### 15.1 Tool inventory
 
-16 tools, scopes mirroring REST:
+17 tools, scopes mirroring REST:
 
-- Files/transfers: `create_upload`, `get_upload_status`,
+- Files/transfers: `create_upload`, `get_upload_status`, `preflight_upload`,
   `complete_upload`, `cancel_upload`, `list_files`,
   `get_file_info`, `get_download_url`, `delete_file`,
   `get_cleanup_status`, `get_storage_stats`.

@@ -12,7 +12,7 @@ import type { McpToolDeps } from "./shared";
 export { MCP_TOOL_META, MCP_TOOL_NAMES, isMcpToolName } from "./shared";
 export type { McpToolDeps, McpToolMeta, McpToolName } from "./shared";
 
-/** Register all 16 tools. tools/list visibility is filtered by scope
+/** Register all 17 tools. tools/list visibility is filtered by scope
  * in server.ts; handlers still enforce scope on every call. */
 export function registerMcpTools(server: McpServer, deps: McpToolDeps): void {
   registerFileTools(server, deps);

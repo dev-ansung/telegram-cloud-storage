@@ -7,6 +7,10 @@
 // and sessions expire 1 hour after creation, so a stale entry is
 // validated against GET /api/uploads/:id before any prompt is shown.
 
+import { ApiError, api } from "./api";
+import type { UploadStatusResponse } from "./types";
+import { isResumable } from "./upload-parts";
+
 const STORAGE_KEY = "tcs_pending_uploads";
 
 export function uploadFingerprint(file: File): string {
@@ -53,4 +57,34 @@ export function forgetUpload(file: File): void {
   const map = readAll();
   delete map[uploadFingerprint(file)];
   writeAll(map);
+}
+
+/** An interrupted session that can be resumed for the picked file. */
+export interface ResumeOffer {
+  uploadId: string;
+  uploadedCount: number;
+  totalParts: number;
+}
+
+/** Resume offer for a remembered session still live; a gone one is
+ *  forgotten silently, a transient failure keeps the memory. */
+export async function fetchResumeOffer(token: string, file: File): Promise<ResumeOffer | null> {
+  const id = rememberedUploadId(file);
+  if (!id) return null;
+  let status: UploadStatusResponse;
+  try {
+    status = await api<UploadStatusResponse>(token, `/api/uploads/${encodeURIComponent(id)}`);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) forgetUpload(file);
+    return null;
+  }
+  if (!isResumable(status, file)) {
+    forgetUpload(file);
+    return null;
+  }
+  return {
+    uploadId: id,
+    uploadedCount: status.uploaded_chunks.length,
+    totalParts: status.total_chunks,
+  };
 }
