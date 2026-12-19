@@ -1,4 +1,5 @@
 import { ApiError, api } from "@/lib/api";
+import { resumeMismatch } from "@/lib/resume-verify";
 import type {
   CompleteUploadResponse,
   CreateUploadResponse,
@@ -53,11 +54,8 @@ function freshState(): UploadState {
   };
 }
 
-/**
- * Look up the remembered session for a file. Returns a Resume offer
- * only when it is still live; a gone/expired/completed session is
- * forgotten silently, and a transient failure keeps the memory.
- */
+/** Resume offer for a remembered session still live; a gone one is
+ *  forgotten silently, a transient failure keeps the memory. */
 async function fetchResumeOffer(token: string, file: File): Promise<ResumeOffer | null> {
   const id = rememberedUploadId(file);
   if (!id) return null;
@@ -107,11 +105,8 @@ export function useUpload(token: string, onComplete: () => Promise<void>): Runne
     setState(freshState());
   }, [token]);
 
-  /**
-   * Send the planned parts, then complete. On failure (not user cancel)
-   * the session stays remembered and a Resume offer is kept, so the
-   * user can continue instead of starting over.
-   */
+  /** Send the planned parts, then complete. On failure (not cancel)
+   *  the session stays remembered with a Resume offer. */
   const runPlan = useCallback(
     async (file: File, plan: PartPlan) => {
       const abort = new AbortController();
@@ -261,6 +256,12 @@ export function useUpload(token: string, onComplete: () => Promise<void>): Runne
           error:
             "That interrupted upload is no longer available (it may have expired). Start over to upload the file fresh.",
         }));
+        return;
+      }
+      // §8.5: accepted parts must match this file before resuming.
+      const mismatch = await resumeMismatch(file, status);
+      if (mismatch) {
+        setState((prev) => ({ ...prev, running: false, error: mismatch, canStartOver: true }));
         return;
       }
       await runPlan(file, {

@@ -80,6 +80,8 @@ export interface UploadStatusResponse {
   status: string;
   uploaded_chunks: number[];
   missing_chunks: number[];
+  /** This session's accepted-part digests, for resume verification. */
+  accepted_parts: Array<{ part_number: number; size_bytes: number; sha256: string }>;
   part_assignments: PartAssignment[];
   capability: string | null;
   upload_url: string | null;

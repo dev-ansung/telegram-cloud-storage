@@ -38,6 +38,7 @@ function guestView(request: Request, info: UploadSessionInfo) {
     total_chunks: info.total_chunks,
     uploaded_chunks: info.uploaded_chunks,
     missing_chunks: info.missing_chunks,
+    accepted_parts: info.accepted_parts,
     part_assignments: info.part_assignments.map((a) => ({
       part_number: a.part_number,
       channel_id: a.channel_id,

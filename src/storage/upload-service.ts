@@ -77,6 +77,11 @@ export interface UploadSessionInfo {
   status: string;
   uploaded_chunks: number[];
   missing_chunks: number[];
+  /** Server-computed digest of each accepted part of THIS session,
+   *  so a resuming client can prove its file matches what already
+   *  landed (§8.5). Session-scoped: no other session's or file's
+   *  digests, nothing about global dedup. */
+  accepted_parts: Array<{ part_number: number; size_bytes: number; sha256: string }>;
   /** Per-part assigned bot (striping snapshot); schedule one part in
    * flight per bot from this map. */
   part_assignments: PartAssignmentInfo[];
@@ -344,6 +349,9 @@ async function sessionInfo(ctx: AppContext, session: UploadSessionRow): Promise<
     status: session.status,
     uploaded_chunks: uploaded,
     missing_chunks: missing,
+    accepted_parts: recorded
+      .map((p) => ({ part_number: p.part_number, size_bytes: p.size_bytes, sha256: p.sha256 }))
+      .sort((a, b) => a.part_number - b.part_number),
     part_assignments: await currentAssignments(ctx, session),
     capability,
     file_id: file?.id ?? null,

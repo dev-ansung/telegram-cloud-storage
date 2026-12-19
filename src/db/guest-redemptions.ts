@@ -58,23 +58,45 @@ export async function extendRedemption(
   );
 }
 
+/** Rows one cron run may drop. Cheap SQL, not Telegram calls, so a
+ *  bigger bite than cleanup's 50 items — still bounded, and a backlog
+ *  drains oldest-first over successive 5-minute runs. */
+export const REDEMPTION_PRUNE_LIMIT = 500;
+
 /**
  * Cron retention: drop redemption rows past their expiry, except one
  * whose session is still live — a session created late in the recovery
  * window must not lose its recovery row while the guest can still use
- * it. Bounded either way: the session's own TTL ends the exception.
+ * it. Bounded either way: the session's own TTL ends the exception,
+ * and each run deletes at most `limit` rows, oldest expiry first
+ * (the expiry index), with the live-session exclusion re-checked in
+ * the DELETE itself, not just the selection.
  */
-export async function deleteExpiredRedemptions(db: D1Database, now: string): Promise<number> {
-  const result = await run(
-    db,
-    `DELETE FROM upload_invitations
-     WHERE expires_at <= ?
-       AND NOT EXISTS (
+export async function deleteExpiredRedemptions(
+  db: D1Database,
+  now: string,
+  limit = REDEMPTION_PRUNE_LIMIT,
+): Promise<number> {
+  const live = `EXISTS (
          SELECT 1 FROM upload_sessions
          WHERE upload_sessions.id = upload_invitations.upload_id
            AND upload_sessions.status IN ('created', 'uploading', 'finalizing')
            AND upload_sessions.expires_at > ?
-       )`,
+       )`;
+  const result = await run(
+    db,
+    `DELETE FROM upload_invitations
+     WHERE id IN (
+       SELECT id FROM upload_invitations
+       WHERE expires_at <= ? AND NOT ${live}
+       ORDER BY expires_at ASC, id ASC
+       LIMIT ?
+     )
+       AND expires_at <= ?
+       AND NOT ${live}`,
+    now,
+    now,
+    limit,
     now,
     now,
   );

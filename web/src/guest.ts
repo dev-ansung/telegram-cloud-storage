@@ -11,10 +11,13 @@
 // reopening the original link in this browser resumes, while the same
 // link in another browser is refused by the server.
 
+import { guestSecret } from "./lib/guest-secret";
+import { type AcceptedPartDigest, resumeMismatch } from "./lib/resume-verify";
 import { uploadParts } from "./lib/upload-parts";
 
 interface Claims {
   sub: string;
+  exp?: number;
   max_size?: number;
 }
 
@@ -25,7 +28,9 @@ interface Session {
   status: string;
   chunk_size: number;
   total_chunks: number;
+  uploaded_chunks: number[];
   missing_chunks: number[];
+  accepted_parts: AcceptedPartDigest[];
   part_assignments: Array<{ part_number: number; channel_id: string }>;
 }
 
@@ -60,25 +65,20 @@ function claimsOf(invitation: string): Claims | null {
 function invitationFromPage(): string {
   const fragment = location.hash.slice(1);
   if (fragment) {
-    sessionStorage.setItem("tcs-guest-invitation", fragment);
+    try {
+      sessionStorage.setItem("tcs-guest-invitation", fragment);
+    } catch {
+      // Blocked storage: this page load still has the link; the secret
+      // check refuses before consuming it if storage stays blocked.
+    }
     history.replaceState(null, "", location.pathname);
     return fragment;
   }
-  return sessionStorage.getItem("tcs-guest-invitation") ?? "";
-}
-
-/** This browser's secret for one invitation, made once (32 random bytes). */
-function guestSecret(invitationId: string): string {
-  const key = `tcs-guest:${invitationId}`;
-  const saved = localStorage.getItem(key);
-  if (saved) return saved;
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  const secret = btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-  localStorage.setItem(key, secret);
-  return secret;
+  try {
+    return sessionStorage.getItem("tcs-guest-invitation") ?? "";
+  } catch {
+    return "";
+  }
 }
 
 async function call<T>(path: string, init: RequestInit): Promise<T> {
@@ -118,12 +118,22 @@ async function send(invitation: string, claims: Claims, file: File): Promise<voi
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       invitation,
-      guest_secret: guestSecret(claims.sub),
+      guest_secret: guestSecret(
+        localStorage,
+        claims.sub,
+        claims.exp ? claims.exp * 1000 : undefined,
+      ),
       filename: file.name,
       ...(file.type ? { mime_type: file.type } : {}),
       size: file.size,
     }),
   });
+  // Resume integrity (§8.5): parts already accepted must match the
+  // file in hand before any missing part is sent — and before a
+  // completed upload is reported as this file delivered.
+  if (session.accepted_parts?.length) el("status").textContent = "Checking the file…";
+  const mismatch = await resumeMismatch(file, session);
+  if (mismatch) throw new Error(mismatch);
   if (session.status === "completed") return showDone(file.name);
   if (!session.upload_url) {
     throw new Error("This upload is closed. Ask for a new link.");

@@ -286,10 +286,29 @@ cleanup and the PUT fails so the client retries.
 ### 8.5 Status and completion
 
 `GET /api/uploads/{id}` returns status, `uploaded_chunks`,
-`missing_chunks`, current `part_assignments`, `upload_url` (or
-null), and `file_id`. A completed session reports its parts from
-the published chunk map — all of them — and `file_id` if the file
-record exists; other states report staging rows as recorded.
+`missing_chunks`, `accepted_parts` (this session's accepted parts
+with server-computed SHA-256 and size), current `part_assignments`,
+`upload_url` (or null), and `file_id`. A completed session reports
+its parts from the published chunk map — all of them — and `file_id`
+if the file record exists; other states report staging rows as
+recorded.
+
+**Resume integrity.** Metadata (name, type, size, mtime) cannot
+prove the file picked after an interruption is the file that
+started the upload, so before sending any missing part the bundled
+pages — signed-in and guest (§12.4) alike — hash the selected file's
+already-accepted parts, one chunk at a time, against
+`accepted_parts`, and refuse a mismatch instead of publishing a mix
+of two files. A completed guest retry is verified the same way
+before it is reported delivered. Digests are session-scoped: the
+session's owner or its guest, no other session's digests, nothing
+about global dedup. The guarantee is exactly the accepted parts:
+parts never uploaded have no server digest, so whatever the
+selected file holds there is what gets sent. That prevents the
+accidental wrong file; a client can always PUT any bytes its
+capability allows, and the server trusts only its own digests of
+what it received (§6.3). REST clients get the same `accepted_parts` in
+status and may verify likewise; the server does not require it.
 
 Completion claims the session by status+version CAS, validates all
 parts present at exact sizes (incomplete → 409 and the session
@@ -695,8 +714,8 @@ Parts use the ordinary signed part URL. There is no guest list, read,
 download, delete, or admin route, and the guest view carries no bot
 names, owner, or file ID. Invitation expiry stops new redemptions
 only — a redeemed guest recovers under the reservation's retention
-(session expiry plus a day; cron drops the row, never while its
-session is live), and the session follows the normal TTL.
+(session expiry plus a day; cron drops at most 500 expired rows a
+run, oldest first, never one whose session is live), and the session follows the normal TTL.
 
 **Guarantees and limits.** At most one session per invitation, into
 the issuing owner, under every existing budget; no capability or
@@ -711,8 +730,11 @@ races; there is no global rate limit on redemption attempts beyond
 the signature check and the owner's session cap. The guest page is
 framework-free (~9 KB), strict CSP, `no-store`, `no-referrer`; it
 strips the fragment from the address bar, keeps the invitation in
-`sessionStorage` and the guest secret in `localStorage`, so reopening
-the link in the same browser resumes.
+`sessionStorage` and the guest secret in `localStorage` (pruned
+after the recovery window; blocked storage is refused before the
+link is consumed, since an unrecoverable secret would spend it), so
+reopening the link in the same browser resumes — verified against
+the accepted parts first (§8.5).
 
 ## 13. Credential encryption and key management
 
