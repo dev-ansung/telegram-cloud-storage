@@ -90,6 +90,8 @@ is not, until it expires. Contracts:
 
 ## Trust boundaries
 
+**Diagram — trust boundaries: scoped tokens and capabilities, shared channel, unencrypted chunks**
+
 <img src="docs/diagrams/trust-boundaries.png" width="520" alt="Trust boundaries: clients with scoped tokens and signed links reach the Worker, which holds metadata and encrypted bot credentials in D1 and stores unencrypted file chunks through bots that can all read the shared private channel">
 
 *Bot credentials are encrypted at rest; file chunks are not. Owners

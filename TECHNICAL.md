@@ -41,10 +41,12 @@ alerting. See §10.3, §12, §13, §18.4.
 
 ## 3. Components
 
+**Diagram — metadata/data plane: one Worker, D1 coordination, single-copy Telegram channel**
+
 <img src="docs/diagrams/architecture.png" width="520" alt="Architecture: browser, API and MCP clients call one Cloudflare Worker, which keeps metadata in D1 and stores chunk messages through a pool of Telegram bots in one private channel; cron runs cleanup, expiry, and telemetry archival">
 
 *One Worker, one D1, one channel; cron `*/5` runs cleanup, expiry,
-and telemetry archival. Rationale: [DESIGN.md](./DESIGN.md) §5.*
+and telemetry archival. Rationale: [DESIGN.md](./DESIGN.md#2-metadatadata-plane-separation-d1-is-the-map-telegram-is-the-bytes) §2.*
 
 `buildContext` validates config and both secrets before routing,
 so invalid config makes **every** route 500, including `/healthz`
@@ -134,7 +136,7 @@ takes part 0, so single-chunk files are not hash-spread. Candidates
 and per-part assignments are persisted; pool changes do not move a
 session's assignments, but re-placement re-reads each candidate's
 current `enabled` and `priority`. Diagram and trade-offs:
-[DESIGN.md](./DESIGN.md#61-striping--why-a-bot-pool-at-all) §6.1.
+[DESIGN.md](./DESIGN.md#3-multipart-upload-striping-across-bot-identities-checkpoint-resume) §3.
 
 A pinned `channel` (ID or name) gets every part. Without
 `allow_failover` it is the only candidate; with it, the rest of the
@@ -207,7 +209,7 @@ order, **not** the bot/message map.
 ## 7. D1 schema
 
 Migrations are the schema; this is only a map. Entity diagram:
-[DESIGN.md](./DESIGN.md#4-core-entities-and-api) §4.
+[DESIGN.md](./DESIGN.md#21-logical-vs-physical-chunks-the-load-bearing-entity-split) §2.1.
 `0001_init` (pool, files, sessions, tokens, cleanup),
 `0002_part_assignments`, `0003_telemetry`, `0004_chunk_dedup`
 (`physical_chunks` + links), `0005_upload_creator`
@@ -244,6 +246,8 @@ authorization. Telegram calls happen outside D1 batches.
 States: `created → uploading → finalizing → completed`, or
 `cancelled` / `expired` / `failed`. (`cancelling` exists only to
 finish sessions stranded by older code.)
+
+**Diagram — multipart upload: checkpointed parts, capability URLs, atomic publish**
 
 <img src="docs/diagrams/upload-sequence.png" width="540" alt="Upload sequence: a client creates a session, PUTs parts to signed URLs while the Worker stores chunks in Telegram and records them in D1, then completes the upload to publish the file">
 
@@ -325,6 +329,8 @@ with no live reference, so exactly one side wins. Concurrent first
 uploads of new content coordinate through a short-lived claim:
 others poll ~15 s, then send their own copy.
 
+**Diagram — content-addressed deduplication: derived references, conditional retirement**
+
 <img src="docs/diagrams/dedup-lifecycle.png" width="520" alt="Deduplication lifecycle: two files share one physical chunk, deleting one file spares the shared chunk, and a chunk is retired only when its last live reference goes">
 
 *No reference counters: a live reference is a row, and reuse and
@@ -405,6 +411,8 @@ remain the ceiling and are untested (§18.4).
 
 ### 9.4 Download failover via forward-retrieval
 
+**Diagram — alternate access path: sibling forward-retrieval, no replication**
+
 <img src="docs/diagrams/failover.png" width="520" alt="Download failover: a chunk's own bot hard-fails, so a sibling bot in the same channel forwards the message, downloads through the fresh file ID, and best-effort deletes the copy">
 
 *The shared channel is what makes a dead bot's chunks reachable.
@@ -436,6 +444,8 @@ message can appear in several jobs). Returns 202
 invisible to list/download; deleting again is 409.
 
 ### 10.2 Cleanup worker
+
+**Diagram — asynchronous garbage collection: leases, retries, still-referenced chunks spared**
 
 <img src="docs/diagrams/cleanup-state.png" width="520" alt="Cleanup states: a deletion job and its items move through queued, running, retry, and terminal states, with shared chunks spared while still referenced">
 

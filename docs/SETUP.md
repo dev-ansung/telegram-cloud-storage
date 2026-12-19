@@ -12,6 +12,8 @@ end to end on a fresh Cloudflare account, and Cloudflare free-tier
 compatibility is unverified. The manual steps below are the fallback
 if it misbehaves.
 
+**Diagram — idempotent provisioning: verify Telegram, provision, deploy, bootstrap (beta wizard)**
+
 <img src="diagrams/onboarding.png" width="520" alt="Onboarding: the setup wizard connects a Telegram bot and private channel, provisions D1, deploys the Worker with its secrets, bootstraps the admin token, and verifies a test transfer">
 
 *One bot is enough to start. If a step is interrupted, rerun
