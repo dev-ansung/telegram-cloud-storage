@@ -9,7 +9,7 @@ Self-hosted on Cloudflare Workers, powered by the Telegram Bot API.
 No VPS, no MTProto, no Telegram user sessions. Built for personal
 storage and developer workflows.
 
-[Quick Start](#quick-start) · [Screenshots](#screenshots) · [REST API](#api-in-five-steps) · [MCP](#mcp)
+[Quick Start](#quick-start) · [Screenshots](#screenshots) · [REST API](#api-in-five-steps) · [MCP](#mcp) · [Design](DESIGN.md)
 
 ## Features
 
@@ -243,6 +243,9 @@ end-to-end suite is not included (§18).
 
 [Setup guide](docs/SETUP.md) — manual installation, custom
 domains, the generated wizard config, troubleshooting and recovery.
+
+[`DESIGN.md`](./DESIGN.md) — the system-design case study:
+requirements, capacity model, architecture, trade-offs, limitations.
 
 [`TECHNICAL.md`](./TECHNICAL.md) — how it actually works: pool,
 striping, dedup, REST/MCP contracts, auth, telemetry, config,

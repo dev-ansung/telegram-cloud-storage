@@ -56,7 +56,44 @@ Fixes land on the latest release. There are no backported patches.
 
 Details and reasoning: [TECHNICAL.md](./TECHNICAL.md) §12–§13.
 
+## Authorization matrix
+
+The four presets in code (`admin`, `files`, `upload_download`,
+`read_only`), plus the rule no single scope expresses. The API also
+accepts explicit scopes; holding all 12, however they were granted,
+is admin. Scopes say *what*; the token's owner says *whose files*.
+
+| Scope | Allows | Admin | Files | Upload & download | Read only |
+|---|---|:---:|:---:|:---:|:---:|
+| `uploads:create` | Create sessions; receive the part-write link | ✓ | ✓ | ✓ | — |
+| `uploads:read` | Upload status and missing parts | ✓ | ✓ | ✓ | — |
+| `uploads:complete` | Publish an upload | ✓ | ✓ | ✓ | — |
+| `uploads:cancel` | Cancel an upload | ✓ | ✓ | ✓ | — |
+| `files:read` | List and inspect own files, cleanup status — never bytes | ✓ | ✓ | ✓ | ✓ |
+| `files:download` | File content and signed download links | ✓ | ✓ | ✓ | ✓ |
+| `files:delete` | Delete own files | ✓ | ✓ | — | — |
+| `channels:read` | List bots (including `chat_id`) and health | ✓ | — | — | — |
+| `channels:write` | Add or edit bots | ✓ | — | — | — |
+| `channels:delete` | Disable a bot | ✓ | — | — | — |
+| `credentials:write` | Rotate or retire bot credentials | ✓ | — | — | — |
+| `stats:read` | Instance-wide aggregate counts | ✓ | — | — | — |
+| **All 12 together** | Tokens, telemetry, admin files/metadata, dashboard, root access to every file by ID | ✓ | — | — | — |
+
+Three things the table cannot show. First, bot-pool and stats scopes
+are instance-wide, not per-owner — a custom token with
+`channels:write` manages everyone's bots. Second, 11 of 12 scopes
+is not admin: token management, telemetry, and the all-owners view
+need the full set. Third, a signed link is outside the matrix
+entirely — minting one is scope- and ownership-checked, using one
+is not, until it expires. Contracts:
+[TECHNICAL.md](./TECHNICAL.md) §11–§12.
+
 ## Trust boundaries
+
+<img src="docs/diagrams/trust-boundaries.png" width="520" alt="Trust boundaries: clients with scoped tokens and signed links reach the Worker, which holds metadata and encrypted bot credentials in D1 and stores unencrypted file chunks through bots that can all read the shared private channel">
+
+*Bot credentials are encrypted at rest; file chunks are not. Owners
+are isolated by the API, not by Telegram.*
 
 Read these before storing anything that matters.
 

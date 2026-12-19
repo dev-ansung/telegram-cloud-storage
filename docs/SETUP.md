@@ -12,6 +12,11 @@ end to end on a fresh Cloudflare account, and Cloudflare free-tier
 compatibility is unverified. The manual steps below are the fallback
 if it misbehaves.
 
+<img src="diagrams/onboarding.png" width="520" alt="Onboarding: the setup wizard connects a Telegram bot and private channel, provisions D1, deploys the Worker with its secrets, bootstraps the admin token, and verifies a test transfer">
+
+*One bot is enough to start. If a step is interrupted, rerun
+`npm run setup` to resume instead of deleting what it created.*
+
 The wizard sets up one bot and deploys the Worker to `workers.dev`. It
 refuses a public channel — one with a public `@username` — because
 anyone could read the stored file chunks; make the channel private

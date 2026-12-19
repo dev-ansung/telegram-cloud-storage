@@ -1,7 +1,8 @@
 # Technical reference — Telegram Cloud Storage
 
 How the code in this repo actually works today. The short version
-is in [README.md](./README.md); manual setup, custom domains, and
+is in [README.md](./README.md), the design rationale and capacity
+model in [DESIGN.md](./DESIGN.md); manual setup, custom domains, and
 recovery are in [docs/SETUP.md](docs/SETUP.md). Anything not built is
 labelled as a limitation, not described as a requirement. Section
 numbers are stable because source comments cite them.
@@ -40,17 +41,10 @@ alerting. See §10.3, §12, §13, §18.4.
 
 ## 3. Components
 
-```text
-browser / API client / MCP client
-              |
-   Cloudflare Worker ---- D1 (metadata, sessions, jobs, telemetry)
-              |                ^
-              |          cron */5: cleanup, expiry, telemetry archive
-   Telegram Bot API
-      Bot A   Bot B   Bot C   <- admins of one private channel
-              |
-      chunk document messages
-```
+<img src="docs/diagrams/architecture.png" width="520" alt="Architecture: browser, API and MCP clients call one Cloudflare Worker, which keeps metadata in D1 and stores chunk messages through a pool of Telegram bots in one private channel; cron runs cleanup, expiry, and telemetry archival">
+
+*One Worker, one D1, one channel; cron `*/5` runs cleanup, expiry,
+and telemetry archival. Rationale: [DESIGN.md](./DESIGN.md) §5.*
 
 `buildContext` validates config and both secrets before routing,
 so invalid config makes **every** route 500, including `/healthz`
@@ -139,7 +133,8 @@ priority 100; with unequal priorities the highest-priority bot
 takes part 0, so single-chunk files are not hash-spread. Candidates
 and per-part assignments are persisted; pool changes do not move a
 session's assignments, but re-placement re-reads each candidate's
-current `enabled` and `priority`.
+current `enabled` and `priority`. Diagram and trade-offs:
+[DESIGN.md](./DESIGN.md#61-striping--why-a-bot-pool-at-all) §6.1.
 
 A pinned `channel` (ID or name) gets every part. Without
 `allow_failover` it is the only candidate; with it, the rest of the
@@ -211,7 +206,8 @@ order, **not** the bot/message map.
 
 ## 7. D1 schema
 
-Migrations are the schema; this is only a map.
+Migrations are the schema; this is only a map. Entity diagram:
+[DESIGN.md](./DESIGN.md#4-core-entities-and-api) §4.
 `0001_init` (pool, files, sessions, tokens, cleanup),
 `0002_part_assignments`, `0003_telemetry`, `0004_chunk_dedup`
 (`physical_chunks` + links), `0005_upload_creator`
@@ -248,6 +244,12 @@ authorization. Telegram calls happen outside D1 batches.
 States: `created → uploading → finalizing → completed`, or
 `cancelled` / `expired` / `failed`. (`cancelling` exists only to
 finish sessions stranded by older code.)
+
+<img src="docs/diagrams/upload-sequence.png" width="540" alt="Upload sequence: a client creates a session, PUTs parts to signed URLs while the Worker stores chunks in Telegram and records them in D1, then completes the upload to publish the file">
+
+*Happy path. Part PUTs carry the signed capability, not a bearer
+token; dedup (§8.7), re-placement (§5.2), and races (§8.3–§8.6)
+are the text below, not the picture.*
 
 ### 8.1 Session creation
 
@@ -322,6 +324,11 @@ accepts writes; retirement (§10.2) claims `live → retiring` only
 with no live reference, so exactly one side wins. Concurrent first
 uploads of new content coordinate through a short-lived claim:
 others poll ~15 s, then send their own copy.
+
+<img src="docs/diagrams/dedup-lifecycle.png" width="520" alt="Deduplication lifecycle: two files share one physical chunk, deleting one file spares the shared chunk, and a chunk is retired only when its last live reference goes">
+
+*No reference counters: a live reference is a row, and reuse and
+retirement serialize on the physical chunk's status.*
 
 Honest edges: clients upload every byte (no preflight — issue #7
 Phase 2 is **not built**); pinned uploads always send fresh;
@@ -398,6 +405,11 @@ remain the ceiling and are untested (§18.4).
 
 ### 9.4 Download failover via forward-retrieval
 
+<img src="docs/diagrams/failover.png" width="520" alt="Download failover: a chunk's own bot hard-fails, so a sibling bot in the same channel forwards the message, downloads through the fresh file ID, and best-effort deletes the copy">
+
+*The shared channel is what makes a dead bot's chunks reachable.
+A rate-limited origin bot does not take this path.*
+
 `file_id`s are per-bot. When a chunk's own bot hard-fails (or
 transient retries run out), each eligible sibling in turn forwards
 the chunk message inside the channel, downloads via the fresh
@@ -424,6 +436,11 @@ message can appear in several jobs). Returns 202
 invisible to list/download; deleting again is 409.
 
 ### 10.2 Cleanup worker
+
+<img src="docs/diagrams/cleanup-state.png" width="520" alt="Cleanup states: a deletion job and its items move through queued, running, retry, and terminal states, with shared chunks spared while still referenced">
+
+*Leases and requeue mean a crashed run or one exhausted item
+cannot strand the rest; exact status meanings are below.*
 
 Cron claims up to `CLEANUP_BATCH_SIZE` **jobs** per run, and spends
 at most 50 items or 25 seconds across all of them — the rest stays

@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 664" role="img" aria-labelledby="title desc">
+  <title id="title">Core entities</title>
+  <desc id="desc">An owner has many API tokens; a token creates upload sessions; a session publishes a file with the same ID; a file&#x27;s logical chunks form its chunk map; many logical chunks can reference one physical chunk, one Telegram message with a recorded origin bot destination. Files belong to an owner, or to the system.</desc>
+  <defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6Z" fill="#64748B"/></marker></defs>
+  <rect width="420" height="664" rx="16" fill="#F8FAFC"/>
+  <rect x="1" y="1" width="418" height="662" rx="16" fill="none" stroke="#CBD5E1"/>
+  <!-- Owner -->
+  <rect x="105" y="18" width="250" height="50" rx="10" fill="white" stroke="#2563EB" stroke-width="1.6"/>
+  <rect x="106" y="19" width="5" height="48" rx="2" fill="#2563EB"/>
+  <text x="230.0" y="49.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="17" font-weight="700" fill="#2563EB" text-anchor="middle">Owner</text>
+  <!-- API token -->
+  <rect x="105" y="108" width="250" height="56" rx="10" fill="white" stroke="#2563EB" stroke-width="1.6"/>
+  <rect x="106" y="109" width="5" height="54" rx="2" fill="#2563EB"/>
+  <text x="230.0" y="132.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="17" font-weight="700" fill="#2563EB" text-anchor="middle">API token</text>
+  <text x="230.0" y="153.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="13" font-weight="400" fill="#3F4F65" text-anchor="middle">hash · scopes</text>
+  <!-- Upload session -->
+  <rect x="105" y="204" width="250" height="56" rx="10" fill="white" stroke="#7C3AED" stroke-width="1.6"/>
+  <rect x="106" y="205" width="5" height="54" rx="2" fill="#7C3AED"/>
+  <text x="230.0" y="228.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="17" font-weight="700" fill="#7C3AED" text-anchor="middle">Upload session</text>
+  <text x="230.0" y="249.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="13" font-weight="400" fill="#3F4F65" text-anchor="middle">assignments · staging parts</text>
+  <!-- File -->
+  <rect x="105" y="300" width="250" height="56" rx="10" fill="white" stroke="#2563EB" stroke-width="1.6"/>
+  <rect x="106" y="301" width="5" height="54" rx="2" fill="#2563EB"/>
+  <text x="230.0" y="324.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="17" font-weight="700" fill="#2563EB" text-anchor="middle">File</text>
+  <text x="230.0" y="345.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="13" font-weight="400" fill="#3F4F65" text-anchor="middle">owner, or system</text>
+  <!-- Logical chunk -->
+  <rect x="105" y="396" width="250" height="56" rx="10" fill="white" stroke="#7C3AED" stroke-width="1.6"/>
+  <rect x="106" y="397" width="5" height="54" rx="2" fill="#7C3AED"/>
+  <text x="230.0" y="420.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="17" font-weight="700" fill="#7C3AED" text-anchor="middle">Logical chunk</text>
+  <text x="230.0" y="441.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="13" font-weight="400" fill="#3F4F65" text-anchor="middle">part i · the chunk map</text>
+  <!-- Physical chunk -->
+  <rect x="105" y="492" width="250" height="56" rx="10" fill="white" stroke="#0F766E" stroke-width="1.6"/>
+  <rect x="106" y="493" width="5" height="54" rx="2" fill="#0F766E"/>
+  <text x="230.0" y="516.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="17" font-weight="700" fill="#0F766E" text-anchor="middle">Physical chunk</text>
+  <text x="230.0" y="537.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="13" font-weight="400" fill="#3F4F65" text-anchor="middle">one Telegram message</text>
+  <!-- Bot destination -->
+  <rect x="105" y="588" width="250" height="56" rx="10" fill="white" stroke="#475569" stroke-width="1.6"/>
+  <rect x="106" y="589" width="5" height="54" rx="2" fill="#475569"/>
+  <text x="230.0" y="612.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="17" font-weight="700" fill="#475569" text-anchor="middle">Bot destination</text>
+  <text x="230.0" y="633.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="13" font-weight="400" fill="#3F4F65" text-anchor="middle">identity · credential · chat</text>
+  <path d="M230 68 L230 106" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <text x="242" y="92.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="600" fill="#3F4F65" text-anchor="start" paint-order="stroke" stroke="#F8FAFC" stroke-width="5">has many</text>
+  <path d="M230 164 L230 202" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <text x="242" y="188.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="600" fill="#3F4F65" text-anchor="start" paint-order="stroke" stroke="#F8FAFC" stroke-width="5">creates</text>
+  <path d="M230 260 L230 298" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <text x="242" y="284.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="600" fill="#3F4F65" text-anchor="start" paint-order="stroke" stroke="#F8FAFC" stroke-width="5">publishes, same ID</text>
+  <path d="M230 356 L230 394" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <text x="242" y="380.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="600" fill="#3F4F65" text-anchor="start" paint-order="stroke" stroke="#F8FAFC" stroke-width="5">one per part</text>
+  <path d="M230 452 L230 490" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <text x="242" y="476.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="600" fill="#3F4F65" text-anchor="start" paint-order="stroke" stroke="#F8FAFC" stroke-width="5">many → one, if shared</text>
+  <path d="M230 548 L230 586" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <text x="242" y="572.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="600" fill="#3F4F65" text-anchor="start" paint-order="stroke" stroke="#F8FAFC" stroke-width="5">recorded origin</text>
+  <path d="M105 43 L48 43 L48 328 L103 328" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+  <text x="38" y="185.5" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="600" fill="#3F4F65" text-anchor="middle" transform="rotate(-90 38 185.5)" paint-order="stroke" stroke="#F8FAFC" stroke-width="5">owns</text>
+</svg>

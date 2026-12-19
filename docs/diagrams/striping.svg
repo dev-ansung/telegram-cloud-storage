@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 308" role="img" aria-labelledby="title desc">
+  <title id="title">Striping</title>
+  <desc id="desc">Example: a new 96 MiB file becomes six 16 MiB parts. With equal priority, smooth weighted round-robin assigns parts 0 and 3, 1 and 4, 2 and 5 to three bots, all posting into one private channel. No replication.</desc>
+  <defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6Z" fill="#64748B"/></marker></defs>
+  <rect width="420" height="308" rx="16" fill="#F8FAFC"/>
+  <rect x="1" y="1" width="418" height="306" rx="16" fill="none" stroke="#CBD5E1"/>
+  <!-- 96 MiB file (example) -->
+  <rect x="50" y="18" width="320" height="64" rx="10" fill="white" stroke="#2563EB" stroke-width="1.6"/>
+  <rect x="51" y="19" width="5" height="62" rx="2" fill="#2563EB"/>
+  <text x="210.0" y="46.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="17" font-weight="700" fill="#2563EB" text-anchor="middle">96 MiB file (example)</text>
+  <text x="210.0" y="67.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#3F4F65" text-anchor="middle">six 16 MiB parts · equal priority</text>
+  <!-- Bot A -->
+  <rect x="16" y="122" width="122" height="64" rx="10" fill="white" stroke="#2563EB" stroke-width="1.6"/>
+  <rect x="17" y="123" width="5" height="62" rx="2" fill="#2563EB"/>
+  <text x="77.0" y="150.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="16" font-weight="700" fill="#2563EB" text-anchor="middle">Bot A</text>
+  <text x="77.0" y="171.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="13" font-weight="400" fill="#3F4F65" text-anchor="middle">parts 0 + 3</text>
+  <!-- Bot B -->
+  <rect x="149" y="122" width="122" height="64" rx="10" fill="white" stroke="#2563EB" stroke-width="1.6"/>
+  <rect x="150" y="123" width="5" height="62" rx="2" fill="#2563EB"/>
+  <text x="210.0" y="150.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="16" font-weight="700" fill="#2563EB" text-anchor="middle">Bot B</text>
+  <text x="210.0" y="171.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="13" font-weight="400" fill="#3F4F65" text-anchor="middle">parts 1 + 4</text>
+  <!-- Bot C -->
+  <rect x="282" y="122" width="122" height="64" rx="10" fill="white" stroke="#2563EB" stroke-width="1.6"/>
+  <rect x="283" y="123" width="5" height="62" rx="2" fill="#2563EB"/>
+  <text x="343.0" y="150.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="16" font-weight="700" fill="#2563EB" text-anchor="middle">Bot C</text>
+  <text x="343.0" y="171.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="13" font-weight="400" fill="#3F4F65" text-anchor="middle">parts 2 + 5</text>
+  <!-- One private channel -->
+  <rect x="60" y="226" width="300" height="64" rx="10" fill="white" stroke="#0F766E" stroke-width="1.6"/>
+  <rect x="61" y="227" width="5" height="62" rx="2" fill="#0F766E"/>
+  <text x="210.0" y="254.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="17" font-weight="700" fill="#0F766E" text-anchor="middle">One private channel</text>
+  <text x="210.0" y="275.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#3F4F65" text-anchor="middle">six messages · no replication</text>
+  <path d="M210 82 L210 102" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M77.0 102 L343.0 102" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M77.0 102 L77.0 120" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M210.0 102 L210.0 120" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M343.0 102 L343.0 120" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M77.0 186 L77.0 206" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M210.0 186 L210.0 206" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M343.0 186 L343.0 206" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M77.0 206 L343.0 206" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M210 206 L210 224" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+</svg>

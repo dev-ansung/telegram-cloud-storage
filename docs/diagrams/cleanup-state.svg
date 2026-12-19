@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 628" role="img" aria-labelledby="title desc">
+  <title id="title">Cleanup states</title>
+  <desc id="desc">Deleting a file makes it invisible at once and queues a cleanup job. Cron claims the job under a lease; each item claims retirement of its physical chunk. A still-referenced chunk is kept, otherwise the Telegram message is deleted, with deleted, retry_wait or unavailable outcomes. Jobs derive completed, partial, retry_wait or failed.</desc>
+  <defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6Z" fill="#64748B"/></marker></defs>
+  <rect width="420" height="628" rx="16" fill="#F8FAFC"/>
+  <rect x="1" y="1" width="418" height="626" rx="16" fill="none" stroke="#CBD5E1"/>
+  <!-- Delete file · 202 -->
+  <rect x="50" y="18" width="320" height="64" rx="10" fill="white" stroke="#2563EB" stroke-width="1.6"/>
+  <rect x="51" y="19" width="5" height="62" rx="2" fill="#2563EB"/>
+  <text x="210.0" y="46.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="17" font-weight="700" fill="#2563EB" text-anchor="middle">Delete file · 202</text>
+  <text x="210.0" y="67.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#3F4F65" text-anchor="middle">invisible now · job queued</text>
+  <!-- Cron claims job -->
+  <rect x="50" y="118" width="320" height="64" rx="10" fill="white" stroke="#7C3AED" stroke-width="1.6"/>
+  <rect x="51" y="119" width="5" height="62" rx="2" fill="#7C3AED"/>
+  <text x="210.0" y="146.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="17" font-weight="700" fill="#7C3AED" text-anchor="middle">Cron claims job</text>
+  <text x="210.0" y="167.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#3F4F65" text-anchor="middle">running · 60-second lease</text>
+  <!-- Live reference still exists? -->
+  <rect x="50" y="218" width="320" height="64" rx="10" fill="white" stroke="#7C3AED" stroke-width="1.6"/>
+  <rect x="51" y="219" width="5" height="62" rx="2" fill="#7C3AED"/>
+  <text x="210.0" y="246.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="16.5" font-weight="700" fill="#7C3AED" text-anchor="middle">Live reference still exists?</text>
+  <text x="210.0" y="267.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#3F4F65" text-anchor="middle">atomic retirement claim</text>
+  <path d="M210 82 L210 116" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M210 182 L210 216" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <!-- still_referenced -->
+  <rect x="16" y="326" width="186" height="64" rx="10" fill="white" stroke="#15803D" stroke-width="1.6"/>
+  <rect x="17" y="327" width="5" height="62" rx="2" fill="#15803D"/>
+  <text x="109.0" y="354.0" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="14.5" font-weight="700" fill="#15803D" text-anchor="middle">still_referenced</text>
+  <text x="109.0" y="375.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#3F4F65" text-anchor="middle">item done · chunk kept</text>
+  <!-- Delete message -->
+  <rect x="218" y="326" width="186" height="64" rx="10" fill="white" stroke="#B45309" stroke-width="1.6"/>
+  <rect x="219" y="327" width="5" height="62" rx="2" fill="#B45309"/>
+  <text x="311.0" y="354.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="17" font-weight="700" fill="#B45309" text-anchor="middle">Delete message</text>
+  <text x="311.0" y="375.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#3F4F65" text-anchor="middle">Telegram</text>
+  <path d="M210 282 L210 302" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M109 302 L311 302" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M109 302 L109 324" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M311 302 L311 324" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <text x="109" y="298" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="600" fill="#3F4F65" text-anchor="middle" paint-order="stroke" stroke="#F8FAFC" stroke-width="5">yes</text>
+  <text x="311" y="298" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="600" fill="#3F4F65" text-anchor="middle" paint-order="stroke" stroke="#F8FAFC" stroke-width="5">no</text>
+  <!-- deleted -->
+  <rect x="16" y="434" width="122" height="64" rx="10" fill="white" stroke="#15803D" stroke-width="1.6"/>
+  <rect x="17" y="435" width="5" height="62" rx="2" fill="#15803D"/>
+  <text x="77.0" y="462.0" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#15803D" text-anchor="middle">deleted</text>
+  <text x="77.0" y="483.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="12" font-weight="400" fill="#3F4F65" text-anchor="middle">or already gone</text>
+  <!-- retry_wait -->
+  <rect x="149" y="434" width="122" height="64" rx="10" fill="white" stroke="#B45309" stroke-width="1.6"/>
+  <rect x="150" y="435" width="5" height="62" rx="2" fill="#B45309"/>
+  <text x="210.0" y="462.0" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#B45309" text-anchor="middle">retry_wait</text>
+  <text x="210.0" y="483.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="12" font-weight="400" fill="#3F4F65" text-anchor="middle">10 tries → failed</text>
+  <!-- unavailable -->
+  <rect x="282" y="434" width="122" height="64" rx="10" fill="white" stroke="#B91C1C" stroke-width="1.6"/>
+  <rect x="283" y="435" width="5" height="62" rx="2" fill="#B91C1C"/>
+  <text x="343.0" y="462.0" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#B91C1C" text-anchor="middle">unavailable</text>
+  <text x="343.0" y="483.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="12" font-weight="400" fill="#3F4F65" text-anchor="middle">no usable bot</text>
+  <path d="M311 390 L311 412" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M77 412 L343 412" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M77.0 412 L77.0 432" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M210.0 412 L210.0 432" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M343.0 412 L343.0 432" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <!-- Job outcome -->
+  <rect x="36" y="540" width="348" height="64" rx="10" fill="white" stroke="#475569" stroke-width="1.6"/>
+  <rect x="37" y="541" width="5" height="62" rx="2" fill="#475569"/>
+  <text x="210.0" y="568.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="17" font-weight="700" fill="#475569" text-anchor="middle">Job outcome</text>
+  <text x="210.0" y="589.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="13" font-weight="400" fill="#3F4F65" text-anchor="middle">completed · partial · retry_wait · failed</text>
+  <path d="M77.0 498 L77.0 518" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M210.0 498 L210.0 518" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M343.0 498 L343.0 518" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M77 518 L343 518" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M210 518 L210 538" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+</svg>

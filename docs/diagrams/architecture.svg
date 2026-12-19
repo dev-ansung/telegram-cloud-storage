@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 400" role="img" aria-labelledby="title desc">
+  <title id="title">System architecture</title>
+  <desc id="desc">Browser, REST and MCP clients call one Cloudflare Worker. D1 holds metadata; a pool of Telegram bots stores chunk messages in one private channel, with no replication.</desc>
+  <defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6Z" fill="#64748B"/></marker></defs>
+  <rect width="420" height="400" rx="16" fill="#F8FAFC"/>
+  <rect x="1" y="1" width="418" height="398" rx="16" fill="none" stroke="#CBD5E1"/>
+  <!-- Browser -->
+  <rect x="16" y="18" width="122" height="50" rx="10" fill="white" stroke="#2563EB" stroke-width="1.6"/>
+  <rect x="17" y="19" width="5" height="48" rx="2" fill="#2563EB"/>
+  <text x="77.0" y="49.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="16" font-weight="700" fill="#2563EB" text-anchor="middle">Browser</text>
+  <!-- REST -->
+  <rect x="149" y="18" width="122" height="50" rx="10" fill="white" stroke="#2563EB" stroke-width="1.6"/>
+  <rect x="150" y="19" width="5" height="48" rx="2" fill="#2563EB"/>
+  <text x="210.0" y="49.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="16" font-weight="700" fill="#2563EB" text-anchor="middle">REST</text>
+  <!-- MCP agent -->
+  <rect x="282" y="18" width="122" height="50" rx="10" fill="white" stroke="#2563EB" stroke-width="1.6"/>
+  <rect x="283" y="19" width="5" height="48" rx="2" fill="#2563EB"/>
+  <text x="343.0" y="49.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="16" font-weight="700" fill="#2563EB" text-anchor="middle">MCP agent</text>
+  <!-- Cloudflare Worker -->
+  <rect x="60" y="104" width="300" height="64" rx="10" fill="white" stroke="#7C3AED" stroke-width="1.6"/>
+  <rect x="61" y="105" width="5" height="62" rx="2" fill="#7C3AED"/>
+  <text x="210.0" y="132.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="17" font-weight="700" fill="#7C3AED" text-anchor="middle">Cloudflare Worker</text>
+  <text x="210.0" y="153.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#3F4F65" text-anchor="middle">API · pages · MCP · cron */5</text>
+  <!-- D1 -->
+  <rect x="16" y="208" width="186" height="64" rx="10" fill="white" stroke="#0F766E" stroke-width="1.6"/>
+  <rect x="17" y="209" width="5" height="62" rx="2" fill="#0F766E"/>
+  <text x="109.0" y="236.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="17" font-weight="700" fill="#0F766E" text-anchor="middle">D1</text>
+  <text x="109.0" y="257.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#3F4F65" text-anchor="middle">maps · jobs · tokens</text>
+  <!-- Telegram bots -->
+  <rect x="218" y="208" width="186" height="64" rx="10" fill="white" stroke="#2563EB" stroke-width="1.6"/>
+  <rect x="219" y="209" width="5" height="62" rx="2" fill="#2563EB"/>
+  <text x="311.0" y="236.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="17" font-weight="700" fill="#2563EB" text-anchor="middle">Telegram bots</text>
+  <text x="311.0" y="257.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#3F4F65" text-anchor="middle">channel admins</text>
+  <!-- One private channel -->
+  <rect x="60" y="318" width="300" height="64" rx="10" fill="white" stroke="#0F766E" stroke-width="1.6"/>
+  <rect x="61" y="319" width="5" height="62" rx="2" fill="#0F766E"/>
+  <text x="210.0" y="346.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="17" font-weight="700" fill="#0F766E" text-anchor="middle">One private channel</text>
+  <text x="210.0" y="367.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#3F4F65" text-anchor="middle">chunk messages · no replication</text>
+  <path d="M77.0 68 L77.0 86" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M210.0 68 L210.0 86" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M343.0 68 L343.0 86" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M77.0 86 L343.0 86" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M210 86 L210 102" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M210 168 L210 188" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M109.0 188 L311.0 188" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M109.0 188 L109.0 206" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M311.0 188 L311.0 206" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <path d="M311.0 272 L311.0 294 L210 294 L210 316" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+</svg>
