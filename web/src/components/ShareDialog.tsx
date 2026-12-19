@@ -1,3 +1,8 @@
+import {
+  MemorableLink,
+  type MemorableLinkSource,
+  type MemorableShareLink,
+} from "@/components/MemorableLink";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -27,6 +32,8 @@ interface ShareActionProps {
   /** Mint a fresh link. Called on every open, so the dialog never
    *  shows a link that expired while the page sat there. */
   mint: () => Promise<ShareLink>;
+  /** Optional short, typeable link (§12.5), minted only on request. */
+  memorable?: MemorableLinkSource;
   size?: "sm" | "default";
   disabled?: boolean;
 }
@@ -54,22 +61,28 @@ export function ShareAction({
   title,
   description,
   mint,
+  memorable,
   size = "sm",
   disabled,
 }: ShareActionProps) {
   const [open, setOpen] = useState(false);
-  const [link, setLink] = useState<ShareLink | null>(null);
+  const [signed, setSigned] = useState<ShareLink | null>(null);
+  const [short, setShort] = useState<MemorableShareLink | null>(null);
+  const [showShort, setShowShort] = useState(false);
+  const link = showShort && short ? short : signed;
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const urlInput = useRef<HTMLInputElement>(null);
 
   const show = async () => {
     setOpen(true);
-    setLink(null);
+    setSigned(null);
+    setShort(null);
+    setShowShort(false);
     setError(null);
     setCopied(false);
     try {
-      setLink(await mint());
+      setSigned(await mint());
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -156,6 +169,26 @@ export function ShareAction({
                   </Button>
                 ) : null}
               </div>
+              {memorable ? (
+                <MemorableLink
+                  source={memorable}
+                  current={short}
+                  showing={showShort}
+                  onMinted={(minted) => {
+                    setShort(minted);
+                    setShowShort(true);
+                    setCopied(false);
+                  }}
+                  onShowing={(showing) => {
+                    setShowShort(showing);
+                    setCopied(false);
+                  }}
+                  onRevoked={() => {
+                    setShort(null);
+                    setShowShort(false);
+                  }}
+                />
+              ) : null}
             </div>
           )}
         </DialogContent>

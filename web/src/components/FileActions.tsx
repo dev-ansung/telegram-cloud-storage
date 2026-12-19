@@ -1,6 +1,6 @@
 import { ShareAction } from "@/components/ShareDialog";
 import { Button } from "@/components/ui/button";
-import { api, mintDownloadUrl } from "@/lib/api";
+import { api, mintDownloadAlias, mintDownloadUrl, revokeAlias } from "@/lib/api";
 import { absUrl } from "@/lib/tokens";
 import type { FileInfo } from "@/lib/types";
 import { useState } from "react";
@@ -80,6 +80,14 @@ export function FileActions({
             mint={async () => {
               const res = await mintDownloadUrl(token, f.file_id);
               return { url: absUrl(res.download_url), expiresAt: res.expires_at };
+            }}
+            memorable={{
+              allowCustom: true,
+              mint: async (custom) => {
+                const res = await mintDownloadAlias(token, f.file_id, custom);
+                return { alias: res.alias, url: absUrl(res.url), expiresAt: res.expires_at };
+              },
+              revoke: (alias) => revokeAlias(token, alias),
             }}
           />
         </>

@@ -23,6 +23,13 @@ import {
 import { adminFilesRoute, fileMetadataRoute } from "./admin-file-routes";
 import { adminPageResponse, guestPageResponse, rootPageResponse } from "./admin-ui";
 import {
+  createDownloadAliasRoute,
+  createGuestAliasRoute,
+  resolveDownloadAliasRoute,
+  resolveGuestAliasRoute,
+  revokeAliasRoute,
+} from "./alias-routes";
+import {
   createChannelRoute,
   disableChannelRoute,
   getChannelHealthRoute,
@@ -81,6 +88,11 @@ const ROUTES: RouteEntry[] = [
   // calls. Capabilities ride in bodies and a header, never the path,
   // so route names and resource IDs stay clean in telemetry.
   { methods: ["POST"], pattern: ["api", "upload-invitations"], handler: createInvitationRoute },
+  {
+    methods: ["POST"],
+    pattern: ["api", "upload-invitations", "alias"],
+    handler: createGuestAliasRoute,
+  },
   { methods: ["POST"], pattern: ["api", "guest", "redeem"], handler: redeemInvitationRoute },
   { methods: ["GET"], pattern: ["api", "guest", "uploads", ":id"], handler: guestStatusRoute },
   {
@@ -113,6 +125,16 @@ const ROUTES: RouteEntry[] = [
     pattern: ["api", "files", ":id", "download-url"],
     handler: createDownloadUrlRoute,
   },
+  {
+    methods: ["POST"],
+    pattern: ["api", "files", ":id", "share-alias"],
+    handler: createDownloadAliasRoute,
+  },
+  { methods: ["POST"], pattern: ["api", "aliases", "revoke"], handler: revokeAliasRoute },
+  // Memorable links (§12.5): :alias, never :id, so telemetry records
+  // the pattern and no bearer name ever becomes a resource ID.
+  { methods: ["GET"], pattern: ["s", ":alias"], handler: resolveDownloadAliasRoute },
+  { methods: ["GET"], pattern: ["u", ":alias"], handler: resolveGuestAliasRoute },
   { methods: ["DELETE"], pattern: ["api", "files", ":id"], handler: deleteFileRoute },
   { methods: ["GET"], pattern: ["api", "files", ":id", "metadata"], handler: fileMetadataRoute },
   { methods: ["GET"], pattern: ["api", "admin", "files"], handler: adminFilesRoute },

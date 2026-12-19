@@ -46,7 +46,8 @@ Fixes land on the latest release. There are no backported patches.
   single guest upload, and short-lived — and anyone holding it can
   use it until it expires. Minting one is ownership-checked; using
   one is not, which is what makes a link shareable. There is no
-  per-link revocation.
+  per-link revocation; a short link's name can be revoked (§12.5),
+  the capability underneath cannot.
 - **A file-request link admits one guest, once.** It is bound to the
   issuing token's owner, one file up to 1 GiB, and 15 minutes to
   redeem; the first browser to redeem it is the guest, a second is
@@ -55,6 +56,28 @@ Fixes land on the latest release. There are no backported patches.
   The capability rides in a URL fragment and request bodies, never a
   query string, and QR codes are generated in the page. Forwarding
   the link forwards the invitation; that is what a bearer link is.
+- **Short links trade entropy for typing, inside the same expiry.**
+  A generated name (`sleepy-blue-panda-k7m9-x2p8`) is **64.04 bits** —
+  24.40 from the words (1,202 adjectives × 52 colors × 355 animals,
+  filtered and deduplicated), 39.63 from an 8-character suffix over
+  31 unambiguous characters — where a signed link is effectively
+  unguessable. There is **no global rate limiter**; the control is
+  the window. A link lives 15 minutes by default: at a sustained
+  million guesses a second, far beyond what one Worker will serve,
+  the chance of hitting one live name in that window is about
+  5×10⁻¹¹ (expected search time ~300,000 years at that rate), and
+  guesses write no telemetry rows and learn nothing — missing,
+  expired, revoked, and wrong-type names are one generic 404.
+  Raising `DOWNLOAD_TTL_SECONDS` to its 24-hour cap widens the window
+  proportionally; use signed links for anything sensitive. The name
+  rides in a URL path, so **Cloudflare access logs can contain it**,
+  unlike a guest fragment; application telemetry records only the
+  route pattern. Chosen names are guessable by construction:
+  downloads only, behind an explicit public opt-in, never for guest
+  uploads. Names are never recycled — expired and revoked names stay
+  taken — and revoking a name stops future resolution, not a signed
+  URL already issued or a session already redeemed
+  ([TECHNICAL.md](./TECHNICAL.md) §12.5).
 - **Bot tokens are encrypted at rest** (AES-256-GCM under your
   master key) and never returned by the API, written to telemetry,
   or put in errors. Telemetry records operations, not bodies,

@@ -32,6 +32,22 @@ describe("local QR sharing", () => {
     }
   });
 
+  it("decodes to the identical memorable alias URLs (§12.5)", () => {
+    for (const url of [
+      "https://storage.example.com/s/sleepy-blue-panda-k7m9-x2p8",
+      "https://storage.example.com/u/quiet-green-otter-m2p8-k7m9",
+      "https://storage.example.com/s/vacation-2026",
+    ]) {
+      expect(decode(qrMatrix(url))).toBe(url);
+    }
+    // The point of the name: a less dense code than the signed link.
+    const alias = qrMatrix("https://storage.example.com/s/sleepy-blue-panda-k7m9-x2p8");
+    const signed = qrMatrix(
+      `https://storage.example.com/request#${"eyJleHAiOjE3NjYxODAwMDAsIm1ldGhvZHMiOlsiUE9TVCJd".repeat(3)}.${"a1B2-_".repeat(7)}`,
+    );
+    expect(alias.length).toBeLessThan(signed.length);
+  });
+
   it("draws one path covering exactly the dark modules", () => {
     const matrix = qrMatrix("https://storage.example.com/request#abc");
     const dark = matrix.flat().filter(Boolean).length;

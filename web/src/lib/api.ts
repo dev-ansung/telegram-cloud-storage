@@ -74,6 +74,37 @@ export async function mintUploadInvitation(
   return api(token, "/api/upload-invitations", { method: "POST", body: {} });
 }
 
+export interface AliasLink {
+  alias: string;
+  url: string;
+  expires_at: string;
+  custom: boolean;
+  max_size_bytes?: number;
+}
+
+/** Mint a short download link; a chosen name is explicitly public. */
+export async function mintDownloadAlias(
+  token: string,
+  fileId: string,
+  custom?: string,
+): Promise<AliasLink> {
+  return api(token, `/api/files/${encodeURIComponent(fileId)}/share-alias`, {
+    method: "POST",
+    body: custom === undefined ? {} : { alias: custom, public: true },
+  });
+}
+
+/** Mint a short guest upload link. Generated only — no name parameter
+ *  exists here, matching the server. */
+export async function mintInvitationAlias(token: string): Promise<AliasLink> {
+  return api(token, "/api/upload-invitations/alias", { method: "POST", body: {} });
+}
+
+/** Revoke a short link. The name rides in the body, not a logged path. */
+export async function revokeAlias(token: string, alias: string): Promise<void> {
+  await api(token, "/api/aliases/revoke", { method: "POST", body: { alias } });
+}
+
 /**
  * Why the /api/me connect probe failed. Only a 401 forgets the saved
  * token: any other answer (or no answer) says nothing about the token

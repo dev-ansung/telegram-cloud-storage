@@ -6,7 +6,7 @@ import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/componen
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { useUpload } from "@/hooks/useUpload";
-import { mintUploadInvitation } from "@/lib/api";
+import { mintInvitationAlias, mintUploadInvitation, revokeAlias } from "@/lib/api";
 import { fmtBytes } from "@/lib/format";
 import { CloudUpload } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
@@ -83,6 +83,18 @@ export function UploadCard({
                 expiresAt: res.expires_at,
                 note: `One file, up to ${fmtBytes(res.max_size_bytes)}.`,
               };
+            }}
+            memorable={{
+              mint: async () => {
+                const res = await mintInvitationAlias(token);
+                return {
+                  alias: res.alias,
+                  url: res.url,
+                  expiresAt: res.expires_at,
+                  note: `One file, up to ${fmtBytes(res.max_size_bytes ?? 0)}. First person to use it wins.`,
+                };
+              },
+              revoke: (alias) => revokeAlias(token, alias),
             }}
           />
         </CardAction>

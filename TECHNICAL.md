@@ -204,7 +204,8 @@ Migrations are the schema; this is only a map. Entity diagram:
 (`physical_chunks` + links), `0005_upload_creator`
 (`created_by_token_id`), `0006_ownership` (`owners`; `owner_id` on
 tokens, sessions, files), `0007_guest_uploads`
-(`upload_invitations`, §12.4). Upgrade = apply new migrations, then
+(`upload_invitations`, §12.4), `0008_share_aliases` (memorable-link
+names and tombstones, §12.5). Upgrade = apply new migrations, then
 deploy promptly — old code running against 0006 inserts NULL
 session/file owners, which read as system. There is no downgrade
 path. 0004 backfills active files and live staging only, and does
@@ -220,6 +221,7 @@ archive files/sessions, which stay NULL (system, §12).
 | `upload_sessions`, `upload_session_candidates`, `upload_part_assignments`, `upload_parts` | Session state (incl. creator token, nullable), candidate snapshot, part→bot map, accepted staging parts |
 | `owners`, `api_tokens`, `idempotency_keys` | Owners (§12); token hashes/scopes/owner; upload idempotency, part reservations, dedup claims |
 | `upload_invitations` | One redemption row per guest link: reserved session, guest-secret hash, fingerprint (§12.4) |
+| `share_aliases` | One row per memorable name, ever: type, owner, claims or tombstone (§12.5) |
 | `cleanup_jobs`, `cleanup_job_items` | Durable deletion work (§10.2) |
 | `telemetry_events`, `telemetry_archives` | Hot events; archive manifest (§17) |
 
@@ -546,6 +548,10 @@ shown. "Admin" = all 12 scopes.
 | GET | `/api/files/{id}` | `files:read` | Active only |
 | GET, HEAD | `/api/files/{id}/content` | `files:download` | §9 |
 | POST | `/api/files/{id}/download-url` | `files:download` | Signed URL + `expires_at` |
+| POST | `/api/files/{id}/share-alias` | `files:download` | 201; short link, or `{alias, public:true}` chosen name (§12.5) |
+| POST | `/api/upload-invitations/alias` | `uploads:create` + `uploads:complete` | 201; short guest link, generated only |
+| POST | `/api/aliases/revoke` | owner + type scope | `{alias}` in body; other owners 404 |
+| GET | `/s/{alias}`, `/u/{alias}` | the name | 302 into the signed path; one generic 404 otherwise |
 | DELETE | `/api/files/{id}` | `files:delete` | 202 |
 | GET | `/api/admin/files`, `/api/files/{id}/metadata` | admin | §10.4 |
 | GET | `/api/cleanup-jobs/{id}` | `files:read` | §10.2 |
@@ -755,6 +761,73 @@ link is consumed, since an unrecoverable secret would spend it), so
 reopening the link in the same browser resumes — verified against
 the accepted parts first (§8.5).
 
+### 12.5 Capability aliasing: memorable URLs as indirection
+
+A short name for one capability's claims, not a second transfer
+engine and not a capability at rest. `/s/sleepy-blue-panda-k7m9-x2p8`
+downloads, `/u/quiet-green-otter-m2p8-k7m9` requests a file; the
+dialogs offer one on explicit request only (opening a dialog mints
+no names), reusing copy, QR, native share, and expiry display. The
+signed link stays the default and the sensitive-transfer choice.
+
+**Claims, re-signed at use.** A download row holds the file, its
+owner at mint, and a fixed expiry — the same `DOWNLOAD_TTL_SECONDS`
+the signed link would have had. A guest row holds the invitation
+claims from the one minting rule (ID, owner, allowance, 15 minutes).
+Resolution validates the row and re-signs exactly those claims:
+deterministic HMAC means every resolution is the identical signed
+URL or invitation, expiry never renewed, guest identity and the
+§12.4 redemption protocol untouched. Download redirects to the
+signed transfer path (Range and headers are §9's); guest redirects
+to `/request#<capability>`, fragment only. Both `302`, `no-store`,
+`no-referrer`.
+
+**Generated entropy, actual.** Adjective-color-animal from
+unique-names-generator 4.7.1 (pinned, server-side, tree-shaken;
+only its lists, never its seedable generator), filtered to lowercase
+ASCII single tokens and deduplicated: 1,202 × 52 × 355 = 24.40 bits.
+The suffix is 8 characters from 31 (no `0/o`, `1/i/l`), grouped
+4-4: 39.63 bits. **Total 64.04 bits**, WebCrypto rejection sampling,
+no modulo bias; the suite pins the sizes and the 64-bit floor. Words
+are for the human, the suffix is the security, and the expiry is the
+bound — there is no global rate limiter, and [SECURITY.md](./SECURITY.md)
+shows the arithmetic instead of claiming one. Names resolve
+case-insensitively; no entropy was ever in the case.
+
+**Custom names are public downloads.** `{alias, public:true}` only,
+with the dialog's plain opt-in; the server refuses a chosen name
+without it and refuses guest chosen names at every layer — a
+guessable upload link is an open door. Shape: lowercase ASCII,
+digits, single interior hyphens, 3–64, reserved names refused.
+Globally unique across both types, decided by one atomic conditional
+insert: generated collisions retry a fresh draw (5 attempts),
+custom conflicts are 409 saying only "taken".
+
+**No recycling, bounded.** Rows are never deleted. Revocation and
+expiry clear the target and leave a tombstone (alias, type, owner,
+state), so an old URL can never reach unrelated content; cron clears
+expired targets 500 a run, oldest first, as hygiene — resolution
+checks expiry itself. Permanence is bounded at creation, in the
+insert: 50 live aliases and 200 creations per owner per rolling day
+(at the cap daily, ~73k small rows a year for that owner), then 429.
+
+**Fail closed, no oracle.** Missing, malformed, expired, revoked,
+wrong type, and deleted or re-owned target are one generic 404.
+Unauthenticated 404s write no telemetry rows (§17), so guessing
+names costs the database nothing; a resolved link records only its
+route pattern (`GET /s/:alias` — the name is never a resource ID,
+and mint/revoke carry it in bodies). The alias does ride in a request
+path, so platform access logs can hold it: that is the feature's
+price, stated in SECURITY.md.
+
+**Revocation, and its limit.** The minter's owner, the file's owner,
+or root, with the type's scope (`files:download` / `uploads:create`);
+everyone else 404. Revoking stops future resolution. A signed URL
+already issued and a guest session already redeemed run to their own
+short expiry — revoking a name is not a capability revocation list
+(§12.3). No link dashboard, no list endpoint, no MCP tool: the
+dialog that minted it revokes it.
+
 ## 13. Credential encryption and key management
 
 AES-256-GCM, 32-byte `MASTER_ENCRYPTION_KEY`, fresh 12-byte nonce
@@ -949,7 +1022,9 @@ parts), dedup reuse/retirement races, download failover and abort,
 cleanup leases, ownership (isolation, root, system rows, 0006
 backfill), admin files/metadata, guest links (concurrent/competing
 redemption, recovery after refused creation, isolation, retention,
-telemetry leakage, QR decode), telemetry/archives, MCP
+telemetry leakage, QR decode), memorable aliases (pinned entropy,
+rejection sampling, fail-closed matrix, tombstones, limits,
+telemetry leakage), telemetry/archives, MCP
 tools/scopes with the official client, a mock-Telegram end-to-end
 flow. Security (`security-*.test.ts`): file-header matrix (sandbox
 only for scriptable types; 200/206/HEAD, both routes), negative

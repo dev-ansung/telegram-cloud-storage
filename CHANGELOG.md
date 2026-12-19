@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Memorable sharing URLs** — either share dialog can make a short,
+  typeable link on request (`/s/sleepy-blue-panda-k7m9-x2p8` to
+  download, `/u/…` to request a file): same expiry and guarantees as
+  the signed link underneath, a less dense QR, revocable, and never
+  recycled. Generated names are 64.04 bits inside the link's short
+  window; chosen names are downloads only, behind an explicit public
+  opt-in, and guest links never get one. Migration
+  `0008_share_aliases`; apply it before deploying.
+  [TECHNICAL.md](./TECHNICAL.md) §12.5, [SECURITY.md](./SECURITY.md).
+
 - **Source-side deduplication** — signed-in uploads hash chunks in
   the browser first and send only what your own storage does not
   already hold; re-uploading a file you have is digests, not bytes.

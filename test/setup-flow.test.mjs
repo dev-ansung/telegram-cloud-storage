@@ -27,6 +27,7 @@ const MIGRATIONS = [
   "0005_upload_creator.sql",
   "0006_ownership.sql",
   "0007_guest_uploads.sql",
+  "0008_share_aliases.sql",
 ];
 
 /** One fake world (Cloudflare + Telegram + Worker) shared across runs. */

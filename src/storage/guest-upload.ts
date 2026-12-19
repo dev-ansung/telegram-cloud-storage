@@ -78,25 +78,47 @@ export interface MintedInvitation {
  * owner like everyone else. Placement is decided at redemption by the
  * normal striping; neither side pins a bot through a link.
  */
+export interface InvitationClaims {
+  invitationId: string;
+  ownerId: string;
+  maxSize: number;
+  expiresAt: Date;
+}
+
+/** The claims one invitation binds, authorization included. The signed
+ *  link signs them now; a memorable alias stores them and re-signs
+ *  the same claims at resolution (§12.5), so both paths mint under
+ *  exactly one rule and the alias never holds a capability at rest.
+ *  Expiry is whole seconds, the precision the capability carries. */
+export function invitationClaims(ctx: AppContext, auth: AuthContext): InvitationClaims {
+  if (!auth.scopes.includes("uploads:create") || !auth.scopes.includes("uploads:complete")) {
+    throw forbidden("Requesting a file requires uploads:create and uploads:complete");
+  }
+  return {
+    invitationId: newId("inv_"),
+    ownerId: auth.ownerId,
+    maxSize: Math.min(MAX_GUEST_FILE_SIZE, ctx.config.maxFileSize),
+    expiresAt: new Date(
+      Math.floor((ctx.now().getTime() + INVITATION_TTL_SECONDS * 1000) / 1000) * 1000,
+    ),
+  };
+}
+
 export async function mintInvitation(
   ctx: AppContext,
   auth: AuthContext,
 ): Promise<MintedInvitation> {
-  if (!auth.scopes.includes("uploads:create") || !auth.scopes.includes("uploads:complete")) {
-    throw forbidden("Requesting a file requires uploads:create and uploads:complete");
-  }
-  const maxSize = Math.min(MAX_GUEST_FILE_SIZE, ctx.config.maxFileSize);
-  const expiresAt = new Date(ctx.now().getTime() + INVITATION_TTL_SECONDS * 1000);
+  const claims = invitationClaims(ctx, auth);
   return {
     capability: await mintInvitationCapability(
-      newId("inv_"),
-      auth.ownerId,
-      maxSize,
-      expiresAt,
+      claims.invitationId,
+      claims.ownerId,
+      claims.maxSize,
+      claims.expiresAt,
       ctx.signingSecret,
     ),
-    expires_at: expiresAt.toISOString(),
-    max_size_bytes: maxSize,
+    expires_at: claims.expiresAt.toISOString(),
+    max_size_bytes: claims.maxSize,
   };
 }
 

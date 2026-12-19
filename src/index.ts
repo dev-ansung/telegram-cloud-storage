@@ -5,6 +5,7 @@
 
 import { type Env, buildContext } from "./context";
 import { deleteExpiredRedemptions } from "./db/guest-redemptions";
+import { clearExpiredAliases } from "./db/share-aliases";
 import { handleRequest } from "./http/router";
 import { processDueCleanupJobs } from "./storage/cleanup-service";
 import { reclaimExpiredUploads } from "./storage/upload-service";
@@ -19,7 +20,7 @@ export default {
   },
 
   /** Cron trigger (§10.2, §8.6, §12.4, §17): cleanup work, expired
-   *  upload reclaim, redemption retention, and telemetry cold
+   *  upload reclaim, redemption and alias retention, and telemetry cold
    *  archive/prune. Every 5 minutes. */
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
     const appCtx = await buildContext(env);
@@ -30,6 +31,7 @@ export default {
           await processDueCleanupJobs(appCtx);
           await reclaimExpiredUploads(appCtx);
           await deleteExpiredRedemptions(appCtx.db, appCtx.now().toISOString());
+          await clearExpiredAliases(appCtx.db, appCtx.now().toISOString());
           await archiveAndPruneTelemetry(appCtx);
           appCtx.telemetry.record({
             category: "system",

@@ -37,6 +37,19 @@ const ROWS: Array<[string, string, string]> = [
     "Authenticated file content, Range supported (files:download)",
   ],
   ["POST", "/api/files/:id/download-url", "Short-lived signed download URL (files:download)"],
+  ["POST", "/api/upload-invitations", "One-file guest upload link (uploads:create + complete)"],
+  [
+    "POST",
+    "/api/files/:id/share-alias",
+    "Short typeable download link; {alias, public:true} for a chosen public name (files:download)",
+  ],
+  ["POST", "/api/upload-invitations/alias", "Short typeable guest link, generated only"],
+  ["POST", "/api/aliases/revoke", "Revoke a short link by {alias}"],
+  [
+    "GET",
+    "/s/:alias, /u/:alias",
+    "Resolve a short link into its signed path; generic 404 otherwise",
+  ],
   [
     "GET, HEAD",
     "/transfer/downloads/:fileId?token=<redacted>",

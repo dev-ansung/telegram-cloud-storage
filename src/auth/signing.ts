@@ -182,6 +182,26 @@ export async function mintDownloadCapability(
   );
 }
 
+/** Mint a download capability expiring at one exact instant, not a
+ *  TTL from now (§12.5): alias resolution re-signs the stored expiry,
+ *  so following a memorable link can never extend the link. */
+export async function mintDownloadCapabilityAt(
+  fileId: string,
+  expiresAt: Date,
+  secret: string,
+): Promise<string> {
+  return signCapability(
+    {
+      v: 1,
+      sub: fileId,
+      scope: DOWNLOAD_SCOPE,
+      exp: Math.floor(expiresAt.getTime() / 1000),
+      methods: ["GET", "HEAD"],
+    },
+    secret,
+  );
+}
+
 /** Mint a one-file upload invitation (TECHNICAL.md §12.4). The subject is
  *  the invitation's random ID; owner and size allowance are bound in, so
  *  the guest chooses neither. */

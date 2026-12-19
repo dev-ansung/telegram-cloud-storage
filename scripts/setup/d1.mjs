@@ -32,6 +32,7 @@ export const KNOWN_TABLES = new Set([
   "physical_chunks",
   "owners",
   "upload_invitations",
+  "share_aliases",
   "d1_migrations",
   "sqlite_sequence",
 ]);

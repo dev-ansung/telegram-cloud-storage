@@ -17,6 +17,8 @@ import { makeTestChannel, uploadBuffer, utf8 } from "./test-context";
 const REST_ROUTES: Array<[string, string]> = [
   ["POST", "/api/uploads"],
   ["POST", "/api/upload-invitations"],
+  ["POST", "/api/upload-invitations/alias"],
+  ["POST", "/api/files/upl_x/share-alias"],
   ["GET", "/api/uploads/upl_x"],
   ["POST", "/api/uploads/upl_x/preflight"],
   ["POST", "/api/uploads/upl_x/complete"],

@@ -1,7 +1,7 @@
 {
   "name": "telegram-cloud-storage",
   "version": "0.1.0-beta",
-  "description": "Self-hosted file storage with Telegram as the only backend \u2014 Cloudflare Workers + D1, bot-pool striping, REST and MCP (beta)",
+  "description": "Self-hosted file storage with Telegram as the only backend — Cloudflare Workers + D1, bot-pool striping, REST and MCP (beta)",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.5.0",
+    "unique-names-generator": "4.7.1",
     "zod": "4.6.7"
   },
   "engines": {
