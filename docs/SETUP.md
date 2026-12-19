@@ -16,8 +16,10 @@ The wizard sets up one bot and deploys the Worker to `workers.dev`. It
 refuses a public channel — one with a public `@username` — because
 anyone could read the stored file chunks; make the channel private
 (channel → Edit → Channel Type → Private) or use a new private one.
-Keep it private afterwards too: adding bots in the dashboard checks
-channel access, not privacy. Add more bots later in the dashboard
+Keep it private afterwards too. Adding a bot or moving one to a
+different chat — dashboard, REST, or MCP — runs the same check and
+refuses a public channel, but nothing re-checks a channel you make
+public later. Add more bots later in the dashboard
 (**Settings**) — every bot must be an administrator of the same
 private channel — and see [Custom domains](#custom-domains) to move
 off `workers.dev`.
@@ -123,8 +125,12 @@ npx wrangler d1 execute telegram-cloud-storage --remote --command \
 `Default` owner (`owner_default`). After this, manage tokens in the
 dashboard (**Settings → Tokens**): one per client or device, each
 assigned to an owner (existing, or a new name), from a preset
-(Admin, Files, Upload & download, Read only) or explicit scopes,
-optionally with your own memorable value.
+(Admin, Files, Upload & download, Read only) or explicit scopes.
+**Prefer generated tokens, especially for administrators** — leave
+the value blank and store what it gives you in a password manager.
+A value you choose yourself is allowed (minimum 12 characters, 16
+for a full admin token, common passwords refused), but it is a
+convenience for a token you must type, not the default.
 
 ### 4. Register bots, upload a file
 
@@ -132,7 +138,7 @@ Open `https://storage.example.com/dashboard`, paste the admin
 token, and in **Settings** use **Add bot** per bot (bot token +
 channel `chat_id`; name defaults to the bot's username). The
 Worker checks the token and channel access with `getMe`/`getChat`
-before saving. Post/delete permission is exercised on first use,
+before saving, and refuses a public channel. Post/delete permission is exercised on first use,
 so set both when adding the bot to the channel.
 
 Then open `https://storage.example.com/` and drop a file.

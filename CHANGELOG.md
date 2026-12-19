@@ -1,0 +1,98 @@
+# Changelog
+
+## v0.1.0-beta — 2026-12-19
+
+First public release. Self-hosted file storage on one Cloudflare
+Worker and one D1 database, with a pool of Telegram bots storing
+file bytes in a private channel. No VPS, no MTProto, no Telegram
+user sessions. It runs in a real deployment and is scoped for
+personal operation — beta because of what is listed under Known
+limitations, not because the basics are missing.
+
+Install with the setup wizard or by hand: see the
+[README Quick Start](./README.md#quick-start) and the
+[Setup guide](docs/SETUP.md). Trust boundaries first if the files
+matter: [SECURITY.md](./SECURITY.md).
+
+### What's in it
+
+- **Storage** — files up to 10 GiB by default, split into 16 MiB
+  chunks striped across your bots, one part in flight per bot.
+  Resumable uploads within the session TTL, idempotent session
+  creation, server-side chunk deduplication, SHA-256 verification
+  before any chunk is served.
+- **Failover** — a bot that dies mid-upload has its unlanded parts
+  re-placed across the pool; downloads retrieve a dead bot's chunks
+  through a healthy sibling in the same channel. Rate limiting is
+  retried and surfaced, never treated as failure.
+- **Streaming** — HTTP `Range` for play and seek, fetching only the
+  chunks a range touches, plus short-lived signed download links.
+- **Owners and tokens** — scoped API tokens belonging to an owner;
+  the normal file list shows only that owner's files, another
+  owner's file ID is a plain 404, and a full 12-scope token is the
+  instance admin with the all-owners dashboard view. Presets or
+  explicit scopes, optional expiry, immediate revocation.
+- **Pages** — a phone-friendly files page at `/` for any valid
+  token, and an admin dashboard with paginated files, per-file chunk
+  maps and metadata, bots, tokens, owners, and local telemetry. No
+  external telemetry.
+- **REST and MCP** — the full API over REST, and 16 MCP tools over
+  stateless Streamable HTTP for files, transfers, stats, and pool
+  administration. File bytes never move through MCP; tools hand back
+  signed URLs.
+- **Setup wizard (beta)** — `npm run setup`: one bot, a private
+  channel found from a marker post, database, deploy to
+  `workers.dev`, and a verified test upload and download. Resumable,
+  keeps your edits to the generated config, and `npm run deploy`
+  finds that config on its own. Public channels are refused, here
+  and everywhere a bot can be added.
+- **Housekeeping** — a five-minute cron for physical cleanup of
+  deleted chunks, expired-upload reclaim, and telemetry archival.
+  Deleting a file hides it right away; removing Telegram messages
+  is asynchronous and best-effort.
+- **Hardening** — safe file serving (`nosniff`, `no-referrer`,
+  sandboxed scriptable types, normal media playback), read scopes
+  that cannot mint write credentials, admin-only bounded telemetry,
+  token and signing-secret floors, per-owner session and per-file
+  chunk budgets, opaque chunk names in Telegram. See
+  [SECURITY.md](./SECURITY.md).
+
+### Known limitations
+
+- **Load testing has not been done**, and Cloudflare free-tier
+  compatibility is unverified — hashing and streaming 16 MiB chunks
+  may hit free-plan CPU or subrequest limits.
+- **The setup wizard is mock-tested**, not yet verified end to end on
+  a fresh Cloudflare account. The manual setup is the fallback.
+- **Backup/restore is documented, not rehearsed.** Try a restore on
+  a throwaway database before you need one.
+- **MCP is verified with the official client in tests**; a second
+  real client and mid-call disconnects are unverified.
+- **Single-copy storage.** Each chunk is one Telegram message, no
+  replication, and D1 holds the only chunk maps. If every bot dies,
+  the channel is deleted, or D1 is lost, the data is gone.
+- **Deduplication is global**, so a deduplicated response reveals
+  that identical chunk content exists somewhere on the instance.
+  Clients still upload every byte; there is no hash preflight.
+- **No key rotation tool**, no sharing or quotas between owners, no
+  ownership transfer, no alerting. File chunks are not encrypted —
+  [SECURITY.md](./SECURITY.md) says exactly what that means.
+- Telegram's limits apply, ambiguous sends can leave an unreferenced
+  message in the channel, and per-bot concurrency is client
+  scheduling rather than server enforcement.
+
+- **`npm ci` will report dev-dependency advisories.** The runtime
+  packages are clean; the pinned dev toolchain (Wrangler 3.99,
+  Vitest 3, Biome 1) is old, and its known issues are in paths this
+  project does not use (Vitest UI, `wrangler pages deploy`, local
+  Miniflare). The major upgrades are post-beta work, because the
+  setup wizard is tested against Wrangler 3.99's output.
+
+The full list, with reasoning and the gates to a non-beta release,
+is [TECHNICAL.md](./TECHNICAL.md) §18.4.
+
+### Upgrading
+
+There is nothing to upgrade from yet. For later releases: apply new
+D1 migrations, then deploy promptly, and read that release's entry
+here first — schema and config changes will be called out in it.

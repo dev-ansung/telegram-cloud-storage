@@ -11,3 +11,6 @@ wrangler.deploy.jsonc
 scripts/deploy.py
 # Setup wizard: generated Wrangler config (real account/database IDs) + resume state.
 .setup/
+
+# Local promo assets
+promo-kit/

@@ -37,7 +37,8 @@ storage and developer workflows.
   every file's chunk map, watch local telemetry. No external
   telemetry.
 - **Expiring links** — signed download URLs for sharing a file
-  without handing out a token, with a configurable lifetime.
+  without handing out a token. Lifetime is instance-wide
+  (`DOWNLOAD_TTL_SECONDS`, 15 minutes by default), not per link.
 - **Transfer mechanics** — 16 MiB chunks, one part in flight per
   bot (add bots, add parallelism); dedup happens server-side on
   each uploaded chunk; streaming is HTTP `Range`, fetching only the
@@ -102,7 +103,10 @@ compatibility has not been verified.
 `/dashboard` is admin only (full 12-scope token; `/admin` redirects
 there). Both are unauthenticated HTML; the token you paste stays in
 that origin's localStorage and is sent only as a Bearer token to
-same-origin `/api/*`.
+same-origin `/api/*`. Use generated tokens — especially for
+administrators. A token value you choose yourself is allowed, with
+a length floor, but a generated one is the better default for
+anything on the public internet ([SECURITY.md](./SECURITY.md)).
 
 ### API in five steps
 
@@ -179,13 +183,16 @@ and archives telemetry.
 
 ## Project status & limitations
 
-Running in a real deployment, scoped for personal self-hosted
-operation. Load testing, alerting, runbooks, and tested
-backup/restore are outside the current release
-([TECHNICAL.md](./TECHNICAL.md) §18.4); second-client MCP and
-mid-call disconnect verification is pending. Cloudflare free tier
-is untested: hashing and streaming 16 MiB chunks may hit free-plan
-CPU/subrequest limits.
+**v0.1.0-beta**, running in a real deployment, scoped for personal
+self-hosted operation ([CHANGELOG.md](./CHANGELOG.md)). The setup
+wizard is beta too: mock-tested, not yet verified on a fresh
+Cloudflare account. Load testing has not been done; backup/restore
+is documented, not rehearsed; alerting and runbooks are outside the
+current release ([TECHNICAL.md](./TECHNICAL.md) §18.4). MCP is
+verified with the official client in tests — a second real client
+and mid-call disconnects are unverified. Cloudflare free-tier
+compatibility is unverified: hashing and streaming 16 MiB chunks
+may hit free-plan CPU/subrequest limits.
 
 - **Ownership and access model.** Tokens belong to an owner,
   and the normal file list shows only that owner's files — even for
@@ -210,7 +217,8 @@ CPU/subrequest limits.
   (timeout after acceptance) is left unreconciled by design; the
   message can stay in the channel unreferenced (§10.3).
 - **Key management.** One master key (version `1`), one signing
-  secret; changing either is a manual, breaking operation (§13).
+  secret, and no rotation tool; changing either is a manual,
+  breaking operation (§13).
 
 ## Development
 
@@ -239,6 +247,12 @@ domains, the generated wizard config, troubleshooting and recovery.
 [`TECHNICAL.md`](./TECHNICAL.md) — how it actually works: pool,
 striping, dedup, REST/MCP contracts, auth, telemetry, config,
 decisions and limitations, testing.
+
+[`SECURITY.md`](./SECURITY.md) — trust boundaries, what is and is
+not protected, and how to report a vulnerability privately.
+
+[`CHANGELOG.md`](./CHANGELOG.md) — release notes and known
+limitations per version.
 
 ## License
 

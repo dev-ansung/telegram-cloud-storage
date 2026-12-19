@@ -69,7 +69,8 @@ and the pages.
 | `src/db/` | All SQL, grouped by concern |
 | `src/mcp/`, `src/telemetry/` | MCP transport/tools; events, archive, routes |
 | `web/` | React source for `/` and `/dashboard` (separate package) |
-| `migrations/`, `test/`, `scripts/` | D1 migrations, Vitest suite, web-freshness check |
+| `migrations/`, `test/` | D1 migrations; Vitest suite (mock Telegram, fake D1, mocked setup wizard) |
+| `scripts/` | Setup wizard (`setup.mjs`, `setup/`), deploy config detection, web-freshness check, screenshots |
 
 REST and MCP handlers call the same services. The pages are built
 to single HTML files committed as `src/http/root-html.ts` and
@@ -93,9 +94,11 @@ enabled or disabled; failure is discovered per operation.
 `POST /api/channels` validates `chat_id` shape (numeric or
 `@username`), calls `getMe` (identity; name defaults to username)
 and `getChat` (bot can see the chat), refuses a **public** channel
-(`getChat` returns a username exactly then — anyone could read the
-chunks; the same check runs when a destination's chat changes, not
-on unrelated edits), rejects a duplicate name
+(`getChat` returns a username or collectible active usernames
+exactly then — anyone could read the chunks. One service, so the
+dashboard, REST, and MCP all get it, as does a destination whose
+chat changes; unrelated edits are not re-checked, and nothing
+notices a channel made public afterwards), rejects a duplicate name
 (409), then stores the encrypted token. It does **not** verify
 post or delete permission — a bot without them provisions fine and
 fails on first upload/cleanup.
@@ -192,8 +195,10 @@ the var only affects new uploads.
 `total_chunks = ceil(size / chunk_size)`; every part except the
 last is exactly `chunk_size`, the last is the remainder. Size must
 be a positive safe integer — **zero-byte files are rejected** —
-and at most `MAX_FILE_SIZE` (413). A part PUT must be exactly its
-expected length.
+and at most `MAX_FILE_SIZE` (413). A file needing more than 4096
+chunks is refused too (§9.3) — 10 GiB at the default chunk size is
+640, so that only bites a tiny `CHUNK_SIZE`. A part PUT must be
+exactly its expected length.
 
 ### 6.3 Integrity
 
@@ -579,8 +584,11 @@ there is no `tokens:write`, so a limited token cannot escalate.
 Presets (wire names): `admin` (all 12), `files` (uploads + files
 read/download/delete), `upload_download` (uploads + files
 read/download), `read_only` (`files:read`, `files:download`) — or
-explicit `scopes`. Generated tokens are 256-bit random. A chosen
-`value` stays allowed — a phone token you can type is the point —
+explicit `scopes`. Generated tokens are 256-bit random, and they are the
+recommendation, administrators above all: the admin token is root
+for the whole instance, so it should come from the generator and
+live in a password manager. A chosen `value` stays allowed — a
+phone token you can type is the point —
 but the API is on the public internet, so creation enforces a floor:
 12 characters (16 for a full-scope token), at most 256 printable
 ASCII, no spaces or quotes, not a common password or one repeated
@@ -849,7 +857,11 @@ scriptable types, never on media/PDF; 200/206/HEAD, signed and
 content routes), a negative scope matrix over every REST route and
 MCP tool, 11-of-12-is-not-root, capability misuse, credential
 floors, session/chunk/cron budgets, stranded-job requeue, retained
-shared chunks, public-channel refusal, telemetry bounds.
+shared chunks, public-channel refusal, telemetry bounds. Setup
+(`setup-*.test.mjs`): the wizard against mocked Wrangler, Telegram,
+and Cloudflare APIs — credentials, marker discovery, config
+merge/preservation, resume, smoke transfer. Mocked is the word: it
+has not run against a fresh Cloudflare account.
 
 What it does not cover: real Telegram or Cloudflare behavior. Live
 verification so far is the operator's own deployment, by hand —
@@ -872,6 +884,9 @@ Not production-ready until, at minimum:
 - Backup/restore for D1 and the master key documented and actually
   rehearsed.
 - Monitoring, alerting, and runbooks exist.
+- The setup wizard run end to end on a fresh Cloudflare account
+  (today: mock-tested only), and Cloudflare free-tier compatibility
+  checked on a real free plan rather than assumed.
 - Ownership (§12) exercised live with more than one real owner, or
   the instance stays explicitly single-operator.
 

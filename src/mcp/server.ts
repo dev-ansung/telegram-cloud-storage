@@ -194,7 +194,7 @@ export async function handleMcpRequest(
   attributeTelemetry(ctx, peek);
 
   const server = new McpServer(
-    { name: "telegram-cloud-storage", version: "0.1.0" },
+    { name: "telegram-cloud-storage", version: "0.1.0-beta" },
     { instructions: INSTRUCTIONS, logger: silentLogger },
   );
   registerMcpTools(server, { ctx, auth, origin: new URL(request.url).origin });
