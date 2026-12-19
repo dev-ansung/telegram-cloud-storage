@@ -1,23 +1,19 @@
 # Technical reference — Telegram Cloud Storage
 
-How the code in this repo actually works today. The short version
-is in [README.md](./README.md), the design rationale and capacity
-model in [DESIGN.md](./DESIGN.md); manual setup, custom domains, and
-recovery are in [docs/SETUP.md](docs/SETUP.md). Anything not built is
-labelled as a limitation, not described as a requirement. Section
-numbers are stable because source comments cite them.
+Contracts and invariants of the code as built. Rationale and
+capacity: [DESIGN.md](./DESIGN.md); setup and recovery:
+[docs/SETUP.md](docs/SETUP.md). Unbuilt work is labelled a
+limitation. Section numbers are stable — source comments cite them.
 
 ## 1. Scope
 
-One Cloudflare Worker (API, two web pages, MCP, cron), one D1
-database (all metadata), and a pool of Telegram bots storing file
-bytes as document messages in private channels — normally one
-shared channel. Hosted Bot API only: no MTProto, user sessions, R2,
-or S3.
+One Worker (API, two pages, MCP, cron), one D1, a bot pool storing
+bytes as documents in private channels — normally one shared
+channel. Hosted Bot API only ([DESIGN.md](./DESIGN.md#1-requirements-single-operator-single-copy-no-server) §1).
 
-Not built: sharing/quotas/ownership transfer, replication, hash preflight,
-ambiguous-send reconciliation, key rotation, health polling,
-alerting. See §10.3, §12, §13, §18.4.
+Not built: sharing/quotas/ownership transfer, replication, hash
+preflight, ambiguous-send reconciliation, key rotation, health
+polling, alerting (§10.3, §12, §13, §18.4).
 
 ## 2. Invariants
 
@@ -41,12 +37,8 @@ alerting. See §10.3, §12, §13, §18.4.
 
 ## 3. Components
 
-**Diagram — metadata/data plane: one Worker, D1 coordination, single-copy Telegram channel**
-
-<img src="docs/diagrams/architecture.png" width="520" alt="Architecture: browser, API and MCP clients call one Cloudflare Worker, which keeps metadata in D1 and stores chunk messages through a pool of Telegram bots in one private channel; cron runs cleanup, expiry, and telemetry archival">
-
-*One Worker, one D1, one channel; cron `*/5` runs cleanup, expiry,
-and telemetry archival. Rationale: [DESIGN.md](./DESIGN.md#2-metadatadata-plane-separation-d1-is-the-map-telegram-is-the-bytes) §2.*
+Architecture diagram and plane split: [DESIGN.md](./DESIGN.md#2-metadatadata-plane-separation-d1-is-the-map-telegram-is-the-bytes) §2. Cron
+`*/5` runs cleanup, expiry, telemetry archival (§16).
 
 `buildContext` validates config and both secrets before routing,
 so invalid config makes **every** route 500, including `/healthz`
@@ -68,9 +60,8 @@ and the pages.
 | `migrations/`, `test/` | D1 migrations; Vitest suite (mock Telegram, fake D1, mocked setup wizard) |
 | `scripts/` | Setup wizard (`setup.mjs`, `setup/`), deploy config detection, web-freshness check, screenshots |
 
-REST and MCP handlers call the same services. The pages are built
-to single HTML files committed as `src/http/root-html.ts` and
-`admin-html.ts`.
+REST and MCP call the same services. Pages build to single HTML
+files committed as `src/http/root-html.ts` and `admin-html.ts`.
 
 ## 4. Telegram pool model
 
@@ -91,13 +82,13 @@ enabled or disabled; failure is discovered per operation.
 `@username`), calls `getMe` (identity; name defaults to username)
 and `getChat` (bot can see the chat), refuses a **public** channel
 (`getChat` returns a username or collectible active usernames
-exactly then — anyone could read the chunks. One service, so the
-dashboard, REST, and MCP all get it, as does a destination whose
-chat changes; unrelated edits are not re-checked, and nothing
-notices a channel made public afterwards), rejects a duplicate name
-(409), then stores the encrypted token. It does **not** verify
-post or delete permission — a bot without them provisions fine and
-fails on first upload/cleanup.
+exactly then), rejects a duplicate name (409), then stores the
+encrypted token. One service, so dashboard, REST, and MCP all get
+the public check, as does a destination whose chat changes;
+unrelated edits are not re-checked, and nothing notices a channel
+made public afterwards. Post/delete permission is **not** verified
+— a bot without them provisions fine and fails on first
+upload/cleanup.
 
 ### 4.3 Credential rotation and retirement
 
@@ -145,11 +136,8 @@ pool follows as failover candidates. Pinned uploads skip dedup
 effect on the candidate list survives.
 
 **One part in flight per bot is client scheduling, not server
-enforcement.** The bundled pages and MCP instructions do it; the
-server accepts concurrent parts for one bot, and the Telegram
-client semaphore is per client instance (§14), so nothing bounds
-per-bot concurrency across requests. This is accepted for a
-single-operator instance, not planned work.
+enforcement** (bundled pages and MCP instructions do it; the server
+accepts more, §14). Why accepted: [DESIGN.md](./DESIGN.md#5-bounded-concurrency-and-buffering--client-scheduled-no-global-backpressure) §5.
 
 ### 5.2 Mid-upload re-placement
 
@@ -182,9 +170,8 @@ or delete permission.
 ### 6.1 Chunk sizing
 
 Default 16 MiB (16,777,216 bytes), one Telegram document per
-chunk. `CHUNK_SIZE` is capped at 20 MiB because a chunk must fit
-the hosted Bot API's `getFile`/download limit, not just its larger
-upload limit. Chunk size is recorded per session/file, so changing
+chunk. `CHUNK_SIZE` caps at 20 MiB — the download limit sizes the
+chunk ([DESIGN.md](./DESIGN.md#3-multipart-upload-striping-across-bot-identities-checkpoint-resume) §3). Recorded per session/file, so changing
 the var only affects new uploads.
 
 ### 6.2 Chunk math
@@ -193,18 +180,16 @@ the var only affects new uploads.
 last is exactly `chunk_size`, the last is the remainder. Size must
 be a positive safe integer — **zero-byte files are rejected** —
 and at most `MAX_FILE_SIZE` (413). A file needing more than 4096
-chunks is refused too (§9.3) — 10 GiB at the default chunk size is
-640, so that only bites a tiny `CHUNK_SIZE`. A part PUT must be
+chunks is refused too (§9.3). A part PUT must be
 exactly its expected length.
 
 ### 6.3 Integrity
 
-The server hashes received part bytes itself (SHA-256); client
-digests are never accepted. Downloads re-verify size and digest
-per chunk before emitting. There is no whole-file hash: the server
-never sees the file in order. The admin `manifest_hash` (§10.4)
-hashes `part:sha256:size` lines — it identifies chunk content and
-order, **not** the bot/message map.
+Server-computed SHA-256 only; client digests are never accepted.
+Downloads re-verify size + digest per chunk before emitting. No
+whole-file hash ([DESIGN.md](./DESIGN.md#6-random-access-range-and-chunk-checksumming-detection-not-repair) §6). Admin `manifest_hash` (§10.4)
+hashes `part:sha256:size` lines: chunk content and order, **not**
+the bot/message map.
 
 ## 7. D1 schema
 
@@ -234,12 +219,10 @@ archive files/sessions, which stay NULL (system, §12).
 
 ### 7.3 Schema rules
 
-No reference counters: a live reference is a row (active file chunk
-or live-session staging part), and reuse/retirement serialize on
-`physical_chunks.status` in single conditional statements.
-`created_by_token_id` is nullable with no foreign key (pre-0005
-sessions and system uploads have none) and is display metadata, not
-authorization. Telegram calls happen outside D1 batches.
+No reference counters (§8.7); reuse/retirement serialize on
+`physical_chunks.status`. `created_by_token_id` is nullable, no
+foreign key (pre-0005 and system sessions have none), display only.
+Telegram calls happen outside D1 batches.
 
 ## 8. Uploads
 
@@ -251,9 +234,8 @@ finish sessions stranded by older code.)
 
 <img src="docs/diagrams/upload-sequence.png" width="540" alt="Upload sequence: a client creates a session, PUTs parts to signed URLs while the Worker stores chunks in Telegram and records them in D1, then completes the upload to publish the file">
 
-*Happy path. Part PUTs carry the signed capability, not a bearer
-token; dedup (§8.7), re-placement (§5.2), and races (§8.3–§8.6)
-are the text below, not the picture.*
+*Happy path; dedup (§8.7), re-placement (§5.2), and races
+(§8.3–§8.6) are the text below.*
 
 ### 8.1 Session creation
 
@@ -263,8 +245,7 @@ optional `channel`, `allow_failover`. No enabled destination → 422
 `no_destination`; pinned-but-disabled → 422 `channel_disabled`.
 TTL is `UPLOAD_TTL_SECONDS` from creation, fixed: status calls
 re-mint the capability but never extend `expires_at`, and part
-PUTs after expiry get 409 `session_expired`. Resume therefore
-means "within the TTL"; after it, start over.
+PUTs after expiry get 409 `session_expired`.
 
 `Idempotency-Key` header (MCP: `idempotency_key`): same key + same
 fingerprint returns the original session, even if terminal;
@@ -279,16 +260,14 @@ honoured only for the owner of the session they name.
 
 `upload_url` is `/transfer/uploads/{id}?token=...`; insert
 `/{part_number}` before the query to PUT a part (MCP returns a
-ready `part_url_template`). The HMAC capability binds session,
-scope, method, max part size, and expiry (§12.3). Only `created`/
+ready `part_url_template`; capability contract §12.3). Only `created`/
 `uploading` sessions get one: terminal and in-transition sessions
 return `upload_url: null`.
 
 ### 8.3 Chunk acceptance
 
-The body is read bounded by the capability's max part size — one
-chunk in memory, never the file. Identical bytes for a committed
-part are a no-op (including after completion); different bytes →
+The body is read bounded by the capability's max part size.
+Identical bytes for a committed part are a no-op (including after completion); different bytes →
 409. A short-lived reservation stops two concurrent PUTs of one
 part both sending to Telegram (the loser waits briefly, then 409
 `part_in_progress`). Unpinned parts try dedup first (§8.7);
@@ -333,19 +312,20 @@ others poll ~15 s, then send their own copy.
 
 <img src="docs/diagrams/dedup-lifecycle.png" width="520" alt="Deduplication lifecycle: two files share one physical chunk, deleting one file spares the shared chunk, and a chunk is retired only when its last live reference goes">
 
-*No reference counters: a live reference is a row, and reuse and
-retirement serialize on the physical chunk's status.*
+*Reuse and retirement serialize on the physical chunk's status.*
 
-Honest edges: clients upload every byte (no preflight — issue #7
-Phase 2 is **not built**); pinned uploads always send fresh;
-retiring/retired and unreferenced chunks are ineligible; historical
-duplicates were never merged; a slow concurrent race can leave two
-physical copies. Files stay independent: own IDs, own deletion,
-and a message is deleted only when its last live reference goes.
-Dedup stays global across owners, so a
-`deduplicated: true` response does reveal that identical chunk
-content already exists somewhere on the instance, though not whose
-file holds it (§12).
+Edges (trade-offs: [DESIGN.md](./DESIGN.md#4-content-addressed-deduplication-internal-only-fixed-offsets) §4):
+
+- No preflight — clients upload every byte; issue #7 Phase 2 is
+  **not built**. Pinned uploads always send fresh.
+- Retiring/retired and unreferenced chunks are ineligible;
+  historical duplicates were never merged; a slow concurrent race
+  can leave two physical copies.
+- Files stay independent (own IDs, own deletion); a message is
+  deleted only when its last live reference goes.
+- Dedup is global across owners: `deduplicated: true` reveals that
+  identical chunk content exists somewhere on the instance, not
+  whose file holds it (§12).
 
 ## 9. Downloads and Range
 
@@ -357,29 +337,27 @@ files are visible; anything else is 404. `?download=1` forces
 audio, image, PDF, text) are otherwise `inline`, the rest
 `attachment`. HEAD returns headers without fetching chunks.
 
-Stored bytes are untrusted — the MIME type is uploader-chosen and a
-signed link opens same-origin — so every file response (200, 206,
-HEAD, both routes) carries `X-Content-Type-Options: nosniff` and
-`Referrer-Policy: no-referrer`, and scriptable types (`text/html`,
-any `+xml`, any `…/xml` — SVG and XHTML included, case-insensitive)
-additionally get `Content-Security-Policy: sandbox`: they render in
-an opaque origin with scripts off, so a stored page cannot run or
-reach this origin's token storage. Media, PDF, images, and plain
-text get **no** CSP on purpose — a sandbox breaks Chrome playback
-and Range streaming, and nosniff already stops re-interpretation.
-Pages, errors, and health get nosniff/no-referrer too. There is no
-separate content origin; the sandbox is the isolation.
+Stored bytes are untrusted (uploader-chosen MIME, same-origin
+signed links; no separate content origin). Every file response
+(200, 206, HEAD, both routes) carries
+`X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`;
+scriptable types (`text/html`, any `+xml`, any `…/xml` — SVG and
+XHTML included, case-insensitive) add
+`Content-Security-Policy: sandbox` (opaque origin, scripts off, so
+stored content cannot reach this origin's token storage). Media,
+PDF, images, and plain text get **no** CSP — a sandbox breaks
+Chrome playback and Range streaming. Pages, errors, and health get
+nosniff/no-referrer too.
 
 ### 9.1 Full download
 
-Chunks stream in order, each fetched from its recorded bot and
-credential version, verified, then emitted; the next chunk
-prefetches meanwhile, so at most two chunks are in memory. The
-whole file is never buffered **here** — the exception in the
-codebase is telemetry archives, which buffer a whole day (§17).
-Client disconnect aborts in-flight and prefetched Telegram reads
-and backoff waits. A chunk failure mid-stream errors the stream;
-headers (including `Content-Length`) were already sent.
+Chunks stream in order from their recorded bot and credential
+version, verified, then emitted; the next prefetches meanwhile —
+at most two in memory, never the whole file (§17.2 is the codebase
+exception). Client disconnect aborts in-flight/prefetched Telegram
+reads and backoff waits. A mid-stream chunk failure errors a stream
+whose headers (including `Content-Length`) already went out.
+[DESIGN.md](./DESIGN.md#6-random-access-range-and-chunk-checksumming-detection-not-repair) §6.
 
 ### 9.2 Range parsing
 
@@ -396,18 +374,14 @@ serves the full 200 — never a 416. No `If-None-Match`/304 or
 ### 9.3 Memory and concurrency
 
 Per request: one chunk uploading, up to two downloading, plus
-Telegram client copies. Budgets that do exist: request bodies
-(§11.2), part size (the signed capability), 32 live upload sessions
-per owner (one conditional INSERT, so concurrent creates cannot race
-past it; system sessions exempt, expired ones don't count), 4096
-chunks per file, and a cron budget of 50 cleanup items / 25 seconds
-per run (§10.2). Constants, not config — far above personal use, and
-every env var is a setup question. What does not exist: distributed
-concurrency control. A Durable Object per bot could bound per-bot
-operations server-side, but client scheduling (§5.1) plus Telegram's
-own rate limiting has been enough for a personal instance, so that
-is a documented decision, not pending work. Cloudflare plan limits
-remain the ceiling and are untested (§18.4).
+Telegram client copies. Budgets (constants, not config): request
+bodies (§11.2), part size (signed capability), 32 live upload
+sessions per owner (one conditional INSERT, so concurrent creates
+cannot race past it; system exempt, expired don't count), 4096
+chunks per file, cron 50 cleanup items / 25 seconds per run
+(§10.2). No distributed concurrency control or global backpressure,
+by decision: [DESIGN.md](./DESIGN.md#5-bounded-concurrency-and-buffering--client-scheduled-no-global-backpressure) §5, [§13](./DESIGN.md#13-alternatives-and-trade-offs). Cloudflare plan
+limits remain the untested ceiling (§18.4).
 
 ### 9.4 Download failover via forward-retrieval
 
@@ -415,17 +389,17 @@ remain the ceiling and are untested (§18.4).
 
 <img src="docs/diagrams/failover.png" width="520" alt="Download failover: a chunk's own bot hard-fails, so a sibling bot in the same channel forwards the message, downloads through the fresh file ID, and best-effort deletes the copy">
 
-*The shared channel is what makes a dead bot's chunks reachable.
-A rate-limited origin bot does not take this path.*
+*A rate-limited origin bot does not take this path. Pattern:
+[DESIGN.md](./DESIGN.md#7-alternate-access-paths-sibling-failover-not-replication) §7.*
 
 `file_id`s are per-bot. When a chunk's own bot hard-fails (or
 transient retries run out), each eligible sibling in turn forwards
-the chunk message inside the channel, downloads via the fresh
-`file_id`, and best-effort deletes the forwarded copy (without
-delete permission the copy stays). Any sibling failure, rate
-limiting included, moves to the next sibling; the own bot being
-rate-limited does **not** fail over (502). Provenance is unchanged,
-so failover repeats on every download while the own bot is down.
+the message inside the channel, downloads via the fresh `file_id`,
+and best-effort deletes the copy (without delete permission it
+stays). Any sibling failure, rate limiting included, moves to the
+next sibling; the own bot being rate-limited does **not** fail over
+(502). Provenance is unchanged, so failover repeats on every
+download while the own bot is down.
 
 Eligible sibling = enabled destination, different bot identity,
 same current `chat_id` as the origin — and in practice still a
@@ -449,44 +423,41 @@ invisible to list/download; deleting again is 409.
 
 <img src="docs/diagrams/cleanup-state.png" width="520" alt="Cleanup states: a deletion job and its items move through queued, running, retry, and terminal states, with shared chunks spared while still referenced">
 
-*Leases and requeue mean a crashed run or one exhausted item
-cannot strand the rest; exact status meanings are below.*
+*Exact status meanings are below.*
 
-Cron claims up to `CLEANUP_BATCH_SIZE` **jobs** per run, and spends
-at most 50 items or 25 seconds across all of them — the rest stays
-pending for the next run
-with 60-second leases, one conditional UPDATE per claim. A
-`running` job whose lease expired is due again — a crashed run is
-reclaimed, finished items are not redone, and item backoff is
+Cron claims up to `CLEANUP_BATCH_SIZE` **jobs** per run, spending
+at most 50 items or 25 seconds across all of them; the rest stays
+pending. Leases are 60 seconds, one conditional UPDATE per claim.
+A `running` job whose lease expired is due again — a crashed run is
+reclaimed, finished items are not redone, item backoff is
 respected. Items retry with bounded backoff up to 10 attempts;
 outcomes `deleted` / `unavailable` / `retry_wait` / `failed`, jobs
 derive `completed` / `partial` / `retry_wait` / `failed`.
-
-Unfinished items outrank failed ones in the job status, and each run
-first requeues any `failed` job that still holds pending items, so
-one exhausted item can never strand the rest.
+Unfinished items outrank failed ones in the job status, and each
+run first requeues any `failed` job still holding pending items, so
+one exhausted item cannot strand the rest.
 
 Before touching Telegram, an item claims retirement of its physical
-chunk. Read the statuses honestly: item `deleted` with
-`last_error_code: "still_referenced"` means **nothing was deleted** —
-another file or live upload still uses that shared chunk, and the
-last reference to go queues the job that really removes it. Plain
-`deleted` also covers "already retired" and "message already gone".
-`unavailable` means no usable
+chunk. Item `deleted` with `last_error_code: "still_referenced"`
+means **nothing was deleted** — another file or live upload still
+uses that shared chunk, and the last reference to go queues the job
+that really removes it. Plain `deleted` also covers "already
+retired" and "message already gone". `unavailable` means no usable
 channel/credential or a hard Telegram refusal (e.g. no delete
 permission) — the message may still be in the channel. A
 `completed`/`partial` job moves its file to `deleted`; a `completed`
-upload job drops the session's staging rows; `failed` does neither. `GET /api/cleanup-jobs/{id}` (`files:read`) reports job and
-per-item status, including Telegram message IDs.
+upload job drops the session's staging rows; `failed` does neither.
+`GET /api/cleanup-jobs/{id}` (`files:read`) reports job and per-item
+status, including Telegram message IDs.
 
 ### 10.3 Orphans (accepted)
 
-If a `sendDocument` outcome is ambiguous — Telegram accepted it
-but the response was lost, and a client retry may send again — the
-unrecorded message is never reconciled. There is no channel scan
-(the Bot API cannot list channel history anyway); orphans stay
-until a human cleans the channel. Known-but-unrecorded messages
-do get cleanup jobs (§8.3). Decided won't-fix, not pending work.
+An ambiguous `sendDocument` (accepted, response lost; a retry may
+send again) leaves an unrecorded message that is never reconciled:
+no channel scan exists, and the Bot API cannot list channel
+history. Orphans stay until a human cleans the channel.
+Known-but-unrecorded messages do get cleanup jobs (§8.3).
+Won't-fix: [DESIGN.md](./DESIGN.md#8-conditional-sql-and-compensating-actions-saga-like-no-cross-system-transaction) §8.
 
 ### 10.4 Admin file metadata and pagination
 
@@ -574,13 +545,11 @@ chars), so the stored name may differ from the uploaded one.
 
 ## 12. Authentication and authorization
 
-Scopes say what kind of thing a token may do; its **owner** says
-whose files. An owner is the identity shared by tokens (a person, a
-phone, an agent): every token belongs to exactly one, and upload
-sessions and files carry the owner of the token that created them.
-A NULL file/session owner is the system itself (telemetry archives,
-§17.2). Owner names are unique case-insensitively; owners are never
-deleted, and there is no sharing, quota, or transfer.
+Scopes say what a token may do; its **owner** says whose files.
+Every token belongs to exactly one owner; sessions and files carry
+their creator token's owner. A NULL owner is the system (telemetry
+archives, §17.2). Owner names are unique case-insensitively; owners
+are never deleted; no sharing, quota, or transfer.
 
 - **Normal listing is own-owner only, for everyone** — the admin
   included. The admin endpoints (§10.4) are the one all-owners view.
@@ -592,14 +561,12 @@ deleted, and there is no sharing, quota, or transfer.
   a 403 confirming the ID. The rule lives in the shared services,
   so REST and MCP inherit it.
 - **Signed capabilities are not re-checked against ownership**
-  (§12.3): minting one is checked, using one is not, which is what
-  makes a signed link shareable until it expires.
+  (§12.3): minting is checked, using is not.
 - **Still instance-wide:** dedup (§8.7, with its chunk-existence
   leak), `stats:read` aggregate counts (telemetry itself is
   root-only, §17), and the bot
   pool — `channels:*`/`credentials:write` are not per-owner.
-  Idempotency keys are per-owner (§8.1). `created_by_token_id`
-  remains display only.
+  Idempotency keys are per-owner (§8.1).
 
 ### 12.1 API tokens
 
@@ -611,19 +578,15 @@ there is no `tokens:write`, so a limited token cannot escalate.
 Presets (wire names): `admin` (all 12), `files` (uploads + files
 read/download/delete), `upload_download` (uploads + files
 read/download), `read_only` (`files:read`, `files:download`) — or
-explicit `scopes`. Generated tokens are 256-bit random, and they are the
-recommendation, administrators above all: the admin token is root
-for the whole instance, so it should come from the generator and
-live in a password manager. A chosen `value` stays allowed — a
-phone token you can type is the point —
-but the API is on the public internet, so creation enforces a floor:
-12 characters (16 for a full-scope token), at most 256 printable
-ASCII, no spaces or quotes, not a common password or one repeated
-character. Existing tokens are untouched. A value must never have
-been used:
-**a revoked token's value cannot be reused** (409 `token_exists`,
-the hash row remains). You cannot revoke your own token (409
-`current_token`) or the last live admin (409 `last_admin`).
+explicit `scopes`. Generated tokens are 256-bit random. A chosen `value` stays
+allowed, floored: 12 characters (16 for a full-scope token), at
+most 256 printable ASCII, no spaces or quotes, not a common
+password or one repeated character. Existing tokens are untouched.
+Guidance: [SECURITY.md](./SECURITY.md#token-guidance). A value must
+never have been used: **a revoked token's value cannot be reused**
+(409 `token_exists`, the hash row remains). You cannot revoke your
+own token (409 `current_token`) or the last live admin (409
+`last_admin`).
 
 Creating a token takes `owner_id` (existing owner) or `owner_name`
 (creates one, reusing a case-insensitive match); neither means the
@@ -653,20 +616,19 @@ constant-time verify. Binds version 1, subject (one session or
 file), scope, methods, expiry, and for uploads max part size. No
 key ID, no rotation, no revocation: a capability is valid until it
 expires or `SIGNING_SECRET` changes (which invalidates all of
-them). Download links are not re-checked against scopes, only
-against the file still being active. That is the revocation story,
-in full: short TTLs, delete the file, or rotate the secret — see the
-incident playbook in [docs/SETUP.md](docs/SETUP.md#if-something-leaks).
-A session's part-write capability is minted only for a caller with
+them). Download links are not re-checked against scopes, only that the
+file is still active. Revocation in full: short TTLs, delete the
+file / cancel the session, or rotate the secret
+([DESIGN.md](./DESIGN.md#10-capability-based-authorization-signed-urls-no-revocation-list) §10; playbook in
+[docs/SETUP.md](docs/SETUP.md#if-something-leaks)). A session's
+part-write capability is minted only for a caller with
 `uploads:create` (or system work): a read-only status check returns
 `upload_url: null`, because the capability *is* a write credential.
 
-Browser credential, decided: the pages keep the pasted token in
-`localStorage`. Cookie sessions would need a login service, CSRF
-handling, and a second credential type for the API and MCP, which
-are bearer-only anyway; the sandbox CSP above is what stops stored
-content reaching that storage. Operators who want another gate can
-put Cloudflare Access in front of `/dashboard`
+The pages keep the pasted token in `localStorage` — decided against
+cookie sessions ([DESIGN.md](./DESIGN.md#13-alternatives-and-trade-offs) §13); the §9 sandbox CSP stops
+stored content reaching it. Optional extra gate: Cloudflare Access
+in front of `/dashboard`
 ([docs/SETUP.md](docs/SETUP.md#optional-cloudflare-access)).
 
 ## 13. Credential encryption and key management
@@ -677,35 +639,24 @@ Telemetry archives use a domain-separated subkey (§17).
 
 ### 13.1 What does not exist
 
-Key version is hardcoded `"1"`. There is no master-key rotation or
+Key version is hardcoded `"1"`: no master-key rotation or
 re-encryption tool, and no signing-secret rotation beyond "change
-it and break outstanding links". Evaluated and left manual: versioned
-rotation means a keyring, dual-read, and a re-encryption pass over
-credentials and archives, for a key that only changes if it leaks —
-and if it leaks, the bot tokens it protects must be revoked at
-BotFather anyway, which is the same hand-work. Losing the master key
-loses every stored bot token and telemetry archive; recovery is
-re-entering bot tokens by hand. Back the key up offline; D1
-backup/restore is documented in
-[docs/SETUP.md](docs/SETUP.md#backups) but not rehearsed here (§18.4).
+it and break outstanding links" (why manual: [DESIGN.md](./DESIGN.md#13-alternatives-and-trade-offs)
+§13). Losing the master key loses every stored bot token and
+telemetry archive; recovery is re-entering bot tokens by hand. Back
+the key up offline; D1 backup/restore is documented in
+[docs/SETUP.md](docs/SETUP.md#backups), not rehearsed (§18.4).
 
-File chunks are **not encrypted**. Optional authenticated chunk
-encryption was evaluated and not built: per-chunk keys break global
-dedup (identical plaintext must map to one stored chunk, or dedup
-goes), Range reads must fetch and decrypt whole chunks to serve any
-slice (true today, but authentication makes partial reads all-or-
-nothing), and the key would live in the same Worker that serves the
-files — it protects against a channel reader, not against this
-instance. What does protect chunks today: a private channel
-(public ones are refused on create and on chat change), opaque
-random document names that reveal neither filename nor part
-grouping, and bots as the only channel admins. Anyone who can read
-the channel, or who holds a bot token, can read chunk bytes — that
-is the trust boundary. Every bot in the pool can read every owner's
-chunks (forward-retrieval depends on it), and dedup is global, so
-owners are isolated by this API, not by Telegram. Owner-scoped
-dedup and per-owner channels are the price of hostile multi-tenancy,
-which is not the target.
+File chunks are **not encrypted**, and optional chunk encryption
+was evaluated and not built ([DESIGN.md](./DESIGN.md#13-alternatives-and-trade-offs) §13). Protection
+today: a private channel (public ones refused on create and chat
+change, §4.2), opaque random document names revealing neither
+filename nor part grouping, and bots as the only channel admins.
+Anyone who can read the channel, or holds a bot token, can read
+chunk bytes. Every bot can read every owner's chunks
+(forward-retrieval depends on it) and dedup is global, so owners
+are isolated by this API, not by Telegram
+([SECURITY.md](./SECURITY.md#trust-boundaries)).
 
 ## 14. Telegram client and retry policy
 
@@ -722,9 +673,9 @@ retried in the client; services retry transient failures up to
 the client.
 
 `MAX_CONCURRENT_TELEGRAM_OPERATIONS` sizes a semaphore inside one
-client instance. Clients are built per operation, so in practice
-it bounds almost nothing — it is not per-bot or global concurrency
-control. `deleteMessage` treats "already gone" as success.
+client instance; clients are built per operation, so it is not
+per-bot or global concurrency control ([DESIGN.md](./DESIGN.md#5-bounded-concurrency-and-buffering--client-scheduled-no-global-backpressure) §5).
+`deleteMessage` treats "already gone" as success.
 
 ## 15. MCP contract
 
@@ -764,8 +715,7 @@ tools are filtered by scope, files by owner.
 instruction; terminal sessions get null URLs and `file_id` when
 completed. `get_download_url` mints the same signed link as REST.
 Bot tokens are accepted only by the pool tools and never returned.
-Verified with the official MCP client in tests; a second real
-client and mid-call disconnect behavior are unverified (§18.4).
+Verification limits: §18.4.
 
 ## 16. Configuration contract
 
@@ -795,11 +745,11 @@ failure stops the later steps that run.
 
 ## 17. Telemetry and operations
 
-Local only, no phone-home. One event shape (UTC day, request ID,
-sequence, category, name, outcome, duration, status/error code,
-actor/channel/resource IDs, bytes, small `detail`), buffered per
-request/cron run and flushed best-effort — telemetry failure never
-fails the operation, and events can be lost.
+Local only, no phone-home ([DESIGN.md](./DESIGN.md#11-hotcold-telemetry-tiering-d1-days-encrypted-telegram-archives) §11). One event shape
+(UTC day, request ID, sequence, category, name, outcome, duration,
+status/error code, actor/channel/resource IDs, bytes, small
+`detail`), buffered per request/cron run, flushed best-effort —
+telemetry failure never fails the operation; events can be lost.
 
 ### 17.1 Event capture
 
@@ -849,18 +799,15 @@ a domain-separated master subkey. Cron has no actor, so the file is
 system-owned (NULL): absent from every normal listing, visible in
 the admin listing under the `system` filter, and reachable or
 deletable directly only by root, like every telemetry route.
-Aggregate stats still count archive files. Reading an old day
-buffers and decrypts the whole day in the Worker — the one
-whole-file buffer in the codebase — with no decrypted cache.
-Losing the master key, the archive file, or every usable bot loses
-that day.
+Aggregate stats still count archive files. Reading an old day buffers and decrypts the whole day in the
+Worker — the one whole-file buffer in the codebase — with no
+decrypted cache.
 
 ### 17.3 Still missing
 
 No alerting, metrics export, health polling, or tested
-backup/restore; the runbook is the incident playbook and backup
-steps in docs/SETUP.md. `/healthz` proves the Worker and config
-load; it does not touch D1 or Telegram.
+backup/restore (§18.4); the runbook is docs/SETUP.md. `/healthz`
+proves Worker and config load; it does not touch D1 or Telegram.
 
 ## 18. Testing and release gates
 
@@ -871,58 +818,52 @@ is a deterministic mock.
 
 ### 18.1–18.3 What the suite covers
 
-Unit and integration together, by file in `test/`: chunk math,
-range/ETag/`If-Range`, striping and re-placement, signing and
-AES-GCM, tokens and presets, CORS, router and pages, upload races
-(complete/cancel/expire, concurrent parts), dedup reuse/retirement
-races, download failover and abort, cleanup leases, ownership
-(isolation, root, system rows, 0006 backfill), admin
-files/metadata, telemetry and archives, MCP tools/scopes with the
-official client, and a mock-Telegram end-to-end flow. Security
-(`security-*.test.ts`): the file-header matrix (sandbox only for
-scriptable types, never on media/PDF; 200/206/HEAD, signed and
-content routes), a negative scope matrix over every REST route and
-MCP tool, 11-of-12-is-not-root, capability misuse, credential
-floors, session/chunk/cron budgets, stranded-job requeue, retained
-shared chunks, public-channel refusal, telemetry bounds. Setup
-(`setup-*.test.mjs`): the wizard against mocked Wrangler, Telegram,
-and Cloudflare APIs — credentials, marker discovery, config
-merge/preservation, resume, smoke transfer. Mocked is the word: it
-has not run against a fresh Cloudflare account.
+By file in `test/`: chunk math, range/ETag/`If-Range`, striping
+and re-placement, signing and AES-GCM, tokens/presets, CORS,
+router/pages, upload races (complete/cancel/expire, concurrent
+parts), dedup reuse/retirement races, download failover and abort,
+cleanup leases, ownership (isolation, root, system rows, 0006
+backfill), admin files/metadata, telemetry/archives, MCP
+tools/scopes with the official client, a mock-Telegram end-to-end
+flow. Security (`security-*.test.ts`): file-header matrix (sandbox
+only for scriptable types; 200/206/HEAD, both routes), negative
+scope matrix over every REST route and MCP tool, 11-of-12-is-not-root,
+capability misuse, credential floors, session/chunk/cron budgets,
+stranded-job requeue, retained shared chunks, public-channel
+refusal, telemetry bounds. Setup (`setup-*.test.mjs`): wizard
+against mocked Wrangler/Telegram/Cloudflare — credentials, marker
+discovery, config merge/preservation, resume, smoke transfer; not a
+fresh Cloudflare account.
 
-What it does not cover: real Telegram or Cloudflare behavior. Live
-verification so far is the operator's own deployment, by hand —
-striped upload, verified download, Range, cleanup, telemetry
-archival. There is no automated live end-to-end suite, no load
-test, and mock behavior (permissions, rate limits, `file_id`
-rules) is assumed, not proven.
+Not covered: real Telegram or Cloudflare behavior. Live verification
+is the operator's own deployment, by hand — striped upload, verified
+download, Range, cleanup, telemetry archival. No automated live
+suite, no load test; mock permissions, rate limits, and `file_id`
+rules are assumed, not proven.
 
 ### 18.4 Production release gates
 
 Not production-ready until, at minimum:
 
 - Load-tested on the target Cloudflare plan (request size, memory,
-  CPU, subrequests, concurrency) with realistic file sizes and bot
-  counts.
-- Telegram limits and permission behavior verified against the
-  real Bot API, including rate limiting and cleanup without delete
-  permission.
+  CPU, subrequests, concurrency; realistic sizes and bot counts).
+- Telegram limits/permissions verified live, including rate
+  limiting and cleanup without delete permission.
 - MCP verified with a second real client and mid-call disconnects.
-- Backup/restore for D1 and the master key documented and actually
-  rehearsed.
+- D1 + master-key backup/restore actually rehearsed.
 - Monitoring, alerting, and runbooks exist.
-- The setup wizard run end to end on a fresh Cloudflare account
-  (today: mock-tested only), and Cloudflare free-tier compatibility
-  checked on a real free plan rather than assumed.
+- Wizard run end to end on a fresh Cloudflare account (today
+  mock-tested only); free-tier compatibility checked on a real free
+  plan.
 - Ownership (§12) exercised live with more than one real owner, or
   the instance stays explicitly single-operator.
 
 Accepted as-is, not gates: ambiguous-send orphans (§10.3),
-client-scheduled per-bot concurrency with no Durable Object (§5.1,
+client-scheduled per-bot concurrency, no Durable Object (§5.1,
 §9.3), manual key rotation and unencrypted chunks (§13.1),
-`localStorage` bearer tokens instead of cookie sessions (§12.3),
-global dedup and a shared bot trust boundary (§13.1) — revisit if
-the instance stops being single-operator.
+`localStorage` bearer tokens (§12.3), global dedup and a shared bot
+trust boundary (§13.1) — revisit if the instance stops being
+single-operator.
 
 ## 19. References
 

@@ -79,14 +79,11 @@ is admin. Scopes say *what*; the token's owner says *whose files*.
 | `stats:read` | Instance-wide aggregate counts | ✓ | — | — | — |
 | **All 12 together** | Tokens, telemetry, admin files/metadata, dashboard, root access to every file by ID | ✓ | — | — | — |
 
-Three things the table cannot show. First, bot-pool and stats scopes
-are instance-wide, not per-owner — a custom token with
-`channels:write` manages everyone's bots. Second, 11 of 12 scopes
-is not admin: token management, telemetry, and the all-owners view
-need the full set. Third, a signed link is outside the matrix
-entirely — minting one is scope- and ownership-checked, using one
-is not, until it expires. Contracts:
-[TECHNICAL.md](./TECHNICAL.md) §11–§12.
+Not in the table: bot-pool and stats scopes are instance-wide (a
+custom `channels:write` token manages everyone's bots); 11 of 12 is
+not admin; a signed link is outside the matrix — minting checked,
+using not, until expiry. Contracts: [TECHNICAL.md](./TECHNICAL.md)
+§11–§12.
 
 ## Trust boundaries
 
@@ -116,29 +113,21 @@ Read these before storing anything that matters.
 
 ## What is hardened
 
-- Stored files are served with `nosniff` and `no-referrer`, and
-  scriptable types (HTML, XML, SVG, XHTML) additionally in a
-  sandboxed opaque origin, so an uploaded page cannot run on your
-  storage origin or reach its token storage. Media and PDF keep
-  normal playback and Range streaming.
-- Read scopes do not mint write credentials: an upload status check
-  without `uploads:create` returns no part-write link, and
-  `files:read` alone never returns bytes.
-- Telemetry is admin-only and its queries and stored fields are
-  bounded; health checks, CORS preflights, and unauthenticated 404s
-  write no rows.
-- Chosen token values have a length floor (12 characters, 16 for a
-  full admin token) and common passwords are refused; the signing
-  secret has a floor too.
-- Bounded budgets: live upload sessions per owner, chunks per file,
-  request bodies, part sizes, and cron cleanup work, with cleanup
-  jobs that requeue rather than strand work.
-- Chunks get opaque random document names in Telegram — no filename,
-  no part grouping.
-- Chunk bytes are SHA-256 verified before a download emits them.
-- Token management requires the full scope set, so a limited token
-  cannot escalate itself; the last admin and your current token
-  cannot be revoked out from under you.
+Contracts in [TECHNICAL.md](./TECHNICAL.md); the short list:
+
+- `nosniff`/`no-referrer` on file responses; scriptable types
+  (HTML/XML/SVG/XHTML) sandboxed in an opaque origin, media and PDF
+  left playable ([§9](./TECHNICAL.md#9-downloads-and-range)).
+- Read scopes never mint write credentials or return bytes ([§12.3](./TECHNICAL.md#123-signed-transfer-capabilities)).
+- Telemetry admin-only, fields and queries bounded; scanner noise
+  writes no rows ([§17](./TECHNICAL.md#17-telemetry-and-operations)).
+- Floors on chosen token values and the signing secret (§12.1, §16);
+  budgets on sessions, chunks, bodies, parts, and cron ([§9.3](./TECHNICAL.md#93-memory-and-concurrency)), with
+  cleanup that requeues rather than strands (§10.2).
+- Opaque random chunk names; SHA-256 verified before emitting
+  (§6.3, §13.1).
+- Token management needs all 12 scopes; the last admin and your
+  current token cannot be revoked ([§12.1](./TECHNICAL.md#121-api-tokens)).
 
 ## Limitations, plainly
 
