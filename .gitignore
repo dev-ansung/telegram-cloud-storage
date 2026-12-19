@@ -9,3 +9,5 @@ coverage/
 # Local-only deploy config (real D1 database_id) — never commit or push.
 wrangler.deploy.jsonc
 scripts/deploy.py
+# Setup wizard: generated Wrangler config (real account/database IDs) + resume state.
+.setup/

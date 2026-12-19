@@ -1,7 +1,7 @@
 {
   "name": "telegram-cloud-storage",
   "version": "0.1.0",
-  "description": "Telegram-backed file storage on Cloudflare Workers + D1 (core storage, dashboard, telemetry, and MCP implemented; not production-ready until the TECHNICAL.md \u00a718.4 gates are met)",
+  "description": "Telegram-backed file storage on Cloudflare Workers + D1 (core storage, dashboard, telemetry, and MCP implemented; not production-ready until the TECHNICAL.md §18.4 gates are met)",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -15,7 +15,8 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "build:web": "npm --prefix web run build:admin && npm --prefix web run build:root",
-    "check:web": "node scripts/check-web-fresh.mjs"
+    "check:web": "node scripts/check-web-fresh.mjs",
+    "setup": "node scripts/setup.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "1.9.4",

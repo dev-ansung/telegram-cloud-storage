@@ -1,7 +1,8 @@
 # Technical reference — Telegram Cloud Storage
 
-How the code in this repo actually works today. Setup and the short
-version are in [README.md](./README.md). Anything not built is
+How the code in this repo actually works today. The short version
+is in [README.md](./README.md); manual setup, custom domains, and
+recovery are in [docs/SETUP.md](docs/SETUP.md). Anything not built is
 labelled as a limitation, not described as a requirement. Section
 numbers are stable because source comments cite them.
 
@@ -552,8 +553,9 @@ the hash row remains). You cannot revoke your own token (409
 Creating a token takes `owner_id` (existing owner) or `owner_name`
 (creates one, reusing a case-insensitive match); neither means the
 caller's own owner, and both together must agree. `GET /api/tokens`
-also returns the owner list. The bootstrap insert in the README
-needs no `owner_id` — the column defaults to `owner_default`.
+also returns the owner list. The bootstrap insert in
+[docs/SETUP.md](docs/SETUP.md#3-first-api-token) needs no
+`owner_id` — the column defaults to `owner_default`.
 
 `files:read` alone sees metadata, never bytes: content and signed
 links both need `files:download` (§11.1). Every preset that

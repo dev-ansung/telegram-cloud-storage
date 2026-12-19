@@ -1,0 +1,198 @@
+# Setup guide
+
+Most people should start with the setup wizard in the
+[README Quick Start](../README.md#quick-start). This guide covers the
+generated wizard config, manual installation, custom domains, and
+troubleshooting and recovery.
+
+## If you used the setup wizard
+
+The wizard sets up one bot and deploys the Worker to `workers.dev`. Add more bots later in
+the dashboard (**Settings**) — every bot must be an administrator of
+the same private channel — and see [Custom domains](#custom-domains)
+to move off `workers.dev`.
+
+It writes a generated config to `.setup/wrangler.json`. Keep `.setup/`
+local: do not commit it, and do not delete it between deploys.
+**Subsequent Wrangler commands for a wizard install must pass that
+config**, for example:
+
+```bash
+npx wrangler deploy --config .setup/wrangler.json
+npx wrangler d1 migrations apply telegram-cloud-storage --remote --config .setup/wrangler.json
+```
+
+Without `--config`, Wrangler reads the tracked `wrangler.jsonc`
+template instead, which still has placeholder values. That includes
+`npm run deploy`, so do not use it for a wizard install. The manual
+commands below are the opposite case: they assume you edited
+`wrangler.jsonc` yourself, so they take no `--config`.
+
+If setup was interrupted, rerun `npm run setup` to resume rather than
+deleting the resources it already created.
+
+## Manual setup
+
+You need a Telegram account, a Cloudflare account, and **Node.js
+24** (what CI uses; the tests need `node:sqlite`). Values below are
+examples.
+
+### 1. Bots and channel (Telegram)
+
+1. Create one or more bots with [@BotFather](https://t.me/BotFather)
+   (`/newbot`) and save each token. More bots = more parallel parts.
+2. Create **one private channel** and add every bot as an
+   administrator with post and delete permission — delete is what
+   lets physical cleanup remove messages.
+3. Note the channel's numeric `chat_id` (like `-1001234567890`),
+   e.g. by forwarding a channel message to a chat-ID helper bot
+   you trust.
+
+All bots must admin the *same* channel — that is what lets a
+sibling retrieve a dead bot's chunks.
+
+### 2. Database, deploy, secrets (Cloudflare)
+
+```bash
+git clone https://github.com/dev-ansung/telegram-cloud-storage
+cd telegram-cloud-storage
+npm ci
+npx wrangler login
+npx wrangler d1 create telegram-cloud-storage   # note the database_id
+```
+
+Edit `wrangler.jsonc` (a template): replace `YOUR_DATABASE_ID`,
+and either replace `storage.example.com` with a hostname **in a
+Cloudflare zone on your account** (`custom_domain` requires it) or
+delete the `routes` block to use `*.workers.dev`.
+
+```bash
+npx wrangler d1 migrations apply telegram-cloud-storage --remote
+npm run deploy
+```
+
+Now the two secrets. Generate, **back up**, then store them —
+losing `MASTER_ENCRYPTION_KEY` makes stored bot tokens (and
+telemetry archives) unrecoverable:
+
+```bash
+MASTER_ENCRYPTION_KEY=$(openssl rand -base64 32)   # exactly 32 bytes, base64
+SIGNING_SECRET=$(openssl rand -base64 48)
+echo "$MASTER_ENCRYPTION_KEY"; echo "$SIGNING_SECRET"   # save both offline now
+printf %s "$MASTER_ENCRYPTION_KEY" | npx wrangler secret put MASTER_ENCRYPTION_KEY
+printf %s "$SIGNING_SECRET" | npx wrangler secret put SIGNING_SECRET
+```
+
+Config is validated before routing: `/healthz` returns 500 until
+valid secrets are set. After that,
+`GET https://storage.example.com/healthz` returns `{"ok":true}`.
+
+### 3. First API token
+
+The first token is created directly in D1 as a SHA-256 hash. This one has all 12 scopes (admin — treat it
+like a password):
+
+```bash
+export TOKEN="tcs_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+echo "$TOKEN"   # save it; only the hash is stored
+HASH=$(node -e 'console.log(require("crypto").createHash("sha256").update(process.env.TOKEN).digest("hex"))')
+npx wrangler d1 execute telegram-cloud-storage --remote --command \
+"INSERT INTO api_tokens (id, name, token_hash, scopes_json, created_at) VALUES ('tok_admin', 'admin', '$HASH', '[\"uploads:create\",\"uploads:read\",\"uploads:complete\",\"uploads:cancel\",\"files:read\",\"files:download\",\"files:delete\",\"channels:read\",\"channels:write\",\"channels:delete\",\"credentials:write\",\"stats:read\"]', strftime('%Y-%m-%dT%H:%M:%SZ','now'));"
+```
+
+`owner_id` defaults to the seeded
+`Default` owner (`owner_default`). After this, manage tokens in the
+dashboard (**Settings → Tokens**): one per client or device, each
+assigned to an owner (existing, or a new name), from a preset
+(Admin, Files, Upload & download, Read only) or explicit scopes,
+optionally with your own memorable value.
+
+### 4. Register bots, upload a file
+
+Open `https://storage.example.com/dashboard`, paste the admin
+token, and in **Settings** use **Add bot** per bot (bot token +
+channel `chat_id`; name defaults to the bot's username). The
+Worker checks the token and channel access with `getMe`/`getChat`
+before saving. Post/delete permission is exercised on first use,
+so set both when adding the bot to the channel.
+
+Then open `https://storage.example.com/` and drop a file.
+
+## Custom domains
+
+The wizard deploys to `workers.dev` only. A custom domain needs a
+hostname **in a Cloudflare zone on your account** (`custom_domain`
+requires it).
+
+Manual installs set this up front in step 2 above, by replacing
+`storage.example.com` in `wrangler.jsonc`. For a wizard install, add
+a `routes` block to `.setup/wrangler.json`:
+
+```json
+"routes": [
+  {
+    "pattern": "storage.example.com",
+    "custom_domain": true
+  }
+]
+```
+
+Then redeploy with the generated config and check the new origin:
+
+```bash
+npx wrangler deploy --config .setup/wrangler.json
+curl https://storage.example.com/healthz   # {"ok":true}
+```
+
+Your pasted token lives in that origin's localStorage, so paste it
+again on the new hostname. Point API and MCP clients at the new
+origin too.
+
+## Troubleshooting and recovery
+
+- **Setup was interrupted.** Rerun `npm run setup` to resume. Keep
+  `.setup/` and the credentials you backed up; do not start by
+  deleting the Worker, database, bot, or channel it already made.
+- **The marker post is not found.** The bot must be an administrator
+  of the private channel, with post and delete permission, and the
+  exact marker must go up as a new channel post after the wizard
+  asks for it. Use a dedicated bot for this instance rather than one
+  another application is already polling.
+- **No `workers.dev` subdomain.** Set one up for the account in the
+  Cloudflare dashboard, then rerun `npm run setup`. The wizard cannot
+  guess your deployed URL without it.
+- **`/healthz` returns 500.** Config is validated before routing, so
+  missing or invalid secrets 500 every route. Check that both secrets
+  are set and that `MASTER_ENCRYPTION_KEY` is base64 for exactly 32
+  bytes. If the instance has already stored bot tokens, restore the
+  backed-up master key instead of generating a new one (below).
+  `/healthz` returning `{"ok":true}` proves the Worker and config
+  load; a real upload and download prove storage works.
+- **A bot cannot post, or cleanup never removes messages.** Every
+  bot must administer the *same* private channel, with both post and
+  delete permission. Delete is what lets physical cleanup remove
+  messages; a sibling bot in the same channel is what lets downloads
+  recover through healthy bots when one bot dies.
+- **Lost admin token.** If you still control the Cloudflare account,
+  mint a new one directly in D1 as in
+  [step 3](#3-first-api-token), with two changes: give it a new
+  unique `id` (for example `tok_admin_recovery`) instead of
+  `tok_admin`, which already exists, and — for a wizard install —
+  add `--config .setup/wrangler.json` to the
+  `wrangler d1 execute` command. Then revoke the lost token in the
+  dashboard (**Settings → Tokens**). Nobody else can do this for
+  you: there is no account recovery service behind a self-hosted
+  instance.
+- **Lost master key.** Losing `MASTER_ENCRYPTION_KEY` loses every
+  stored bot token and telemetry archive; recovery is re-entering
+  bot tokens by hand. There is no key rotation or
+  re-encryption tool ([TECHNICAL.md](../TECHNICAL.md) §13.1). Back
+  the key up offline.
+- **Changing `SIGNING_SECRET`** invalidates every outstanding signed
+  upload and download link. Tokens and stored files are unaffected.
+- **Data loss.** Each chunk is one Telegram message, with no
+  replication, and D1 holds the only chunk maps. If every bot dies,
+  the channel is deleted, or D1 is lost, the data is gone. Keep
+  independent backups of irreplaceable data, and arrange your own
+  D1 backup — tested backup/restore is outside the current release
+  ([TECHNICAL.md](../TECHNICAL.md) §18.4).
