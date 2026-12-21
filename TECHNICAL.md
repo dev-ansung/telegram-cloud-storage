@@ -650,8 +650,9 @@ complete → download → share → preflight. The published curl
 quickstart is executed, not paraphrased: CI extracts the bash block
 from the rendered `/llms.txt` and runs it with real bash/curl/jq
 against the router over mocks — twice (a constant idempotency key
-would fail the second run), plus spent-key and bad-token runs that
-must exit nonzero leaving no download behind. Limits, stated plainly:
+would fail the second run), interrupted mid-parts and resumed with
+the same key (the server must see exactly the missing PUTs), plus
+spent-key and bad-token runs that must exit nonzero. Limits, stated plainly:
 scope probes use dummy IDs, so a scope checked only after a row is
 found needs a hand probe (alias revoke has one); schema checks cover
 representative responses, not every route; descriptions are prose

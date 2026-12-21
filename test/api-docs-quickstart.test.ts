@@ -6,7 +6,8 @@
 // api-docs-flow.test.ts re-implements the flow and can stay green while
 // the printed script rots; this one cannot. It runs the script twice
 // (a constant Idempotency-Key would replay the finished first upload
-// and fail), replays a spent key, and runs it with a bad token.
+// and fail), interrupts one upload mid-parts and resumes it with the
+// same key, replays a spent key, and runs it with a bad token.
 
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -91,6 +92,11 @@ interface Fixture {
   token: string;
   dir: string;
   data: Buffer;
+  /** Every part PUT the server saw, in order, blocked ones included. */
+  puts: number[];
+  /** When set, that part's PUT gets a 503 before the router: the
+   *  interruption. Clear it to let the resume through. */
+  interrupt: { part: number | null };
   close: () => Promise<void>;
 }
 
@@ -109,8 +115,20 @@ async function setup(): Promise<Fixture> {
     new Date().toISOString(),
   );
 
+  const puts: number[] = [];
+  const interrupt: { part: number | null } = { part: null };
   const server: Server = createServer(async (req, res) => {
     try {
+      const part = /^\/transfer\/uploads\/[^/]+\/(\d+)(?:\?|$)/.exec(req.url ?? "");
+      if (req.method === "PUT" && part) {
+        puts.push(Number(part[1]));
+        if (interrupt.part === Number(part[1])) {
+          req.resume();
+          res.writeHead(503, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "interrupted_by_test" }));
+          return;
+        }
+      }
       const waits: Promise<unknown>[] = [];
       const response = await handleRequest(await toFetchRequest(req), h.env, {
         telegramFactory: (t, _max, opts) =>
@@ -139,6 +157,7 @@ async function setup(): Promise<Fixture> {
   const script = block?.[1] as string;
   expect(script).not.toContain("vacation-1");
   expect(script).toContain("--fail-with-body");
+  expect(script).not.toContain('"video/mp4"');
 
   const dir = await mkdtemp(join(tmpdir(), "tcs-quickstart-"));
   const data = Buffer.from(Array.from({ length: 40 }, (_, i) => (i * 37) % 256));
@@ -149,6 +168,8 @@ async function setup(): Promise<Fixture> {
     token,
     dir,
     data,
+    puts,
+    interrupt,
     close: async () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -157,14 +178,19 @@ async function setup(): Promise<Fixture> {
   };
 }
 
-/** Inherited BASE/TOKEN/FILE/IDEMPOTENCY_KEY must never leak in. */
+/** Inherited script overrides must never leak in. */
 function scriptEnv(f: Fixture, overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env = { ...process.env };
-  for (const key of ["BASE", "TOKEN", "FILE", "IDEMPOTENCY_KEY"]) delete env[key];
+  for (const key of ["BASE", "TOKEN", "FILE", "IDEMPOTENCY_KEY", "MIME_TYPE"]) delete env[key];
   return { ...env, BASE: f.base, TOKEN: f.token, FILE: "./vacation.mp4", ...overrides };
 }
 
 const keyOf = (run: Run) => /Idempotency-Key: (\S+)/.exec(run.stdout)?.[1];
+const downloadsOf = (run: Run) => {
+  const dir = /Verified downloads: (.+)/.exec(run.stdout)?.[1]?.trim();
+  expect(dir, run.stdout).toBeTruthy();
+  return dir as string;
+};
 
 describe("the published curl quickstart, executed (§11.4)", () => {
   it.skipIf(SKIP)(
@@ -173,12 +199,17 @@ describe("the published curl quickstart, executed (§11.4)", () => {
       expect(MISSING, "quickstart tools").toEqual([]);
       const f = await setup();
       try {
+        // Local files the old script would have overwritten.
+        await writeFile(join(f.dir, "copy-of-vacation.mp4"), "keep me");
+        await writeFile(join(f.dir, "first-megabyte.bin"), "keep me too");
         const first = await runScript(f.dir, scriptEnv(f));
         expect(first.code, first.stderr || first.stdout).toBe(0);
-        expect(await readFile(join(f.dir, "vacation.copy.mp4"))).toEqual(f.data);
+        expect(await readFile(join(downloadsOf(first), "copy-of-vacation.mp4"))).toEqual(f.data);
         // 40 bytes against bytes=0-1048575: the end is clamped, not
         // 416, so the range example is safe on small files too.
-        expect(await readFile(join(f.dir, "first-megabyte.bin"))).toEqual(f.data);
+        expect(await readFile(join(downloadsOf(first), "first-megabyte.bin"))).toEqual(f.data);
+        expect(await readFile(join(f.dir, "copy-of-vacation.mp4"), "utf8")).toBe("keep me");
+        expect(await readFile(join(f.dir, "first-megabyte.bin"), "utf8")).toBe("keep me too");
 
         // Same script, same file, again. A fresh key per logical
         // upload is the only reason this is a new upload and not a
@@ -187,7 +218,8 @@ describe("the published curl quickstart, executed (§11.4)", () => {
         expect(second.code, second.stderr || second.stdout).toBe(0);
         expect(keyOf(first)).toBeTruthy();
         expect(keyOf(second)).not.toBe(keyOf(first));
-        expect(await readFile(join(f.dir, "vacation.copy.mp4"))).toEqual(f.data);
+        expect(await readFile(join(downloadsOf(second), "copy-of-vacation.mp4"))).toEqual(f.data);
+        expect(downloadsOf(second)).not.toBe(downloadsOf(first));
 
         // The spent key, reused on purpose: fail loud at the null
         // upload_url instead of curling the string "null".
@@ -213,8 +245,38 @@ describe("the published curl quickstart, executed (§11.4)", () => {
         const run = await runScript(f.dir, scriptEnv(f, { TOKEN: "tcs_not_a_real_token" }));
         expect(run.code).not.toBe(0);
         expect(run.stderr).toMatch(/curl: \(22\)/);
-        await expect(readFile(join(f.dir, "vacation.copy.mp4"))).rejects.toThrow();
-        await expect(readFile(join(f.dir, "vacation.copy.mp4.part"))).rejects.toThrow();
+        expect(run.stdout).not.toContain("Verified downloads:");
+      } finally {
+        await f.close();
+      }
+    },
+    60_000,
+  );
+
+  it.skipIf(SKIP)(
+    "resumes an interrupted upload with the same key, sending only missing parts",
+    async () => {
+      expect(MISSING, "quickstart tools").toEqual([]);
+      const f = await setup();
+      try {
+        // Part 0 lands, part 1 is cut off: the script must fail loud,
+        // not complete a session that is missing bytes.
+        f.interrupt.part = 1;
+        const cut = await runScript(f.dir, scriptEnv(f));
+        expect(cut.code).not.toBe(0);
+        expect(cut.stdout).not.toContain("Verified downloads:");
+        expect(f.puts).toEqual([0, 1]);
+        const key = keyOf(cut);
+        expect(key).toBeTruthy();
+
+        // Same key, network back. Status is checked before any PUT,
+        // so part 0 is never retransmitted: exactly the missing list.
+        f.interrupt.part = null;
+        const before = f.puts.length;
+        const resumed = await runScript(f.dir, scriptEnv(f, { IDEMPOTENCY_KEY: key as string }));
+        expect(resumed.code, resumed.stderr || resumed.stdout).toBe(0);
+        expect(f.puts.slice(before)).toEqual([1, 2]);
+        expect(await readFile(join(downloadsOf(resumed), "copy-of-vacation.mp4"))).toEqual(f.data);
       } finally {
         await f.close();
       }
