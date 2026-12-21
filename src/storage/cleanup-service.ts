@@ -26,7 +26,13 @@ import {
 } from "../db/repositories";
 import { type HttpError, notFound } from "../http/errors";
 import { ensureInvocationBudget } from "../invocation-budget";
-import { type RunBudget, canStartItem, processJobItems, retryDelayMs } from "./cleanup-run";
+import {
+  type JobRunOutcome,
+  type RunBudget,
+  canStartItem,
+  processJobItems,
+  scheduleFinalizedJob,
+} from "./cleanup-run";
 
 export interface CleanupPartRef {
   storage_channel_id: string;
@@ -148,19 +154,29 @@ function deriveJobStatus(items: CleanupJobItemRow[]): CleanupJobRow["status"] {
 async function finalizeJob(
   ctx: AppContext,
   job: CleanupJobRow,
-  lastError: string | null,
+  run: JobRunOutcome,
   nowStr: string,
 ): Promise<void> {
   const refreshed = await listCleanupJobItems(ctx.db, job.id);
   const jobStatus = deriveJobStatus(refreshed);
+  const { attempts, availableAt } = scheduleFinalizedJob(
+    job,
+    refreshed,
+    jobStatus,
+    run,
+    nowStr,
+    ctx.now().getTime(),
+  );
   await updateCleanupJob(ctx.db, job.id, {
     status: jobStatus,
-    attempts: job.attempts + 1,
-    available_at:
-      jobStatus === "retry_wait"
-        ? new Date(ctx.now().getTime() + retryDelayMs(job.attempts + 1)).toISOString()
-        : nowStr,
-    last_error_code: lastError,
+    attempts,
+    available_at: availableAt,
+    // A budget/waiting reschedule records no new error and keeps
+    // the previous one; terminal outcomes report this run's.
+    last_error_code:
+      jobStatus === "retry_wait" && !run.hadFailure
+        ? (run.lastError ?? job.last_error_code)
+        : run.lastError,
     updated_at: nowIso(ctx),
   });
   // Terminal job outcomes release what they were cleaning up (§10.1):
@@ -221,7 +237,7 @@ export async function processDueCleanupJobs(
     itemsDeleted += result.itemsDeleted;
     itemsRetained += result.itemsRetained;
     itemsFailed += result.itemsFailed;
-    await finalizeJob(ctx, job, result.lastError, nowStr);
+    await finalizeJob(ctx, job, result, nowStr);
   }
   return { jobsProcessed, itemsDeleted, itemsRetained, itemsFailed };
 }

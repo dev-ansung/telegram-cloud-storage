@@ -8,18 +8,30 @@
 import { TelegramError } from "../telegram/client";
 
 export interface ErrorEnvelope {
-  error: { code: string; message: string; request_id: string };
+  error: {
+    code: string;
+    message: string;
+    request_id: string;
+    /** Present only when Telegram named a retry_after: the same
+     *  wait the Retry-After header carries, for body parsers. */
+    retry_after_seconds?: number;
+  };
 }
 
 export class HttpError extends Error {
   readonly status: number;
   readonly code: string;
+  /** Telegram's retry_after, when the failure that produced this
+   *  error named one (a rate-limited part PUT remapped to 502):
+   *  errorResponseFor preserves it as header + body field. */
+  readonly retryAfterSeconds: number | undefined;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, retryAfterSeconds?: number) {
     super(message);
     this.name = "HttpError";
     this.status = status;
     this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -37,8 +49,10 @@ export const unprocessable = (message: string, code = "unprocessable") =>
 export const tooLarge = (message: string) => new HttpError(413, "too_large", message);
 export const rateLimited = (message = "Rate limited") =>
   new HttpError(429, "rate_limited", message);
-export const upstreamError = (message = "Upstream Telegram service failure") =>
-  new HttpError(502, "upstream_error", message);
+export const upstreamError = (
+  message = "Upstream Telegram service failure",
+  retryAfterSeconds?: number,
+) => new HttpError(502, "upstream_error", message, retryAfterSeconds);
 export const unavailable = (message = "Temporary service failure") =>
   new HttpError(503, "unavailable", message);
 export const internalError = (message = "Unexpected internal error") =>
@@ -51,19 +65,33 @@ export function errorResponse(
   requestId: string,
   retryAfterSeconds?: number,
 ): Response {
-  const body: ErrorEnvelope = { error: { code, message, request_id: requestId } };
+  const wait =
+    retryAfterSeconds !== undefined && retryAfterSeconds > 0
+      ? Math.ceil(retryAfterSeconds)
+      : undefined;
+  const body: ErrorEnvelope = {
+    error: {
+      code,
+      message,
+      request_id: requestId,
+      ...(wait !== undefined ? { retry_after_seconds: wait } : {}),
+    },
+  };
   return Response.json(body, {
     status,
-    headers:
-      retryAfterSeconds !== undefined && retryAfterSeconds > 0
-        ? { "Retry-After": String(Math.ceil(retryAfterSeconds)) }
-        : undefined,
+    headers: wait !== undefined ? { "Retry-After": String(wait) } : undefined,
   });
 }
 
 export function errorResponseFor(error: unknown, requestId: string): Response {
   if (error instanceof HttpError) {
-    return errorResponse(error.status, error.code, error.message, requestId);
+    return errorResponse(
+      error.status,
+      error.code,
+      error.message,
+      requestId,
+      error.retryAfterSeconds,
+    );
   }
   if (error instanceof TelegramError) {
     // Fixed messages per kind: the upstream description is never used,

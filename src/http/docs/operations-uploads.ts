@@ -54,7 +54,8 @@ export const UPLOAD_OPERATIONS: Record<string, JsonObject> = {
       "upload. Without a key, repeats can create distinct files. Other " +
       "failures: 400 empty body or invalid name/type, 422 no_destination, " +
       "429 over 32 live sessions, 502 when Telegram fails, rate limiting " +
-      "included and with no Retry-After (with a key, the retry resumes the " +
+      "included — that 502 carries Retry-After + retry_after_seconds " +
+      "when Telegram named a wait (with a key, the retry resumes the " +
       "same session; see the part PUT for the retry_after waits).\n\n" +
       "The filename rides in the URL. The app log records only the " +
       "route template, but external access logs (a proxy, Cloudflare) may " +
@@ -209,8 +210,9 @@ export const UPLOAD_OPERATIONS: Record<string, JsonObject> = {
       "client retry remains, a retry_after of 60 seconds or less is slept in " +
       "full inside the request, so a PUT can block for minutes across " +
       "retries; over 60 seconds it surfaces at once, and once retries are " +
-      "exhausted it is 502 either way. That 502 carries no Retry-After — root can " +
-      "read retry_after_seconds at GET /api/telegram-errors. Retry the part " +
+      "exhausted it is 502 either way. That 502 preserves the wait: " +
+      "Retry-After header and retry_after_seconds in the error body, " +
+      "when Telegram named one. Retry the part " +
       "later; the session stays resumable. " +
       "A hard bot failure re-places unlanded chunks inside the request and " +
       "returns the new part_assignments.",

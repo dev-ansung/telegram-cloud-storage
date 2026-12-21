@@ -111,15 +111,26 @@ const RESPONSES: Record<string, JsonObject> = {
       "Retry-After": {
         description:
           "Seconds to wait, only when a Telegram rate limit maps to this 429 " +
-          "and Telegram named a retry_after. Budget 429s carry none; a part " +
-          "PUT's rate limit is a 502 and carries none either.",
+          "and Telegram named a retry_after (also retry_after_seconds in " +
+          "the body). Budget 429s carry none; a part PUT's rate limit is " +
+          "a 502 carrying the same header and body field.",
         schema: { type: "integer" },
       },
     },
   },
-  UpstreamError: errorResponse(
-    "Telegram failed the operation. Upload sessions stay resumable; retry the part.",
-  ),
+  UpstreamError: {
+    ...errorResponse(
+      "Telegram failed the operation. Upload sessions stay resumable; retry the part.",
+    ),
+    headers: {
+      "Retry-After": {
+        description:
+          "Seconds to wait, only when Telegram rate-limited the operation " +
+          "and named a retry_after (also retry_after_seconds in the body).",
+        schema: { type: "integer" },
+      },
+    },
+  },
   Unavailable: errorResponse("Temporary failure; retry."),
 };
 

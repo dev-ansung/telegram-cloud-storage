@@ -222,21 +222,25 @@ async function attemptUpload(
 }
 
 /**
- * Decide what a failed attempt means: "retry-same" for a transient
- * failure with retries left, a channel id to retry on after
- * re-placement, or a thrown upstream error (rate limiting, or no
- * healthy bot remains — the session stays resumable).
+ * Decide what a failed attempt means: retry the same bot, a channel
+ * id to retry on after re-placement, or a thrown upstream error.
  */
 async function channelAfterFailure(
   ctx: AppContext,
   session: UploadSessionRow,
   partNumber: number,
   channelId: string,
-  kind: string,
+  error: unknown,
   transientRetries: number,
 ): Promise<string> {
+  const kind = failureKind(error);
   if (kind === "rate_limited") {
-    throw upstreamError("Telegram upload failed (rate_limited); retry the part later");
+    // Keep Telegram's retry_after through the 502 remap: it reaches
+    // the client as Retry-After + retry_after_seconds, not a guess.
+    throw upstreamError(
+      "Telegram upload failed (rate_limited); retry the part later",
+      error instanceof TelegramError ? error.retryAfterSeconds : undefined,
+    );
   }
   if (kind === "transient" && transientRetries < ctx.config.maxPartRetries) {
     await sleep(Math.min(100 * 2 ** (transientRetries + 1), 1000));
@@ -281,7 +285,7 @@ export async function uploadPartWithFailover(
         session,
         partNumber,
         channelId,
-        failureKind(error),
+        error,
         transientRetries,
       );
       if (next === channelId) {

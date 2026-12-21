@@ -121,6 +121,51 @@ function actionable(item: CleanupJobItemRow, nowStr: string): boolean {
   return (item.status === "pending" || item.status === "retry_wait") && item.available_at <= nowStr;
 }
 
+export interface JobRunOutcome {
+  lastError: string | null;
+  stoppedForBudget: boolean;
+  hadFailure: boolean;
+}
+
+/**
+ * Attempts + next due time for a finalized job. A job stopped only
+ * by the invocation budget is not a failed attempt: it stays due
+ * for the next cron run with its attempt count untouched, or every
+ * backlog run would back off (up to the 5-minute cron interval)
+ * and halve the drain rate. A real failure keeps the bounded
+ * backoff, never sooner than the earliest waiting item when no
+ * pending item could run sooner (Telegram's retry_after lives on
+ * the item). Waiting on future retry_wait items alone is not a
+ * failure either: wake when the first is due, attempts untouched.
+ */
+export function scheduleFinalizedJob(
+  job: CleanupJobRow,
+  items: CleanupJobItemRow[],
+  jobStatus: CleanupJobRow["status"],
+  run: JobRunOutcome,
+  nowStr: string,
+  nowMs: number,
+): { attempts: number; availableAt: string } {
+  if (jobStatus !== "retry_wait") return { attempts: job.attempts + 1, availableAt: nowStr };
+  const pending = items.some((i) => i.status === "pending");
+  const waiting = items
+    .filter((i) => i.status === "retry_wait")
+    .map((i) => i.available_at)
+    .sort();
+  if (run.hadFailure) {
+    const attempts = job.attempts + 1;
+    const backoff = new Date(nowMs + retryDelayMs(attempts)).toISOString();
+    const availableAt =
+      !pending && waiting[0] !== undefined && waiting[0] > backoff ? waiting[0] : backoff;
+    return { attempts, availableAt };
+  }
+  const availableAt =
+    !run.stoppedForBudget && !pending && waiting[0] !== undefined && waiting[0] > nowStr
+      ? waiting[0]
+      : nowStr;
+  return { attempts: job.attempts, availableAt };
+}
+
 /** Process one job's actionable items; returns counts and last error. */
 export async function processJobItems(
   ctx: AppContext,
@@ -132,23 +177,38 @@ export async function processJobItems(
   itemsRetained: number;
   itemsFailed: number;
   lastError: string | null;
+  /** Actionable items were left pending only because the run's
+   *  budget (invocation queries/subrequests, or the deadline) ran
+   *  out — not a failure, so finalization must not back off. */
+  stoppedForBudget: boolean;
+  /** An item entered retry_wait or failed this run: a real failure,
+   *  which keeps the job-level backoff. */
+  hadFailure: boolean;
 }> {
   const items = await listCleanupJobItems(ctx.db, job.id);
   let itemsDeleted = 0;
   let itemsRetained = 0;
   let itemsFailed = 0;
   let lastError: string | null = null;
+  let stoppedForBudget = false;
+  let hadFailure = false;
   for (const item of items) {
     if (!actionable(item, nowStr)) continue;
     // Out of budget: leave the rest pending. The job derives to
     // retry_wait and the next cron run picks it up where this stopped.
-    if (budgetSpent(ctx, budget)) break;
+    if (budgetSpent(ctx, budget)) {
+      stoppedForBudget = true;
+      break;
+    }
     const outcome = await processCleanupItem(ctx, item, budget.clients);
     const result = await persistItemOutcome(ctx, item, outcome, item.attempts + 1, nowStr);
     if (result.deleted) itemsDeleted++;
     if (result.retained) itemsRetained++;
     if (result.failed) itemsFailed++;
-    if (result.lastError) lastError = result.lastError;
+    if (result.lastError) {
+      lastError = result.lastError;
+      hadFailure = true;
+    }
   }
-  return { itemsDeleted, itemsRetained, itemsFailed, lastError };
+  return { itemsDeleted, itemsRetained, itemsFailed, lastError, stoppedForBudget, hadFailure };
 }

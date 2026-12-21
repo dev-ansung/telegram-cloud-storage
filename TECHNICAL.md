@@ -146,8 +146,10 @@ accepts more, §14). Why accepted: [DESIGN.md](./DESIGN.md#5-bounded-concurrency
 Per part PUT: the Bot API client first retries transient and
 rate-limited calls itself (§14). Then, at the service layer:
 
-- **Rate limited:** no failover. The PUT fails 502 and the client
-  retries later.
+- **Rate limited:** no failover. The PUT fails 502, carrying
+  Telegram's `retry_after` as `Retry-After` +
+  `retry_after_seconds` when it named one, and the client retries
+  after that wait.
 - **Transient:** same bot retried up to `MAX_PART_RETRIES` with
   bounded backoff; exhaustion is treated as a hard failure.
 - **Hard** (authentication, permission, invalid resource,
@@ -625,9 +627,13 @@ finalization 5; the cron tail — expired list, retention, prune,
 error flush — 5), so no step discovers the limit by hitting it,
 and expired-session reclaim spends only what cleanup left. The
 budget stops well before the default 25 jobs, so raising
-`CLEANUP_BATCH_SIZE` does not speed the drain: ~10 items a run, and
-a budget-stopped job derives `retry_wait` and backs off up to
-5 minutes like a failed attempt, so 640 unique chunks take hours.
+`CLEANUP_BATCH_SIZE` does not speed the drain: ~10 items a run, so
+640 unique chunks take hours. A budget-stopped job derives
+`retry_wait` but is not a failed attempt: it stays due for the
+next cron run with its attempt count untouched. Only a real item
+failure backs the job off (bounded, 5-minute cap), and never
+sooner than the earliest waiting item when no pending item could
+run sooner — Telegram's `retry_after` lives on the item.
 The budget counts queries, not rows — retention alone can write
 ~1,100 rows a run (500 redemptions + 500 aliases + 100 error rows),
 and one reclaim batch carries a cleanup item per staging part.
@@ -736,14 +742,17 @@ Success is 200 unless shown. "Admin" = all 12 scopes.
 
 Errors: `{"error": {"code", "message", "request_id"}}`, where
 `request_id` is a per-request UUID (also the log line's key, §17).
+When Telegram named a `retry_after`, the envelope also carries
+`retry_after_seconds` and the response a matching `Retry-After`
+header — on the 429 mapping and on a part PUT's 502 alike.
 Internal and upstream bodies are never echoed; Telegram failures
 that propagate map by kind to fixed messages (400
 `invalid_resource`, 401, 403, 429 `rate_limited`, 502
 `upstream_error`), while upload paths report their own failures as
 502. Downloads mostly cannot: headers precede the chunks, so a
 chunk failure errors the stream (§9.1) and only a pre-stream
-incomplete chunk map is 502. The 416 body mints its own
-`request_id`, not the log line's (§9.2). In use: 400, 401 (`unauthorized`,
+incomplete chunk map is 502. The 416 body carries the same
+`request_id` as every other envelope (§9.2). In use: 400, 401 (`unauthorized`,
 `invalid_capability`), 403, 404, 409 (state conflicts, named codes
 above), 413, 416, 422, 429, 500, 502, and 503 in exactly one place:
 five generated alias names colliding in a row (§12.5).
@@ -1158,10 +1167,11 @@ retried inside: a wait of 60 seconds or less is slept in full, but
 only if a client retry remains; a longer one surfaces at once as
 `rate_limited`, and a 429 with no `retry_after` just takes the
 exponential backoff. Cleanup reschedules no sooner than Telegram
-asked. A `Retry-After` header appears only where the `TelegramError`
-propagates unmapped (429); a part PUT maps rate limiting to its own
-502 (§5.2) and loses it. The file-byte fetch is not retried in the
-client, and every non-OK byte fetch is `transient`, whatever the
+asked. A `Retry-After` header (and `retry_after_seconds` in the
+error body) appears wherever Telegram named one: the unmapped 429
+and a part PUT's 502 remap (§5.2) alike. The file-byte fetch is
+not retried in the client, and every non-OK byte fetch is
+`transient`, whatever the
 status; services retry transient failures up to `MAX_PART_RETRIES`
 (§5.2, §9.4). Hard failures are never retried by the client.
 

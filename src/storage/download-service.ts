@@ -207,7 +207,10 @@ export async function serveDownload(
           error: {
             code: "range_not_satisfiable",
             message: error.message,
-            request_id: crypto.randomUUID(),
+            // The log line's request_id, so the 416 body joins the
+            // structured log (and any telegram_errors row) exactly
+            // like every other error envelope.
+            request_id: ctx.log.requestId,
           },
         }),
         {

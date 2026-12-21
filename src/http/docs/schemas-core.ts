@@ -24,11 +24,18 @@ const sha256 = { ...str("Lowercase hex SHA-256."), pattern: "^[0-9a-f]{64}$" };
 export const CORE_SCHEMAS: Record<string, JsonObject> = {
   Error: obj(
     {
-      error: obj({
-        code: str("Stable machine-readable code, e.g. not_found, session_expired."),
-        message: str("Human-readable; internal and upstream bodies are never echoed."),
-        request_id: str("Per-request UUID, also the log line's request_id."),
-      }),
+      error: obj(
+        {
+          code: str("Stable machine-readable code, e.g. not_found, session_expired."),
+          message: str("Human-readable; internal and upstream bodies are never echoed."),
+          request_id: str("Per-request UUID, also the log line's request_id."),
+          retry_after_seconds: int(
+            "Seconds to wait; present only when Telegram named a retry_after, " +
+              "matching the Retry-After header.",
+          ),
+        },
+        ["retry_after_seconds"],
+      ),
     },
     [],
     "Every REST error, whatever the status.",

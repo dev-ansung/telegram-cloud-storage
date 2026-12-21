@@ -27,7 +27,10 @@ export class MockTelegramServer {
   readonly #publicUsernames = new Map<string, string>(); // chat_id -> public username
   readonly #messages = new Map<number, StoredMessage>();
   readonly #files = new Map<string, StoredMessage>();
-  readonly #sendFailures = new Map<number, { kind: string; remaining: number }>();
+  readonly #sendFailures = new Map<
+    number,
+    { kind: string; remaining: number; retryAfterSeconds?: number }
+  >();
   readonly #downloadFailures = new Map<number, { kind: string; remaining: number }>();
   readonly #forwardFailures = new Map<number, { kind: string; remaining: number }>();
   readonly #deleteFailures = new Map<
@@ -60,8 +63,13 @@ export class MockTelegramServer {
     this.#publicUsernames.set(chatId, username);
   }
 
-  failSend(botId: number, kind: string, times = Number.POSITIVE_INFINITY): void {
-    this.#sendFailures.set(botId, { kind, remaining: times });
+  failSend(
+    botId: number,
+    kind: string,
+    times = Number.POSITIVE_INFINITY,
+    retryAfterSeconds?: number,
+  ): void {
+    this.#sendFailures.set(botId, { kind, remaining: times, retryAfterSeconds });
   }
 
   clearSendFailure(botId: number): void {
@@ -165,6 +173,8 @@ export class MockTelegramServer {
           throw new TelegramError(
             failure.kind as ConstructorParameters<typeof TelegramError>[0],
             `Mock ${failure.kind} failure`,
+            failure.kind === "rate_limited" ? 429 : undefined,
+            failure.retryAfterSeconds,
           );
         }
         const admins = server.#channels.get(chatId);

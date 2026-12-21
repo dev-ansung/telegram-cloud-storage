@@ -130,9 +130,9 @@ Gotchas, in the order they bite:
   retry_after of 60 seconds or less is slept in full inside the
   request, so a PUT can block for minutes across retries; over 60
   seconds, or once retries are exhausted, it surfaces as 502. That 502
-  carries no Retry-After (root can read retry_after_seconds at
-  GET /api/telegram-errors). Retry the part later; the session stays
-  resumable. A hard bot failure re-places unlanded chunks inside the
+  preserves the wait as a Retry-After header plus retry_after_seconds
+  in the error body, when Telegram named one. Retry the part after
+  that wait; the session stays resumable. A hard bot failure re-places unlanded chunks inside the
   request and returns new part_assignments: re-schedule from them.
 - Resume is GET /api/uploads/{id}: missing_chunks is the send list,
   accepted_parts carries server-computed SHA-256 digests. Verify those
@@ -233,7 +233,9 @@ ${tools}
 
 ## Conventions and pitfalls
 
-- Errors: {error: {code, message, request_id}}. Branch on code, not
+- Errors: {error: {code, message, request_id}}, plus
+  retry_after_seconds (and a Retry-After header) when Telegram named
+  a wait. Branch on code, not
   message. A known path with the wrong method is 404, not 405.
 - JSON bodies must be objects, at most 65,536 characters (preflight
   1 MiB); empty means {}. Unknown fields are ignored. CORS is open;

@@ -66,8 +66,8 @@ describe("cron invocation budget", () => {
     expect(env.mock.deleteCalls.length).toBeGreaterThan(0);
 
     // The backlog is still there and the next run keeps draining it,
-    // also inside the limit — budget, not failure.
-    await env.db.prepare("UPDATE cleanup_jobs SET available_at = '2000-01-01T00:00:00.000Z'").run();
+    // also inside the limit — budget, not failure, so the job stayed
+    // due with no manual available_at reset.
     const before = env.mock.deleteCalls.length;
     const second = new InvocationBudget(env.ctx.log.telegramCalls);
     await runCron({ ...env.ctx, db: countedDb(env.db, second) });

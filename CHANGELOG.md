@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Audit fixes: cleanup drain, Retry-After, 416 request_id** — a
+  cleanup job stopped only by the invocation budget no longer takes
+  failure backoff or an attempt increment; it stays due for the next
+  cron run, so a backlog drains every run instead of every other
+  one (real failures keep their backoff, floored by the item's
+  `retry_after`). A rate-limited part PUT's 502 now preserves
+  Telegram's wait as a `Retry-After` header plus
+  `retry_after_seconds` in the error body (the 429 mapping carries
+  the body field too). A 416 response's `request_id` is the log
+  line's, joinable like every other error. TECHNICAL.md §5.2,
+  §10.2, §11.2, §14.
+
 - **Per-invocation budgets** — cron now counts its own D1 queries and
   Telegram attempts and stays inside the free plan's smaller
   published limits (50 and 50), reserving finalization and the cron

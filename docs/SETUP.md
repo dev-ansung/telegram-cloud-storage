@@ -158,9 +158,10 @@ bind first (DESIGN.md §12).
   promise — deletes, retries, and everything else that writes
   spend the same budget.
 - **Big deletions take hours.** Cron is budgeted to ~10 cleanup
-  items a five-minute run, and a budget-stopped job backs off (up
-  to five minutes), so removing a 640-chunk file's messages runs
-  for hours. The file itself is hidden right away.
+  items a five-minute run (a budget-stopped job stays due for the
+  next run; only real failures back off), so removing a 640-chunk
+  file's messages runs for hours. The file itself is hidden right
+  away.
 
 ## Custom domains
 
