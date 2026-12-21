@@ -171,8 +171,8 @@ describe("completion vs cancellation (§8.6)", () => {
       const api = original(token, maxConcurrent, options);
       return {
         ...api,
-        sendDocument: async (chatId, bytes, filename) => {
-          const message = await api.sendDocument(chatId, bytes, filename);
+        sendDocument: async (chatId, bytes, filename, mimeType) => {
+          const message = await api.sendDocument(chatId, bytes, filename, mimeType);
           await cancelUpload(ctx, info.upload_id);
           return message;
         },

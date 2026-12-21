@@ -12,8 +12,9 @@ export async function uploadDocument(
   chatId: string,
   bytes: Uint8Array,
   filename: string,
+  mimeType: string,
 ): Promise<UploadedDocument> {
-  const message = await client.sendDocument(chatId, bytes, filename);
+  const message = await client.sendDocument(chatId, bytes, filename, mimeType);
   if (!message.document?.file_id) {
     throw new Error("Telegram sendDocument returned no document file_id");
   }

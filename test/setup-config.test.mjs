@@ -62,6 +62,15 @@ describe("config merge on rerun", () => {
     expect(merged.account_id).toBe(ACCOUNT_ID);
   });
 
+  it("keeps an explicit filename-preservation choice, fills the off default", () => {
+    // Issue #16 B: rerunning setup must neither turn the flag off for
+    // an operator who enabled it nor on for one who never saw it.
+    const chosen = { ...customized(), vars: { TELEGRAM_PRESERVE_FILENAMES: "true" } };
+    expect(mergeConfig(chosen, generated()).vars.TELEGRAM_PRESERVE_FILENAMES).toBe("true");
+    expect(mergeConfig(customized(), generated()).vars.TELEGRAM_PRESERVE_FILENAMES).toBe("false");
+    expect(generated().vars.TELEGRAM_PRESERVE_FILENAMES).toBe("false");
+  });
+
   it("only moves compatibility_date forward", () => {
     expect(mergeConfig({ compatibility_date: "2020-01-01" }, generated()).compatibility_date).toBe(
       generated().compatibility_date,

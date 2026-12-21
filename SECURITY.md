@@ -184,8 +184,8 @@ Contracts in [TECHNICAL.md](./TECHNICAL.md); the short list:
 - Floors on chosen token values and the signing secret (§12.1, §16);
   budgets on sessions, chunks, bodies, parts, and cron ([§9.3](./TECHNICAL.md#93-memory-and-concurrency)), with
   cleanup that requeues rather than strands (§10.2).
-- Opaque random chunk names; SHA-256 verified before emitting
-  (§6.3, §13.1).
+- Opaque random chunk names by default; SHA-256 verified before
+  emitting (§6.3, §8.9, §13.1).
 - Token management needs all 12 scopes; the last admin and your
   current token cannot be revoked ([§12.1](./TECHNICAL.md#121-api-tokens)).
 
@@ -195,6 +195,14 @@ Contracts in [TECHNICAL.md](./TECHNICAL.md); the short list:
   archives are; file content is not. A private channel and opaque
   chunk names are the protection. If a file needs more than that,
   encrypt it before uploading.
+- **`TELEGRAM_PRESERVE_FILENAMES` trades name privacy for a readable
+  channel.** Off by default. On, newly sent single-part user
+  documents carry their logical filename and MIME type, so channel
+  members, a bot-token holder, and Telegram may see names and types
+  that are themselves sensitive. Guest submissions, internal
+  archives, and multi-part files stay opaque; authorization is
+  unchanged, nothing is encrypted by it, and the first physical
+  upload of identical bytes keeps its identity (TECHNICAL.md §8.9).
 - **Server-side deduplication is global**, so a deduplicated upload
   response reveals that identical chunk content already exists
   somewhere on the instance — not whose file holds it, but that it

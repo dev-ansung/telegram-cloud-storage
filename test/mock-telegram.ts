@@ -17,6 +17,7 @@ export interface StoredMessage {
   bot_id: number;
   file_id: string;
   filename: string;
+  mime_type: string;
   bytes: Uint8Array;
 }
 
@@ -30,7 +31,12 @@ export class MockTelegramServer {
   readonly #downloadFailures = new Map<number, { kind: string; remaining: number }>();
   readonly #forwardFailures = new Map<number, { kind: string; remaining: number }>();
   readonly #deleteFailures = new Map<number, { kind: string; remaining: number }>();
-  readonly sendCalls: Array<{ bot_id: number; filename: string }> = [];
+  readonly sendCalls: Array<{
+    bot_id: number;
+    filename: string;
+    mime_type: string;
+    bytes: Uint8Array;
+  }> = [];
   readonly forwardCalls: Array<{ bot_id: number; message_id: number }> = [];
   readonly deleteCalls: Array<{ bot_id: number; message_id: number }> = [];
   #nextMessageId = 1;
@@ -130,9 +136,19 @@ export class MockTelegramServer {
           ...(username ? { username } : {}),
         };
       },
-      async sendDocument(chatId: string, bytes: Uint8Array, filename: string): Promise<BotMessage> {
+      async sendDocument(
+        chatId: string,
+        bytes: Uint8Array,
+        filename: string,
+        mimeType: string,
+      ): Promise<BotMessage> {
         if (!bot) throw new TelegramError("authentication", "Unauthorized", 401);
-        server.sendCalls.push({ bot_id: bot.id, filename });
+        server.sendCalls.push({
+          bot_id: bot.id,
+          filename,
+          mime_type: mimeType,
+          bytes: new Uint8Array(bytes),
+        });
         const failure = server.#sendFailures.get(bot.id);
         if (failure && failure.remaining > 0) {
           failure.remaining -= 1;
@@ -154,6 +170,7 @@ export class MockTelegramServer {
           bot_id: bot.id,
           file_id: fileId,
           filename,
+          mime_type: mimeType,
           bytes: new Uint8Array(bytes),
         };
         server.#messages.set(messageId, stored);
@@ -232,6 +249,7 @@ export class MockTelegramServer {
           bot_id: bot.id,
           file_id: fileId,
           filename: original.filename,
+          mime_type: original.mime_type,
           bytes: new Uint8Array(original.bytes),
         };
         server.#messages.set(copyId, copy);
@@ -268,10 +286,10 @@ export class MockTelegramServer {
     return {
       getMe: () => wrap("getMe", () => api.getMe()),
       getChat: (chatId) => wrap("getChat", () => api.getChat(chatId)),
-      sendDocument: (chatId, bytes, filename) =>
+      sendDocument: (chatId, bytes, filename, mimeType) =>
         wrap(
           "sendDocument",
-          () => api.sendDocument(chatId, bytes, filename),
+          () => api.sendDocument(chatId, bytes, filename, mimeType),
           () => bytes.length,
         ),
       getFile: (fileId, signal) => wrap("getFile", () => api.getFile(fileId, signal)),

@@ -36,6 +36,10 @@ export interface AppConfig {
   /** Public API docs (/docs, /openapi.json, /llms.txt); on unless
    *  ENABLE_API_DOCS is "false" or "0". */
   apiDocsEnabled: boolean;
+  /** Send newly uploaded single-part user documents under their
+   *  logical filename and MIME type (§8.9); off unless
+   *  TELEGRAM_PRESERVE_FILENAMES is "true" or "1". */
+  telegramPreserveFilenames: boolean;
 }
 
 function parsePositiveInt(
@@ -55,15 +59,15 @@ function parsePositiveInt(
   return parsed;
 }
 
-/** The one boolean var: unset means on, "false"/"0" means off,
- *  anything else unrecognised is a config error, like a bad integer —
- *  a typo must not silently publish or hide the docs. */
-function parseDocsFlag(value: string | undefined): boolean {
-  if (value === undefined || value.trim() === "") return true;
+/** Boolean vars: unset means the flag's own default, anything else
+ *  unrecognised is a config error, like a bad integer — a typo must
+ *  not silently publish or hide the docs, or expose filenames. */
+function parseBooleanFlag(value: string | undefined, name: string, fallback: boolean): boolean {
+  if (value === undefined || value.trim() === "") return fallback;
   const normalized = value.trim().toLowerCase();
   if (normalized === "true" || normalized === "1") return true;
   if (normalized === "false" || normalized === "0") return false;
-  throw new Error('Invalid configuration: ENABLE_API_DOCS must be "true", "false", "1", or "0"');
+  throw new Error(`Invalid configuration: ${name} must be "true", "false", "1", or "0"`);
 }
 
 export function parseConfig(vars: Record<string, string | undefined>): AppConfig {
@@ -100,7 +104,12 @@ export function parseConfig(vars: Record<string, string | undefined>): AppConfig
       "CLEANUP_BATCH_SIZE",
       MAX_CLEANUP_BATCH_SIZE,
     ),
-    apiDocsEnabled: parseDocsFlag(vars.ENABLE_API_DOCS),
+    apiDocsEnabled: parseBooleanFlag(vars.ENABLE_API_DOCS, "ENABLE_API_DOCS", true),
+    telegramPreserveFilenames: parseBooleanFlag(
+      vars.TELEGRAM_PRESERVE_FILENAMES,
+      "TELEGRAM_PRESERVE_FILENAMES",
+      false,
+    ),
   };
   if (config.chunkSize > config.maxFileSize) {
     throw new Error("Invalid configuration: CHUNK_SIZE must not exceed MAX_FILE_SIZE");

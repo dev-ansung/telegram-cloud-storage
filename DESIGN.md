@@ -18,7 +18,7 @@ One operator and a few trusted owners — not hostile multi-tenancy. Out of scop
 
 *One Worker, one database, one channel. Every interesting problem is at the Telegram/D1 seam, where no shared transaction exists.*
 
-D1 is the coordination authority and chunk map — no queue, no lock service; conditional SQL statements are the locks (§8). Telegram holds opaque documents: random names, no filename, no part grouping. REST and MCP call the same services, so rules exist once. Lose D1 and the channel is anonymous documents; lose the channel and D1 is a map to nothing. Neither plane can rebuild the other.
+D1 is the coordination authority and chunk map — no queue, no lock service; conditional SQL statements are the locks (§8). Telegram holds opaque documents by default: random names, no filename, no part grouping — an operator flag can give new single-part user files their real name and type (§8.9), which changes what the channel shows, not who is authoritative. REST and MCP call the same services, so rules exist once. Lose D1 and the channel is documents without a map; lose the channel and D1 is a map to nothing. Neither plane can rebuild the other.
 
 ### 2.1 Logical vs physical chunks: the load-bearing entity split
 
@@ -115,7 +115,7 @@ Smaller calls, same flavour: `localStorage` bearer tokens, not cookie sessions (
 Read this as the spec. Gates that would close the gaps: [§18.4](TECHNICAL.md#184-production-release-gates).
 
 - **Single copy** (§1, §7): every bot dead, channel deleted, or D1 lost = data gone. Back up irreplaceable data independently.
-- **Chunks are not encrypted** (§13): a private channel and opaque names are the protection; a channel reader or bot-token holder can read bytes. Encrypt before uploading if that matters. Bot tokens and telemetry archives *are* encrypted.
+- **Chunks are not encrypted** (§13): a private channel and opaque names are the protection, the names opt-out per §8.9; a channel reader or bot-token holder can read bytes. Encrypt before uploading if that matters. Bot tokens and telemetry archives *are* encrypted.
 - **Unmeasured** (§12): no load test, throughput number, verified free tier, or fresh-account setup run.
 - **Download shape** (§5, §6): in-order plus one prefetch; ~1,280 Telegram calls in one Worker request at 10 GiB; mid-stream failure errors an already-started stream.
 - **Slow, best-effort deletion** (§8, §9): roughly an hour at best for a max-size file; `unavailable` items and ambiguous sends may leave messages, the latter permanently.

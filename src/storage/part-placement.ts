@@ -22,7 +22,7 @@ import {
   listUploadParts,
   setCandidateState,
 } from "../db/repositories";
-import { HttpError, upstreamError } from "../http/errors";
+import { HttpError, sanitizeFilename, upstreamError } from "../http/errors";
 import type { PoolEntry } from "../pool/router";
 import { buildChannelClient } from "../pool/service";
 import { assignParts } from "../pool/striping";
@@ -178,22 +178,46 @@ function failureKind(error: unknown): string {
   return "transient";
 }
 
+/**
+ * What Telegram is told this document is (§8.9). Opaque by default:
+ * a random name and binary MIME reveal neither the file's name, its
+ * part count, nor which chunks belong together; the chunk map in D1
+ * is the only place that knows. TELEGRAM_PRESERVE_FILENAMES lifts
+ * that for one case — a newly sent single-part document whose session
+ * an authenticated token created, single-request and multipart
+ * alike, because both land here. `created_by_token_id` is the
+ * provenance: guest sessions (an owner, no actor), system uploads
+ * such as telemetry archives (neither), and pre-0005 sessions all
+ * carry null, so they stay opaque, as does every multi-part file.
+ * The session row was sanitized and MIME-validated at creation;
+ * re-sanitizing the name keeps a legacy or hand-edited row safe too
+ * (paths, control characters, and length capped, "file" fallback).
+ * Dedup never reaches here, so the first physical upload wins and a
+ * flag change touches future sends only; D1 stays authoritative for
+ * each logical name and type, and nothing reads the name back.
+ */
+function documentIdentity(
+  ctx: AppContext,
+  session: UploadSessionRow,
+): { filename: string; mimeType: string } {
+  const preserve =
+    ctx.config.telegramPreserveFilenames &&
+    session.total_chunks === 1 &&
+    Boolean(session.created_by_token_id);
+  return preserve
+    ? { filename: sanitizeFilename(session.filename), mimeType: session.mime_type }
+    : { filename: `chunk_${crypto.randomUUID()}.bin`, mimeType: "application/octet-stream" };
+}
+
 async function attemptUpload(
   ctx: AppContext,
+  session: UploadSessionRow,
   bytes: Uint8Array,
   channelId: string,
 ): Promise<Omit<UploadedPart, "reassigned">> {
   const { channel, credential, client } = await buildChannelClient(ctx, channelId);
-  // Opaque document name: the channel listing must not reveal the
-  // file's name, its part count, or which chunks belong together.
-  // The chunk map in D1 is the only place that knows. (Chunks stored
-  // before this keep their old names; nothing reads the name back.)
-  const uploaded = await uploadDocument(
-    client,
-    channel.chat_id,
-    bytes,
-    `chunk_${crypto.randomUUID()}.bin`,
-  );
+  const { filename, mimeType } = documentIdentity(ctx, session);
+  const uploaded = await uploadDocument(client, channel.chat_id, bytes, filename, mimeType);
   return { channel, credential, fileId: uploaded.fileId, messageId: uploaded.messageId };
 }
 
@@ -249,7 +273,7 @@ export async function uploadPartWithFailover(
   let transientRetries = 0;
   for (;;) {
     try {
-      const uploaded = await attemptUpload(ctx, bytes, channelId);
+      const uploaded = await attemptUpload(ctx, session, bytes, channelId);
       return { ...uploaded, reassigned };
     } catch (error) {
       const next = await channelAfterFailure(

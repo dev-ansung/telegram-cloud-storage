@@ -104,7 +104,7 @@ Give an agent only the scopes it needs, under its own owner if it should not tou
 
 ## Configuration
 
-Worker vars, all optional: `CHUNK_SIZE` 16 MiB (capped at 20 MiB — the Bot API download limit, not just uploads), `MAX_FILE_SIZE` 10 GiB, `UPLOAD_TTL_SECONDS` 3600, `DOWNLOAD_TTL_SECONDS` 900, `ENABLE_API_DOCS` on. Caps, the rest, and the 5-minute cron (cleanup, expired-upload reclaim, telemetry archive): [§16](TECHNICAL.md#16-configuration-contract).
+Worker vars, all optional: `CHUNK_SIZE` 16 MiB (capped at 20 MiB — the Bot API download limit, not just uploads), `MAX_FILE_SIZE` 10 GiB, `UPLOAD_TTL_SECONDS` 3600, `DOWNLOAD_TTL_SECONDS` 900, `ENABLE_API_DOCS` on, `TELEGRAM_PRESERVE_FILENAMES` off (on: new single-part user files keep their name and type in Telegram, [§8.9](TECHNICAL.md#89-document-identity-at-the-send-boundary-opaque-by-default-opt-in-names)). Caps, the rest, and the 5-minute cron (cleanup, expired-upload reclaim, telemetry archive): [§16](TECHNICAL.md#16-configuration-contract).
 
 ## Project status & limitations
 
@@ -113,7 +113,7 @@ Worker vars, all optional: `CHUNK_SIZE` 16 MiB (capped at 20 MiB — the Bot API
 - **Single-copy storage.** Each chunk is one Telegram message, no replication. Every bot dead, channel deleted, or D1 lost = data gone. Keep independent backups of irreplaceable data.
 - **Ownership is API-level.** The normal file list is own-owner only, even for the admin (all owners = dashboard); no quotas, transfer, or sign-up; sharing is short-lived capability links only (§12.4–§12.5). Server-side dedup is global, so `deduplicated: true` reveals identical chunk content exists somewhere on the instance, and every bot can read the shared channel. `stats:read` and bot management stay instance-wide (TECHNICAL.md §12).
 - **Telegram limits apply** — file size, rate limits, permissions, availability. A rate-limited origin bot is retried, then surfaced; it never triggers failover. A send whose outcome is ambiguous can leave a permanently unreferenced message (TECHNICAL.md §10.3).
-- **Chunks are not encrypted.** A private channel and opaque random names are the protection; encrypt before uploading if you need more. Bot tokens and telemetry archives are encrypted.
+- **Chunks are not encrypted.** A private channel and opaque random names are the protection — the names unless you opt single-part files into real ones (§8.9); encrypt before uploading if you need more. Bot tokens and telemetry archives are encrypted.
 - **Key management.** One master key (version `1`), one signing secret, no rotation tool; changing either is manual and breaking (TECHNICAL.md §13).
 
 Detail: [DESIGN.md §14](DESIGN.md#14-limitations-and-validation-gaps) · [SECURITY.md](SECURITY.md).

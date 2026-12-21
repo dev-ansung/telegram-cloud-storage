@@ -453,6 +453,47 @@ application logs — but external access logs (a proxy, Cloudflare) may
 capture the name. Multipart keeps it in a body; use that when the name
 itself is sensitive.
 
+### 8.9 Document identity at the send boundary: opaque by default, opt-in names
+
+Every physical send decides its Telegram name and MIME type in one
+place (`src/storage/part-placement.ts`, sent by `src/telegram/client.ts`).
+Default: `chunk_<uuid>.bin` and `application/octet-stream` — the
+channel reveals neither a filename, a type, a part count, nor which
+chunks belong together.
+
+`TELEGRAM_PRESERVE_FILENAMES=true` (§16, off by default) lifts that
+for exactly one case: a newly sent document whose session has
+`total_chunks = 1` (chunk size is frozen at creation) **and** was
+created by an authenticated token. It goes up under the session's
+sanitized logical filename and validated MIME type, whether it
+arrived single-request (§8.8), multipart, or from an MCP-created
+session — all three land at the same boundary. Provenance is the
+session's `created_by_token_id`: guest sessions (an owner, no actor),
+system uploads such as telemetry archives (neither), and pre-`0005`
+sessions carry null, so guest submissions and internal files stay
+opaque, as does every multi-part file. The name was sanitized and the
+type validated at creation; sanitization runs again at the boundary,
+so paths, traversal, and control characters never reach Telegram,
+length caps at 255 characters, and a name with nothing left falls
+back to `file`. Still `sendDocument`, images and video included —
+never a media method, never transcoded, and no Telegram preview is
+guaranteed.
+
+**First physical upload wins.** A dedup hit sends nothing, so it
+never renames, copies, or re-uploads the existing document: identical
+bytes under another name or type keep the first sender's Telegram
+identity (a pinned upload sends its own copy, §8.3, under its own).
+D1 is authoritative for every logical filename and MIME type, so
+downloads are unchanged either way and nothing reads a Telegram name
+back. Changing the flag applies to future physical uploads only; no
+migration, no retroactive rename.
+
+The trade-off is the point of the flag: with it on, anyone who can
+read the channel — its members, a bot-token holder, Telegram — may
+see those files' original names and types, sensitive metadata
+included. Authorization does not change, and chunks are still not
+encrypted (§13.1).
+
 ## 9. Downloads and Range
 
 Two doors, same service: `GET|HEAD /api/files/{id}/content`
@@ -1054,7 +1095,9 @@ File chunks are **not encrypted**, and optional chunk encryption
 was evaluated and not built ([DESIGN.md](./DESIGN.md#13-alternatives-and-trade-offs) §13). Protection
 today: a private channel (public ones refused on create and chat
 change, §4.2), opaque random document names revealing neither
-filename nor part grouping, and bots as the only channel admins.
+filename nor part grouping — unless the operator opts single-part
+user files into their real names and types (§8.9) — and bots as the
+only channel admins.
 Anyone who can read the channel, or holds a bot token, can read
 chunk bytes. Every bot can read every owner's chunks
 (forward-retrieval depends on it) and dedup is global, so owners
@@ -1147,10 +1190,12 @@ Missing or invalid → 500 on every route. Local dev reads them from
 | `MAX_PART_RETRIES` | 3 | 10 | Service-layer transient retries per part/chunk |
 | `CLEANUP_BATCH_SIZE` | 25 | 100 | Cleanup **jobs** claimed per cron run |
 | `ENABLE_API_DOCS` | on | — | `false`/`0` hides `/docs`, `/docs.md`, `/openapi.json`, `/llms.txt`, `/swagger` (§11.4) |
+| `TELEGRAM_PRESERVE_FILENAMES` | off | — | `true`/`1` sends new single-part user documents under their logical name and MIME type (§8.9) |
 
-The numeric vars must be positive integers and `ENABLE_API_DOCS`
+The numeric vars must be positive integers and both boolean vars
 one of `true`/`false`/`1`/`0`; anything else is a config error
-(500 everywhere) — a typo must not silently publish or hide docs. Cron `*/5 * * * *` runs cleanup, then expired-
+(500 everywhere) — a typo must not silently publish or hide docs,
+or expose filenames. Cron `*/5 * * * *` runs cleanup, then expired-
 upload reclaim, then telemetry archive/prune, in that order — a
 failure stops the later steps that run.
 
@@ -1234,6 +1279,8 @@ and re-placement, signing and AES-GCM, tokens/presets, CORS,
 router/pages, upload races (complete/cancel/expire, concurrent
 parts), single-request upload (limits, streamed bound, content-bound
 idempotency races and recovery, the published curl executed; §8.8),
+filename preservation (flag off/on on both paths, guest, archive,
+multi-part, first-upload-wins, the real client's form; §8.9),
 dedup reuse/retirement races, download failover and abort,
 cleanup leases, ownership (isolation, root, system rows, 0006
 backfill), admin files/metadata, guest links (concurrent/competing

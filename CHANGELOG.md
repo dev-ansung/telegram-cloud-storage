@@ -11,6 +11,15 @@
   replays as the original file and different bytes under the key are
   a 409. The bundled pages keep multipart, whose preflight skips
   bytes already stored. TECHNICAL.md §8.8.
+- **Optional Telegram filename preservation** —
+  `TELEGRAM_PRESERVE_FILENAMES`, off by default. On, a newly sent
+  single-part user document (single-request or multipart) goes up
+  under its sanitized logical filename and validated MIME type,
+  still `sendDocument`, never transcoded. Guest submissions,
+  telemetry archives, and multi-part files stay opaque; dedup sends
+  nothing, so the first physical upload wins and D1 keeps every
+  logical name. Future uploads only, no migration. Channel readers
+  may then see those names and types. TECHNICAL.md §8.9.
 
 - **The Worker documents itself** — `/docs` and `/docs.md` for people,
   `/openapi.json` (OpenAPI 3.1) and `/llms.txt` for agents, `/swagger`

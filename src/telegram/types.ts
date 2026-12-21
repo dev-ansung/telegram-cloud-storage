@@ -41,7 +41,14 @@ export interface BotFile {
 export interface TelegramApi {
   getMe(): Promise<BotMe>;
   getChat(chatId: string): Promise<BotChat>;
-  sendDocument(chatId: string, bytes: Uint8Array, filename: string): Promise<BotMessage>;
+  /** Always `sendDocument`, never a transcoding media method: the
+   *  caller decides the transmitted name and MIME type (§8.9). */
+  sendDocument(
+    chatId: string,
+    bytes: Uint8Array,
+    filename: string,
+    mimeType: string,
+  ): Promise<BotMessage>;
   getFile(fileId: string, signal?: AbortSignal): Promise<BotFile>;
   /** Server-side file bytes for one chunk (bounded by the chunk size). */
   downloadFileBytes(fileId: string, signal?: AbortSignal): Promise<Uint8Array>;

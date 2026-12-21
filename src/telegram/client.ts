@@ -205,16 +205,16 @@ export class TelegramClient implements TelegramApi {
     return this.#call<BotChat>("getChat", { chat_id: chatId });
   }
 
-  async sendDocument(chatId: string, bytes: Uint8Array, filename: string): Promise<BotMessage> {
+  async sendDocument(
+    chatId: string,
+    bytes: Uint8Array,
+    filename: string,
+    mimeType: string,
+  ): Promise<BotMessage> {
     const form = new FormData();
     form.append("chat_id", chatId);
-    form.append(
-      "document",
-      new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)], {
-        type: "application/octet-stream",
-      }),
-      filename,
-    );
+    const part = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    form.append("document", new Blob([part], { type: mimeType }), filename);
     return this.#call<BotMessage>("sendDocument", form, true, bytes.length);
   }
 

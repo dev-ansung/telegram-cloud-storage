@@ -185,6 +185,19 @@ all five docs routes answer a plain 404 and the API is untouched.
 Anything else unrecognised is a config error, so a typo cannot
 silently publish or hide them. Detail: TECHNICAL.md §11.4, §16.
 
+## Recognizable files in Telegram (optional)
+
+By default every document in the channel is a random
+`chunk_<uuid>.bin`. Set `"TELEGRAM_PRESERVE_FILENAMES": "true"` in
+your config's `vars` and redeploy, and newly uploaded single-part
+files of yours (one chunk or less, 16 MiB by default) keep their
+filename and type in Telegram instead. Guest submissions, telemetry
+archives, and multi-part files stay opaque; a duplicate of bytes
+already stored sends nothing, so it keeps the first upload's name;
+nothing already stored is renamed. Anyone who can read the channel
+may then see those names and types — that is the trade. Rerunning
+setup preserves the setting. Detail: TECHNICAL.md §8.9, §16.
+
 ## Optional: Cloudflare Access
 
 The token is the gate; Access is a second one for the dashboard page

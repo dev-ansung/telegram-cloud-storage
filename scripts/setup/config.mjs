@@ -37,6 +37,7 @@ export const TEMPLATE = {
     MAX_PART_RETRIES: "3",
     CLEANUP_BATCH_SIZE: "25",
     ENABLE_API_DOCS: "true",
+    TELEGRAM_PRESERVE_FILENAMES: "false",
   },
 };
 
