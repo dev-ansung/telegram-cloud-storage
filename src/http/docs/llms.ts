@@ -159,6 +159,15 @@ signed download URL — then use HTTP as above. A subset of REST: no
 token management, telemetry, admin files, channel health, /api/me, or
 authenticated content download.
 
+Headers, exactly: Content-Type: application/json (415 otherwise) and
+Accept listing both application/json and text/event-stream (406
+otherwise — application/json alone and curl's default */* fail), even
+though a request always answers JSON, never an event stream.
+MCP-Protocol-Version is optional: send the version initialize
+negotiated; an unsupported value is 400. Requests (with id) answer
+200 JSON-RPC; notifications (no id, e.g. notifications/initialized)
+answer 202 with an empty body, so do not parse one.
+
 Tools (scope):
 ${tools}
 

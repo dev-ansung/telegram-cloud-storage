@@ -1,9 +1,11 @@
 // Shared harness for the API-docs tests: the real router over mock
 // Telegram and fake D1, plus a deliberately small JSON Schema checker.
-// No validator dependency: the spec uses a narrow schema vocabulary
-// ($ref, allOf, anyOf, type, enum, required, properties, items), and
-// checking exactly that vocabulary is the point — a schema the checker
-// cannot read is a schema to simplify, not a reason for a heavy dep.
+// The document itself goes through a standards validator
+// (test/api-docs.test.ts); this checker is the other direction —
+// live responses against the documented schemas. The spec uses a
+// narrow schema vocabulary ($ref, allOf, anyOf, type, enum, required,
+// properties, items), and checking exactly that vocabulary, extra
+// fields included, is the point.
 
 import type { Env } from "../src/context";
 import { handleRequest } from "../src/http/router";

@@ -4,9 +4,15 @@
 // behavioural half — scopes actually enforced, responses actually
 // shaped as documented — is api-docs-scopes and api-docs-flow.
 
+import { type APIDocument, validate } from "@readme/openapi-parser";
 import { describe, expect, it } from "vitest";
 import { SCOPES } from "../src/auth/api-tokens";
-import { EXCLUDED_FROM_OPENAPI, OPERATIONS, openApiDocument } from "../src/http/docs/openapi";
+import {
+  EXCLUDED_FROM_OPENAPI,
+  OPERATIONS,
+  openApiDocument,
+  openApiJson,
+} from "../src/http/docs/openapi";
 import { routeInventory } from "../src/http/route-table";
 import { MCP_TOOL_NAMES } from "../src/mcp/shared";
 import { makeDocsHarness } from "./docs-helpers";
@@ -45,6 +51,48 @@ describe("OpenAPI generation (§11.4)", () => {
       "GET /request",
       "OPTIONS /api/*, /transfer/*, /healthz, /mcp",
     ]);
+  });
+
+  it("passes a standards OpenAPI 3.1 validator, warnings included", async () => {
+    // @readme/openapi-parser (dev only): the official 3.1 schema plus
+    // semantic rules a schema cannot state — duplicate operationIds
+    // or parameters, undeclared path parameters, unresolved $refs.
+    // It does not check JSON Schema keyword values inside schemas
+    // (type: "str" passes), which is why the shape and response
+    // tests around this one stay. Parsed from the served bytes, both
+    // to validate exactly what /openapi.json returns and because the
+    // validator dereferences its input in place — the cached spec
+    // object must not be handed to it.
+    const served = () => JSON.parse(openApiJson()) as Obj;
+    expect(served()).toEqual(JSON.parse(JSON.stringify(spec)));
+    const result = await validate(served() as APIDocument);
+    expect(result.valid, result.valid ? "" : result.errors.map((e) => e.message).join("\n")).toBe(
+      true,
+    );
+    expect(result.specification).toBe("OpenAPI");
+    expect(result.warnings).toEqual([]);
+
+    // Negative controls, so a validator that quietly stops
+    // validating fails here instead of passing forever: one schema
+    // violation, one semantic (it reports the schema layer first, so
+    // they cannot share a document).
+    const schemaBroken = served();
+    schemaBroken.notAField = true;
+    const semanticBroken = served();
+    const paths = asObject(semanticBroken.paths);
+    asObject(asObject(paths["/healthz"]).get).operationId = asObject(
+      asObject(paths["/docs"]).get,
+    ).operationId;
+    for (const [broken, needle] of [
+      [schemaBroken, "notAField"],
+      [semanticBroken, "operationId"],
+    ] as const) {
+      const rejected = await validate(broken as APIDocument);
+      expect(rejected.valid, needle).toBe(false);
+      expect(rejected.valid ? "" : rejected.errors.map((e) => e.message).join(" ")).toContain(
+        needle,
+      );
+    }
   });
 
   it("is structurally sound OpenAPI 3.1", () => {

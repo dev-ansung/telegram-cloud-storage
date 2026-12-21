@@ -182,3 +182,12 @@ export function openApiDocument(): JsonObject {
   };
   return cached;
 }
+
+let cachedJson: string | null = null;
+
+/** The serialized document, memoized like the HTML and Markdown:
+ *  the spec is static per deploy, so /openapi.json stringifies once. */
+export function openApiJson(): string {
+  cachedJson ??= JSON.stringify(openApiDocument(), null, 2);
+  return cachedJson;
+}

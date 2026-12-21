@@ -634,12 +634,24 @@ a route that no longer exists — the pages and the CORS preflight are
 the only exclusions, named with reasons. MCP contributes its POST;
 other methods are its 405, stated in the operation.
 
+CI also runs the served document through `@readme/openapi-parser`
+(dev only): the official OpenAPI 3.1 schema plus the semantic rules
+a schema cannot state (duplicate `operationId`s or parameters,
+undeclared path parameters, unresolved `$ref`s). It does not check
+JSON Schema keyword values inside schemas, so the custom shape,
+drift, and scope tests stay.
+
 What generation cannot prove, tests probe (§18): every bearer
 operation with exactly its documented scopes (never 403) and with
 each documented scope missing (always 403), representative mock
 responses against the documented schemas (extra fields fail), and a
 fresh-agent flow that reads the docs and runs upload → resume →
-complete → download → share → preflight. Limits, stated plainly:
+complete → download → share → preflight. The published curl
+quickstart is executed, not paraphrased: CI extracts the bash block
+from the rendered `/llms.txt` and runs it with real bash/curl/jq
+against the router over mocks — twice (a constant idempotency key
+would fail the second run), plus spent-key and bad-token runs that
+must exit nonzero leaving no download behind. Limits, stated plainly:
 scope probes use dummy IDs, so a scope checked only after a row is
 found needs a hand probe (alias revoke has one); schema checks cover
 representative responses, not every route; descriptions are prose
@@ -974,6 +986,12 @@ included, needs a valid bearer token (401 JSON-RPC error otherwise).
 Bodies over 64 KiB are 413. `tools/list` is filtered to the token's
 scopes; handlers enforce scope again. Tool failures return MCP
 `isError` results with a stable `{code, message}`, not HTTP errors.
+Transport headers are the SDK's, enforced as documented in the
+OpenAPI operation: `Content-Type: application/json` (415 otherwise)
+and an `Accept` listing both `application/json` and
+`text/event-stream` (406 otherwise, `*/*` included), although a
+request always answers JSON. `MCP-Protocol-Version` is optional, an
+unsupported value 400; notifications answer 202, empty.
 
 MCP is a subset of REST, not parity: **no token management,
 telemetry, admin files/metadata, channel health, `/api/me`, or
@@ -1119,8 +1137,10 @@ telemetry leakage, QR decode, recovery from local state after
 invitation expiry), memorable aliases (pinned entropy, rejection
 sampling, fail-closed matrix, tombstones, limits, telemetry leakage,
 signing-secret rotation and pre-`0009` rows, naming-scheme
-independence), telemetry/archives, API docs (route parity, behavioural scope
-probes, representative schemas, fresh-agent flow; §11.4), MCP
+independence), telemetry/archives, API docs (OpenAPI validator, route
+parity, behavioural scope probes, representative schemas, MCP
+transport headers, fresh-agent flow, the published curl quickstart
+executed verbatim; §11.4), MCP
 tools/scopes with the official client, a mock-Telegram end-to-end
 flow. Security (`security-*.test.ts`): file-header matrix (sandbox
 only for scriptable types; 200/206/HEAD, both routes), negative

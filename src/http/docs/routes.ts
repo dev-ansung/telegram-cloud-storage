@@ -12,7 +12,7 @@ import type { HandlerArgs } from "../route-helpers";
 import { docsHtml } from "./html";
 import { LLMS_TXT } from "./llms";
 import { docsMarkdown } from "./markdown";
-import { openApiDocument } from "./openapi";
+import { openApiJson } from "./openapi";
 
 /** RFC 8631 discovery, while the docs are on: root, health, and the
  *  docs themselves point machines at the spec and people at /docs. */
@@ -47,7 +47,7 @@ function docsResponse(
 
 export async function openApiRoute({ ctx }: HandlerArgs): Promise<Response> {
   if (!ctx.config.apiDocsEnabled) throw notFound();
-  return docsResponse(ctx, JSON.stringify(openApiDocument(), null, 2), "application/json");
+  return docsResponse(ctx, openApiJson(), "application/json");
 }
 
 export async function llmsRoute({ ctx }: HandlerArgs): Promise<Response> {

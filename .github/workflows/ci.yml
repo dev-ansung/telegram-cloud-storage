@@ -22,4 +22,15 @@ jobs:
       # `npm run check` rebuilds web/ to verify the committed page HTML
       # is fresh, so the web dependencies must be installed too.
       - run: npm --prefix web ci
+      # test/api-docs-quickstart.test.ts executes the published curl
+      # script, so curl and jq are test dependencies. The runner image
+      # ships both today; install only if that ever stops being true.
+      # The test itself refuses to skip in CI.
+      - name: Quickstart test tools
+        run: |
+          if ! command -v curl >/dev/null || ! command -v jq >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y curl jq
+          fi
+          curl --version | head -1
+          jq --version
       - run: npm run check
