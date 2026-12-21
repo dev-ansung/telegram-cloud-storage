@@ -4,6 +4,7 @@
 // single-upload-idempotency.test.ts; chunks here are 16 bytes.
 
 import { describe, expect, it } from "vitest";
+import { logText } from "./setup";
 import {
   direct,
   errorCode,
@@ -173,7 +174,7 @@ describe("POST /api/files (§8.8)", () => {
     expect(s.h.testEnv.mock.messageCount()).toBe(1);
   });
 
-  it("root uploads as its own owner, and telemetry keeps no name or key", async () => {
+  it("root uploads as its own owner, and logs keep no name or key", async () => {
     const s = await setupSingle();
     const res = await postFile(s, s.h.admin, "quiet-name.txt", utf8("root"), { key: "quiet-key" });
     expect(res.status).toBe(201);
@@ -181,17 +182,8 @@ describe("POST /api/files (§8.8)", () => {
     expect((await s.h.call("GET", `/api/files/${id}`, { token: s.alice.token })).status).toBe(404);
     const listed = await s.h.call("GET", "/api/files", { token: s.h.admin });
     expect((listed.json.files as Array<{ file_id: string }>).map((f) => f.file_id)).toContain(id);
-    // Telemetry flushes behind the response; wait for this route's row.
-    let rows: Array<Record<string, unknown>> = [];
-    for (let i = 0; i < 50 && !rows.some((r) => r.name === "POST /api/files"); i++) {
-      const all = await s.h.testEnv.db.prepare("SELECT * FROM telemetry_events").all();
-      rows = all.results as Array<Record<string, unknown>>;
-      if (!rows.some((r) => r.name === "POST /api/files")) {
-        await new Promise((r) => setTimeout(r, 10));
-      }
-    }
-    expect(rows.some((r) => r.name === "POST /api/files")).toBe(true);
-    expect(JSON.stringify(rows)).not.toContain("quiet-name");
-    expect(JSON.stringify(rows)).not.toContain("quiet-key");
+    expect(logText()).toContain('"route":"POST /api/files"');
+    expect(logText()).not.toContain("quiet-name");
+    expect(logText()).not.toContain("quiet-key");
   });
 });

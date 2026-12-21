@@ -28,7 +28,7 @@ export interface AdminFileRow {
   bot_name: string | null;
   cleanup_job_id: string | null;
   cleanup_status: string | null;
-  /** Nulls = system file (telemetry archive). */
+  /** Nulls = system file (internal or legacy). */
   owner_id: string | null;
   owner_name: string | null;
 }

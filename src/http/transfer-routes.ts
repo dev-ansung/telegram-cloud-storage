@@ -8,7 +8,7 @@ import { HttpError, badRequest } from "./errors";
 import { type HandlerArgs, jsonResponse, readBoundedBody, routeParam } from "./route-helpers";
 
 export async function putUploadPart({ request, ctx, params, url }: HandlerArgs): Promise<Response> {
-  ctx.telemetry.authType = "signed";
+  ctx.log.authType = "signed";
   const uploadId = routeParam(params, "uploadId");
   const partNumber = Number(routeParam(params, "part"));
   if (!Number.isSafeInteger(partNumber) || partNumber < 0) {
@@ -48,7 +48,7 @@ export async function getTransferDownload({
   params,
   url,
 }: HandlerArgs): Promise<Response> {
-  ctx.telemetry.authType = "signed";
+  ctx.log.authType = "signed";
   const fileId = routeParam(params, "fileId");
   const token = url.searchParams.get("token") ?? "";
   const capability = await verifyCapability(token, ctx.signingSecret);

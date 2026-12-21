@@ -2,16 +2,23 @@
 
 ## Unreleased
 
-- **Telemetry: one row per request** — DB and Telegram calls fold
-  into counters on the request row (counts, durations, slowest query,
-  first error) instead of a D1 row each, cron writes only when it did
-  work or failed, and migration `0011_telemetry_indexes.sql` drops
-  the three telemetry indexes no query used. A telemetry row goes
-  from about six D1 rows written to about three, and telemetry volume
-  now scales with requests, not queries — the old shape could spend
-  the free tier's 100,000 rows written/day on logging. Old hot days
-  and archives stay readable; the code runs before or after the
-  migration. Given up: the per-call timeline. TECHNICAL.md §17.
+- **General telemetry deleted; Telegram errors kept** — Cloudflare
+  already records requests, status, CPU, exceptions, D1 rows, and
+  cron runs, so per-request history is now one structured
+  `console.log` line in Workers Logs (route template, status,
+  duration, scope, owner/token IDs, Telegram counts; no tokens,
+  filenames, query strings, or aliases; invocation logs off) at zero
+  D1 cost. Migration `0012_telegram_errors.sql` drops
+  `telemetry_events` and `telemetry_archives` and adds the one
+  durable table: Bot API failures that exhausted their retries,
+  capped per request, 30 days, root-only at `GET /api/telegram-errors`
+  and under Settings → Bots. The telemetry tab, API, and encrypted
+  archive exporter are gone; old archive files stay as ordinary
+  system files root can delete. Code runs before the migration is
+  applied — error logging degrades to console lines. `0011` is
+  superseded by `0012` but stays in the migration chain. Given up:
+  request history past Workers Logs retention and the in-app audit
+  view. TECHNICAL.md §17.
 
 - **Single-request upload** — `POST /api/files?filename=...` with raw
   bytes publishes a file of one chunk or less (16 MiB by default) in
@@ -27,7 +34,7 @@
   single-part user document (single-request or multipart) goes up
   under its sanitized logical filename and validated MIME type,
   still `sendDocument`, never transcoded. Guest submissions,
-  telemetry archives, and multi-part files stay opaque; dedup sends
+  internal files, and multi-part files stay opaque; dedup sends
   nothing, so the first physical upload wins and D1 keeps every
   logical name. Future uploads only, no migration. Channel readers
   may then see those names and types. TECHNICAL.md §8.9.
@@ -38,7 +45,7 @@
   dispatch tables and the builder refuses an undocumented route;
   scopes are probed behaviourally in tests, and a fresh-agent test
   runs upload → resume → complete → download from the docs alone.
-  Public by default, no console and no token field, no telemetry rows;
+  Public by default, no console and no token field, no database rows;
   `ENABLE_API_DOCS=false` hides all of it. [TECHNICAL.md](./TECHNICAL.md)
   §11.4.
 

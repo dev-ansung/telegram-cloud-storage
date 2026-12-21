@@ -1,6 +1,7 @@
 import { AddBotDialog } from "@/components/AddBotDialog";
 import { EditBotDialog } from "@/components/EditBotDialog";
 import { LoadBalancingChart } from "@/components/LoadBalancingChart";
+import { TelegramErrorsCard } from "@/components/TelegramErrorsCard";
 import { TokensCard } from "@/components/TokensCard";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -162,6 +163,8 @@ export function SettingsTab({
           </div>
         </CardContent>
       </Card>
+
+      <TelegramErrorsCard token={token} channels={channels} />
 
       <TokensCard token={token} />
 

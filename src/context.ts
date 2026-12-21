@@ -1,9 +1,8 @@
 // Application context shared by all services (TECHNICAL.md §3).
 // Built once per request/cron run from the Worker Env: validated
-// config, master key material, signing secret, wrapped D1 binding
-// (every DB call folds into telemetry), raw D1 binding (telemetry sink
-// and archive manifest), telemetry buffer, and a Telegram client
-// factory that reports every Bot API attempt to the buffer.
+// config, master key material, signing secret, the D1 binding, the
+// in-memory request log (§17), and a Telegram client factory that
+// reports every Bot API attempt to that log.
 
 import type { AuthContext } from "./auth/middleware";
 import {
@@ -12,21 +11,19 @@ import {
   parseConfig,
   requireSigningSecret,
 } from "./config";
+import { RequestLog } from "./observability";
 import type { TelegramClientFactory } from "./telegram/client";
 import { createTelegramClient } from "./telegram/client";
-import { wrapDb } from "./telemetry/db";
-import { TelemetryBuffer } from "./telemetry/events";
 
 export interface AppContext {
   db: D1Database;
-  rawDb: D1Database;
   config: AppConfig;
   signingSecret: string;
   masterKey: CryptoKey;
   masterKeyBytes: Uint8Array;
   masterKeyVersion: string;
   telegramFactory: TelegramClientFactory;
-  telemetry: TelemetryBuffer;
+  log: RequestLog;
   /** Authenticated token (and its owner) for this request; null for
    *  cron/system work and signed transfer routes (auth/ownership.ts). */
   actor: AuthContext | null;
@@ -69,39 +66,25 @@ export async function buildContext(env: Env, overrides?: ContextOverrides): Prom
   });
   const master = await importMasterKeyMaterial(env.MASTER_ENCRYPTION_KEY);
   const now = overrides?.now ?? (() => new Date());
-  const telemetry = new TelemetryBuffer(overrides?.requestId ?? crypto.randomUUID(), now);
+  const log = new RequestLog(overrides?.requestId ?? crypto.randomUUID());
   const baseFactory = overrides?.telegramFactory ?? createTelegramClient;
   const telegramFactory: TelegramClientFactory = (token, maxConcurrent, options) =>
     baseFactory(token, maxConcurrent, {
       channelId: options?.channelId ?? null,
       observer: (event) => {
-        telemetry.record({
-          category: "telegram",
-          name: event.method,
-          outcome: event.outcome,
-          durationMs: event.durationMs,
-          statusCode: event.errorCode,
-          errorCode: event.errorKind,
-          channelId: event.channelId,
-          bytes: event.bytes,
-          detail: {
-            attempt: event.attempt,
-            retry_after_seconds: event.retryAfterSeconds,
-          },
-        });
+        log.recordTelegram(event);
         options?.observer?.(event);
       },
     });
   return {
-    db: wrapDb(env.DB, telemetry),
-    rawDb: env.DB,
+    db: env.DB,
     config,
     signingSecret: requireSigningSecret(env.SIGNING_SECRET),
     masterKey: master.key,
     masterKeyBytes: master.bytes,
     masterKeyVersion: "1",
     telegramFactory,
-    telemetry,
+    log,
     actor: null,
     now,
   };

@@ -55,7 +55,7 @@ export const UPLOAD_OPERATIONS: Record<string, JsonObject> = {
       "failures: 400 empty body or invalid name/type, 422 no_destination, " +
       "429 over 32 live sessions, 502 when Telegram fails (with a key, the " +
       "retry resumes the same session).\n\n" +
-      "The filename rides in the URL. Application telemetry records only the " +
+      "The filename rides in the URL. The app log records only the " +
       "route template, but external access logs (a proxy, Cloudflare) may " +
       "capture the name; use multipart when the name itself is sensitive.",
     auth: scoped("uploads:create", "uploads:complete"),

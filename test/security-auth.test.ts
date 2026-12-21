@@ -1,6 +1,6 @@
 // Negative authorization matrix (issue #8, P0): every scoped REST
 // route and MCP tool refuses a token without its scope, 11 of 12
-// scopes is not root, telemetry is root-only, a read-only status check
+// scopes is not root, Telegram errors are root-only, a read-only status check
 // mints no write capability, and signed capabilities authorize exactly
 // one subject, scope, and method. Ownership-by-ID negatives live in
 // ownership*.test.ts; this file is the scope layer.
@@ -35,10 +35,7 @@ const REST_ROUTES: Array<[string, string]> = [
   ["GET", "/api/tokens"],
   ["POST", "/api/tokens"],
   ["DELETE", "/api/tokens/tok_x"],
-  ["GET", "/api/telemetry/events"],
-  ["GET", "/api/telemetry/summary"],
-  ["GET", "/api/telemetry/archives"],
-  ["GET", "/api/telemetry/archives/2026-12-10/download"],
+  ["GET", "/api/telegram-errors"],
   ["GET", "/api/channels"],
   ["POST", "/api/channels"],
   ["GET", "/api/channels/ch_x"],
@@ -113,12 +110,12 @@ describe("scope matrix", () => {
         null,
         new Date().toISOString(),
       );
-      for (const path of ["/api/tokens", "/api/admin/files", "/api/telemetry/summary"]) {
+      for (const path of ["/api/tokens", "/api/admin/files", "/api/telegram-errors"]) {
         const res = await h.call("GET", path, { token: almost });
         expect(res.status, `missing ${missing}: ${path}`).toBe(403);
       }
     }
-    expect((await h.call("GET", "/api/telemetry/summary", { token: h.admin })).status).toBe(200);
+    expect((await h.call("GET", "/api/telegram-errors", { token: h.admin })).status).toBe(200);
   });
 });
 

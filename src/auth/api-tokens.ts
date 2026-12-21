@@ -148,7 +148,7 @@ export async function verifyApiToken(
   if (!timingSafeEqual(stored, candidate)) return null;
   // last_used_at is a "recently seen" hint, not an audit log: writing
   // it on every request makes every read a D1 write. Five minutes of
-  // staleness is plenty; telemetry carries the precise history.
+  // staleness is plenty; Workers Logs carry the precise history.
   const staleBefore = new Date(Date.parse(now) - 5 * 60_000).toISOString();
   // A missing suffix (pre-0010 row) is worth the write now: this request
   // is the one moment the plaintext is in hand to backfill it from.

@@ -90,7 +90,7 @@ re-render. In particular, never draw:
 - synchronous physical deletion — cleanup is async, and a
   `still_referenced` item deleted nothing;
 - failover for a rate-limited origin bot, or encryption of file
-  chunks (bot credentials and telemetry archives are encrypted;
+  chunks (bot credentials are encrypted;
   chunks are not — that sentence belongs in SECURITY context,
   not pitch material);
 - a setup order the wizard does not run (Telegram is verified

@@ -28,7 +28,7 @@ health polling, alerting (§10.3, §12, §13, §18.4).
    download emits them. An integrity failure is final.
 4. Bot tokens exist in plaintext only in a request that submits one
    and in memory while calling Telegram. D1 holds ciphertext;
-   responses, telemetry, and errors never carry them, signed
+   responses, logs, and errors never carry them, signed
    capabilities, or Telegram file URLs.
 5. State transitions that race (complete/cancel/expire, delete,
    chunk reuse/retirement, cleanup claim) are conditional SQL
@@ -39,8 +39,7 @@ health polling, alerting (§10.3, §12, §13, §18.4).
 ## 3. Components
 
 Architecture diagram and plane split: [DESIGN.md](./DESIGN.md#2-metadatadata-plane-separation-d1-is-the-map-telegram-is-the-bytes) §2. Cron
-`*/5` runs cleanup, expiry, redemption retention, telemetry
-archival (§16).
+`*/5` runs cleanup, expiry, and retention (§16).
 
 `buildContext` validates config and both secrets before routing,
 so invalid config makes **every** route 500, including `/healthz`
@@ -57,7 +56,7 @@ and the pages.
 | `src/telegram/` | Bot API client, error classification, retries |
 | `src/auth/`, `src/crypto/` | API tokens, HMAC capabilities, AES-GCM |
 | `src/db/` | All SQL, grouped by concern |
-| `src/mcp/`, `src/telemetry/` | MCP transport/tools; events, archive, routes |
+| `src/mcp/`, `src/observability.ts` | MCP transport/tools; log line, Telegram errors (§17) |
 | `web/` | Page source: React `/` and `/dashboard`, framework-free `/request` (separate package) |
 | `migrations/`, `test/` | D1 migrations; Vitest suite (mock Telegram, fake D1, mocked setup wizard) |
 | `scripts/` | Setup wizard (`setup.mjs`, `setup/`), deploy config detection, web-freshness check, screenshots |
@@ -210,13 +209,14 @@ names and tombstones, §12.5), `0009_alias_key_generation` (the
 signing-secret generation each name was minted under; rows from
 before it stay NULL and fail closed, never backfilled — names live
 15 minutes by default, 24 hours at the cap, and their tombstones
-stay). Upgrade = apply new migrations, then
+stay), `0010_token_suffix`, `0011_telemetry_indexes`,
+`0012_telegram_errors` (drops the telemetry tables, §17). Upgrade =
+apply new migrations, then
 deploy promptly — old code running against 0006 inserts NULL
 session/file owners, which read as system. There is no downgrade
 path. 0004 backfills active files and live staging only, and does
 not merge historical duplicates. 0006 seeds a `Default` owner
-(`owner_default`) and backfills everything to it except telemetry
-archive files/sessions, which stay NULL (system, §12).
+(`owner_default`) and backfills everything to it except system files/sessions, which stay NULL (§12).
 
 | Table | Holds |
 |---|---|
@@ -228,7 +228,7 @@ archive files/sessions, which stay NULL (system, §12).
 | `upload_invitations` | One redemption row per guest link: reserved session, guest-secret hash, fingerprint (§12.4) |
 | `share_aliases` | One row per memorable name, ever: type, owner, claims or tombstone (§12.5) |
 | `cleanup_jobs`, `cleanup_job_items` | Durable deletion work (§10.2) |
-| `telemetry_events`, `telemetry_archives` | Hot events; archive manifest (§17) |
+| `telegram_errors` | Bot API failures that exhausted retries (§17) |
 
 ### 7.3 Schema rules
 
@@ -447,7 +447,7 @@ place, so the same key resumes once the block clears. Without a key,
 repeats can create distinct logical files, and a failed attempt is
 cancelled best-effort so no live session is left behind.
 
-The filename rides in the URL. Telemetry records only the route
+The filename rides in the URL. The log line records only the route
 template (`POST /api/files`) — no query string, name, key, or body in
 application logs — but external access logs (a proxy, Cloudflare) may
 capture the name. Multipart keeps it in a body; use that when the name
@@ -469,7 +469,7 @@ sanitized logical filename and validated MIME type, whether it
 arrived single-request (§8.8), multipart, or from an MCP-created
 session — all three land at the same boundary. Provenance is the
 session's `created_by_token_id`: guest sessions (an owner, no actor),
-system uploads such as telemetry archives (neither), and pre-`0005`
+internal system uploads (neither), and pre-`0005`
 sessions carry null, so guest submissions and internal files stay
 opaque, as does every multi-part file. The name was sanitized and the
 type validated at creation; sanitization runs again at the boundary,
@@ -684,7 +684,7 @@ Success is 200 unless shown. "Admin" = all 12 scopes.
 | GET | `/api/me` | any token | `{id, name, scopes, owner_id, owner_name}` |
 | GET, POST | `/api/tokens` | admin | POST 201, plaintext once (§12.1) |
 | DELETE | `/api/tokens/{id}` | admin | Revoke |
-| GET | `/api/telemetry/events`, `/summary`, `/archives`, `/archives/{day}/download` | admin | §17; operator data, root-only |
+| GET | `/api/telegram-errors` | admin | §17; recent Bot API failures, root-only |
 | GET | `/api/channels`, `/api/channels/{id}` | `channels:read` | Safe metadata, incl. `chat_id` |
 | POST | `/api/channels` | `channels:write` | 201; `{chat_id, bot_token, name?, priority?, enabled?}` |
 | GET | `/api/channels/{id}/health` | `channels:read` | §5.3; 200 even when unreachable |
@@ -696,7 +696,7 @@ Success is 200 unless shown. "Admin" = all 12 scopes.
 ### 11.2 Response and error conventions
 
 Errors: `{"error": {"code", "message", "request_id"}}`, where
-`request_id` is a per-request UUID (also the telemetry key).
+`request_id` is a per-request UUID (also the log line's key, §17).
 Internal and upstream bodies are never echoed; Telegram failures
 that propagate map by kind to fixed messages (400
 `invalid_resource`, 401, 403, 429 `rate_limited`, 502
@@ -734,7 +734,7 @@ gotchas, MCP tools read from the tool metadata), `/docs` and
 JavaScript, no console, no token field), `/swagger` → `/docs`.
 `ENABLE_API_DOCS=false` (or `0`) makes all five a plain 404 and
 drops the `Link: service-desc/service-doc` headers root, `/healthz`,
-and the docs otherwise carry. No-store, no telemetry rows (§17.1),
+and the docs otherwise carry. No-store, no D1 rows (§17),
 strict CSP on the HTML. Nothing instance-specific is in them:
 defaults are labelled defaults, examples synthetic, and a broken
 config still 500s them like every route.
@@ -781,8 +781,7 @@ and can still go stale where no test reads them.
 
 Scopes say what a token may do; its **owner** says whose files.
 Every token belongs to exactly one owner; sessions and files carry
-their creator token's owner. A NULL owner is the system (telemetry
-archives, §17.2). Owner names are unique case-insensitively; owners
+their creator token's owner. A NULL owner is a system or legacy row (§17.2). Owner names are unique case-insensitively; owners
 are never deleted; no quota or transfer, and the only sharing is
 a short-lived capability link (§12.3–§12.5).
 
@@ -794,7 +793,7 @@ can read the operator's files. Separate apps and people get
 separate owners; `GET /api/me` verifies which owner a token got.
 `owner_default` ("Default") is seeded by migration 0006 on every
 install: pre-ownership files, sessions, and tokens were assigned
-to it (telemetry archives excepted), and bootstrap inserts default
+to it (system rows excepted), and bootstrap inserts default
 to it, so it normally holds the operator's personal files. There
 is no transfer API: moving a file between owners is a re-upload
 under the target owner — new file ID, references updated by the
@@ -816,7 +815,7 @@ invitation, ops tokens) lives in `GET /docs#ownership-pattern`.
 - **Signed capabilities are not re-checked against ownership**
   (§12.3): minting is checked, using is not.
 - **Still instance-wide:** dedup (§8.7, with its chunk-existence
-  leak), `stats:read` aggregate counts (telemetry itself is
+  leak), `stats:read` aggregate counts (Telegram errors are
   root-only, §17), and the bot
   pool — `channels:*`/`credentials:write` are not per-owner.
   Idempotency keys are per-owner (§8.1).
@@ -947,8 +946,8 @@ run, oldest first, never one whose session is live), and the session follows the
 
 **Guarantees and limits.** At most one session per invitation, into
 the issuing owner, under every existing budget; no capability or
-guest secret in telemetry (routes are patterns, bodies and headers
-are never recorded, §17) or third-party resources. A link is a bearer
+guest secret in a log line (routes are templates, bodies and
+headers are never recorded, §17) or third-party resources. A link is a bearer
 secret: whoever redeems it first, in whatever browser, is the guest —
 forwarding risk is the sender's, bounded by 15 minutes and one file.
 Stateless links are not individually revocable (§12.3): let it
@@ -998,8 +997,7 @@ URL or invitation, expiry never renewed, guest identity and the
 signed transfer path (Range and headers are §9's); guest redirects
 to `/request#<capability>`, fragment only. Both `302`, `no-store`,
 `no-referrer`. Resolution reads one primary-key row (plus the file
-row for a download) and writes no alias state; a resolved link gets
-the usual best-effort telemetry flush, a guess gets no rows at all
+row for a download) and writes no alias state or any other row
 (§17).
 
 **Bound to a key generation.** Claims at rest have one failure a
@@ -1060,12 +1058,12 @@ insert: 50 live aliases and 200 creations per owner per rolling day
 **Fail closed, no oracle.** Missing, malformed, expired, revoked,
 wrong type, another key generation, and deleted or re-owned target
 are one generic 404.
-Unauthenticated 404s write no telemetry rows (§17), so guessing
-names costs the database nothing; a resolved link records only its
-route pattern (`GET /s/:alias` — the name is never a resource ID,
-and mint/revoke carry it in bodies). The alias does ride in a request
-path, so platform access logs can hold it: that is the feature's
-price, stated in SECURITY.md.
+Guessing names costs the database nothing: resolution writes no
+rows, and a log line records only the route template
+(`GET /s/:alias`; mint/revoke carry the name in bodies, invocation
+logs are off, §17). The alias does ride in a request path, so other
+platform products the operator enables can hold it: that is the
+feature's price, stated in SECURITY.md.
 
 **Revocation, and its limit.** The minter's owner, the file's owner,
 or root, with the type's scope (`files:download` / `uploads:create`);
@@ -1079,15 +1077,14 @@ dialog that minted it revokes it.
 
 AES-256-GCM, 32-byte `MASTER_ENCRYPTION_KEY`, fresh 12-byte nonce
 per encryption, AAD `credential_id|bot_identity_id|version`.
-Telemetry archives use a domain-separated subkey (§17).
 
 ### 13.1 What does not exist
 
 Key version is hardcoded `"1"`: no master-key rotation or
 re-encryption tool, and no signing-secret rotation beyond "change
 it and break outstanding links" — signed and short alike (§12.5) (why manual: [DESIGN.md](./DESIGN.md#13-alternatives-and-trade-offs)
-§13). Losing the master key loses every stored bot token and
-telemetry archive; recovery is re-entering bot tokens by hand. Back
+§13). Losing the master key loses every stored bot token;
+recovery is re-entering bot tokens by hand. Back
 the key up offline; D1 backup/restore is documented in
 [docs/SETUP.md](docs/SETUP.md#backups), not rehearsed (§18.4).
 
@@ -1140,7 +1137,7 @@ request always answers JSON. `MCP-Protocol-Version` is optional, an
 unsupported value 400; notifications answer 202, empty.
 
 MCP is a subset of REST, not parity: **no token management,
-telemetry, admin files/metadata, channel health, `/api/me`, or
+Telegram errors, admin files/metadata, channel health, `/api/me`, or
 authenticated content download.** Bytes never move through MCP.
 
 ### 15.1 Tool inventory
@@ -1196,99 +1193,81 @@ The numeric vars must be positive integers and both boolean vars
 one of `true`/`false`/`1`/`0`; anything else is a config error
 (500 everywhere) — a typo must not silently publish or hide docs,
 or expose filenames. Cron `*/5 * * * *` runs cleanup, then expired-
-upload reclaim, then telemetry archive/prune, in that order — a
-failure stops the later steps that run.
+upload reclaim, redemption and alias retention, then the Telegram
+error prune (§17), in that order — a failure stops the later steps
+that run.
 
-## 17. Telemetry and operations
+## 17. Observability and operations
 
-Local only, no phone-home ([DESIGN.md](./DESIGN.md#11-hotcold-telemetry-tiering-d1-days-encrypted-telegram-archives) §11). One event shape
-(UTC day, request ID, sequence, category, name, outcome, duration,
-status/error code, actor/channel/resource IDs, bytes, small
-`detail`), and at most one row per HTTP request or cron run that did
-work, flushed best-effort — telemetry failure never fails the
-operation; rows can be lost. DB and Telegram calls are never rows:
-D1 bills rows written per table row plus per index against the free
-tier's 100,000/day, so a row per query made telemetry the dominant
-writer. Calls fold in memory into the request row's `detail`; what
-that gives up is the per-call timeline — ordering, per-query
-durations beyond the slowest, retry-by-retry Telegram history.
+The platform is the request log; D1 keeps only what the platform
+cannot see ([DESIGN.md](./DESIGN.md#11-observability-the-platform-logs-requests-d1-keeps-telegram-failures) §11).
+Cloudflare already records requests, status, CPU, exceptions, D1
+rows read/written, and cron runs. On top of that, each request and
+cron run emits one structured `console.log` JSON line to Workers
+Logs (7-day retention on the free tier, zero D1 cost), and a Bot API
+failure that exhausted its retries writes one `telegram_errors`
+row. Nothing else is stored, and there is no phone-home: Workers
+Logs are the operator's own Cloudflare account.
 
-### 17.1 Event capture
+Why not a table: D1's free tier allows 100,000 rows written/day,
+counting indexes, and a per-request telemetry table competed with
+file metadata for that budget to answer questions Cloudflare
+already answers. It was deleted in migration `0012`, encrypted
+archives and dashboard tab included. Telegram is the blind spot —
+it holds the bytes and Cloudflare sees an outbound fetch — so its
+failures stay durable and queryable.
 
-- **HTTP:** one row per request that gets a context (config failures
-  before that are not recorded), named by route template, e.g.
-  `GET /api/files/:id`. Health checks, CORS preflights,
-  unauthenticated 404s, and the static API docs (§11.4) write no
-  rows at all — scanner noise must not be able to write D1 at will;
-  authenticated and signed-link 404s are kept.
-- **DB, aggregated:** calls through the app-context wrapper only —
-  `db_calls` (a batch is one call, `db_statements` when they differ),
-  total and max duration, the slowest call as verb/table/SQL-template
-  fingerprint, rows read/written where D1 reported them, and on
-  failure the error count plus the first error's code and call. The
-  telemetry sink and archive reads/writes use the raw binding and are
-  not counted, so this is not literally every DB call.
-- **Telegram, aggregated:** every Bot API attempt including retries
-  and file downloads — `telegram_calls`, methods with counts, total
-  and max duration, bytes, the largest `retry_after`, and on failure
-  the error count plus the first error's kind, method, and status. A
-  request that retried and then succeeded is an `ok` row carrying
-  `telegram_errors`. `channel_id` is set when exactly one bot was
-  touched; a striped request gets `telegram_channels` instead.
-- **System:** cron, work-or-error only. A run that did something
-  writes one row counting what (cleanup jobs/items, expired uploads,
-  redemptions, aliases, the archived day, pruned rows, the archive
-  sub-event flattened under `telemetry_archive_*`); a failed run one
-  error row naming the work that landed first; a no-op run — nearly
-  all of the 288 a day — nothing. No heartbeat: yesterday always gets
-  an archive manifest, so a live cron still leaves about a row a day,
-  and a dead one shows up as a missing archive.
+### 17.1 The log line
 
-No field holds headers, query strings, bodies, parameter values,
-filenames, chat IDs, signed URLs, Telegram file IDs/paths, or
-secrets. Caller-influenced fields are bounded once, at the buffer:
-names and detail strings truncated and stripped of control
-characters, an ID that is not ID-shaped dropped, an MCP method kept
-only if protocol-shaped. Audit is a filter
-(authenticated mutating HTTP events; mutating MCP tool calls count,
-read-only ones don't), not a separate log.
+One line per request that gets a context, emitted when the response
+stream completes, disconnects, or errors, so a download's bytes and
+Telegram calls are in its line: `request_id`, route template (e.g.
+`GET /api/files/:id`, `POST /mcp tools/call create_upload`, or
+`<method> unmatched`), status, outcome, duration, error code, auth
+type, scope, owner and token IDs, response bytes, Telegram call and failure
+counts. Cron logs one line per run with its work counts. Config
+failures before a context exists log nothing here; Cloudflare still
+records the exception.
 
-Rows written before aggregation — one per DB/Telegram call, in hot
-days and archives alike — keep the same shape and stay readable. The
-`db`/`telegram` category filters match those rows and request rows
-carrying the counters; `summary` counts `db_calls`,
-`telegram_calls`, and `telegram_errors` from both, so a day spanning
-the change sums without double-counting. One index serves the table,
-`(day, created_at, seq)` (migration 0011 dropped the rest): every
-query loads or seeks by day and filtering happens in memory over that
-day, so a telemetry row costs about three rows written — table,
-primary key, day index. The code runs identically before 0011 is
-applied; the migration is only the write saving.
+No tokens, filenames, query strings, bodies, headers, aliases,
+signed URLs, chat IDs, Telegram file IDs/paths, or raw upstream
+text — templates and internal IDs only. An MCP method is kept only
+if protocol-shaped, a tool name only if real. Invocation logs are
+disabled in the Worker config for the same reason: they carry
+request URLs, and URLs here can hold a share alias (§12.5) or a
+filename (§8.8). Other platform products the operator enables
+(analytics, a proxy) are outside this boundary.
 
-Queries (root-only — events name every owner's activity;
-`GET /api/stats` stays `stats:read` bare aggregates): `events` takes `day` (default today UTC),
-`limit` 1–500 (100), `offset`, `category`, `name` (substring),
-`outcome`, `request_id`, `channel_id`, `audit=1`; newest first.
-`summary` takes `day`. `archives` lists the manifest;
-`archives/{day}/download` returns decrypted JSONL, `no-store`,
-never via signed URL. Future days 400; missing archive 404;
-incomplete archive 409 `archive_not_ready`.
+What this gives up, plainly: request history past Workers Logs
+retention, an in-app audit view, and per-query DB detail. Audit
+questions within retention are a Workers Logs filter on scope,
+owner, and route.
 
-### 17.2 Retention and cold archive
+### 17.2 Telegram errors
 
-Days are UTC. Cron archives the oldest unarchived complete day,
-one per run (empty yesterday gets a manifest row too), and prunes
-hot rows only for archived days older than yesterday — so today
-and yesterday stay hot, and an archive failure keeps the rows. An
-archive is a regular file, `telemetry-YYYY-MM-DD.jsonl.gz.enc`,
-uploaded through the normal path: JSONL → gzip → AES-256-GCM with
-a domain-separated master subkey. Cron has no actor, so the file is
-system-owned (NULL): absent from every normal listing, visible in
-the admin listing under the `system` filter, and reachable or
-deletable directly only by root, like every telemetry route.
-Aggregate stats still count archive files. Reading an old day buffers and decrypts the whole day in the
-Worker — the one whole-file buffer in the codebase — with no
-decrypted cache.
+`telegram_errors`: one row per Bot API failure with no retry left —
+non-retryable, or retries exhausted — with method, stable error
+kind, Telegram error code, attempts, `retry_after`, internal bot
+ID, final-attempt duration, and the `request_id` joining it to the
+log line. Successes, recovered retries, and client cancellations
+write nothing. At most 10 rows per request, so an outage failing
+every chunk of a transfer is one incident, not a flood; the log
+line carries the full failure count. Integer primary key, no
+secondary index: the list orders by ID and the prune scans a table
+that grows only on failure. Cron deletes rows past 30 days, at most
+500 a run.
+
+Writes and reads are best-effort: a missing table (migration not
+yet applied) or a capped D1 never fails a storage operation, a cron
+run, or the dashboard — `GET /api/telegram-errors` answers
+`{available: false, errors: []}` until the table exists. The
+endpoint is root-only (`limit` 1–200, default 50, newest first);
+`GET /api/stats` stays `stats:read` bare aggregates. The dashboard
+shows the latest 20 under Settings → Bots.
+
+Archive files a pre-`0012` install already stored in Telegram stay
+where they are: ordinary NULL-owner files, visible in the admin
+listing under `system`, deletable by root. Nothing reads them.
 
 ### 17.3 Still missing
 
@@ -1310,17 +1289,18 @@ and re-placement, signing and AES-GCM, tokens/presets, CORS,
 router/pages, upload races (complete/cancel/expire, concurrent
 parts), single-request upload (limits, streamed bound, content-bound
 idempotency races and recovery, the published curl executed; §8.8),
-filename preservation (flag off/on on both paths, guest, archive,
+filename preservation (flag off/on on both paths, guest, system,
 multi-part, first-upload-wins, the real client's form; §8.9),
 dedup reuse/retirement races, download failover and abort,
 cleanup leases, ownership (isolation, root, system rows, 0006
 backfill), admin files/metadata, guest links (concurrent/competing
 redemption, recovery after refused creation, isolation, retention,
-telemetry leakage, QR decode, recovery from local state after
+log leakage, QR decode, recovery from local state after
 invitation expiry), memorable aliases (pinned entropy, rejection
-sampling, fail-closed matrix, tombstones, limits, telemetry leakage,
+sampling, fail-closed matrix, tombstones, limits, log leakage,
 signing-secret rotation and pre-`0009` rows, naming-scheme
-independence), telemetry (one row per request, cron work-or-error, pre-aggregation days)/archives, API docs (OpenAPI validator, route
+independence), observability (no per-request rows, failure-only
+Telegram errors, missing-table degradation, log redaction; §17), API docs (OpenAPI validator, route
 parity, behavioural scope probes, representative schemas, MCP
 transport headers, fresh-agent flow, the published curl quickstart
 executed verbatim; §11.4), MCP
@@ -1330,14 +1310,14 @@ only for scriptable types; 200/206/HEAD, both routes), negative
 scope matrix over every REST route and MCP tool, 11-of-12-is-not-root,
 capability misuse, credential floors, session/chunk/cron budgets,
 stranded-job requeue, retained shared chunks, public-channel
-refusal, telemetry bounds. Setup (`setup-*.test.mjs`): wizard
+refusal, write bounds. Setup (`setup-*.test.mjs`): wizard
 against mocked Wrangler/Telegram/Cloudflare — credentials, marker
 discovery, config merge/preservation, resume, smoke transfer; not a
 fresh Cloudflare account.
 
 Not covered: real Telegram or Cloudflare behavior. Live verification
 is the operator's own deployment, by hand — striped upload, verified
-download, Range, cleanup, telemetry archival. No automated live
+download, Range, cleanup. No automated live
 suite, no load test; mock permissions, rate limits, and `file_id`
 rules are assumed, not proven.
 

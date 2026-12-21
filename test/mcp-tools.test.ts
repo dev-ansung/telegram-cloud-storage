@@ -1,9 +1,10 @@
 // MCP tool lifecycle tests (TECHNICAL.md §15): channel admin, signed
 // URL upload/download byte flow, delete/cleanup, cancel, disable, and
-// secret redaction across outputs and telemetry.
+// secret redaction across outputs and log lines.
 
 import { describe, expect, it } from "vitest";
 import { initialize, makeMcpHarness, structured } from "./mcp-helpers";
+import { logText } from "./setup";
 import { TEST_BOT_TOKEN, TEST_BOT_TOKEN_V2, TEST_CHAT_ID, utf8 } from "./test-context";
 
 describe("MCP tools", () => {
@@ -129,14 +130,11 @@ describe("MCP tools", () => {
     const disabled = await h.tool(h.admin, "disable_channel", { channel_id: channelId });
     expect(structured(disabled.result).enabled).toBe(false);
 
-    // Telemetry must contain no secrets, signed capabilities, filename,
+    // Log lines must contain no secrets, signed capabilities, filename,
     // or chat ID from any of the MCP calls above.
     await new Promise((resolve) => setTimeout(resolve, 100));
-    const rows = await h.testEnv.db
-      .prepare("SELECT name, detail_json FROM telemetry_events")
-      .all<{ name: string; detail_json: string }>();
-    const telemetryText = JSON.stringify(rows.results ?? []);
-    expect(telemetryText).toContain("tools/call create_upload");
+    const logs = logText();
+    expect(logs).toContain("tools/call create_upload");
     for (const secret of [
       h.admin,
       TEST_BOT_TOKEN,
@@ -146,7 +144,7 @@ describe("MCP tools", () => {
       "mcp-secret-name.txt",
       TEST_CHAT_ID,
     ]) {
-      expect(telemetryText).not.toContain(secret);
+      expect(logs).not.toContain(secret);
     }
   });
 

@@ -1,12 +1,12 @@
 // Request dispatch (TECHNICAL.md §11.1). The tables live in
 // route-table.ts, exact-path public handlers in public-routes.ts, and
 // domain handlers in transfer-routes, file-routes, channel-routes,
-// telemetry/routes, and mcp/server; they validate, authenticate, and
+// and mcp/server; they validate, authenticate, and
 // call services. Management endpoints require a scoped bearer token;
 // transfer endpoints require a signed capability.
 
 import { type AppContext, type Env, buildContext } from "../context";
-import { type WaitUntil, withHttpTelemetry } from "../telemetry/http";
+import { type WaitUntil, withRequestLog } from "../observability";
 import { withCors } from "./cors";
 import { errorResponseFor, notFound } from "./errors";
 import { publicRoute } from "./public-routes";
@@ -49,7 +49,7 @@ export async function handleRequest(
   } catch (error) {
     return withCors(errorResponseFor(error, requestId));
   }
-  const response = await withHttpTelemetry(
+  const response = await withRequestLog(
     ctx,
     request,
     requestId,
@@ -70,8 +70,7 @@ async function route(request: Request, ctx: AppContext, requestId: string): Prom
     if (!entry.methods.includes(method)) continue;
     const params = matchPattern(entry.pattern, parts);
     if (!params) continue;
-    ctx.telemetry.routeName = `${method} /${entry.pattern.join("/")}`;
-    ctx.telemetry.resourceId = params.id ?? params.uploadId ?? params.fileId ?? params.day ?? null;
+    ctx.log.routeName = `${method} /${entry.pattern.join("/")}`;
     return entry.handler({ request, ctx, requestId, url, params });
   }
   throw notFound();

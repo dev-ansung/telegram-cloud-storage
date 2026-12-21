@@ -21,6 +21,13 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Workers Logs hold the structured per-request line (§17 of
+  // TECHNICAL.md). Invocation logs stay off: they carry request URLs,
+  // and URLs here can carry a share alias or a filename.
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false }
+  },
   "triggers": {
     "crons": ["*/5 * * * *"]
   },

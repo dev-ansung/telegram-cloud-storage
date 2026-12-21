@@ -9,11 +9,11 @@
 // the one all-owners view.
 //
 // A null actor is trusted internal work, never an unauthenticated
-// caller: cron (cleanup, expiry, telemetry archive) and the signed
+// caller: cron (cleanup, expiry) and the signed
 // transfer routes, where the capability the route already verified is
 // the authorization. Minting a capability goes through an authenticated
 // actor and is checked, using one is not, which is what makes a signed
-// link shareable. Every bearer path (REST, MCP, telemetry) sets the
+// link shareable. Every bearer path (REST and MCP) sets the
 // actor before calling a service.
 
 import { SCOPES } from "./api-tokens";

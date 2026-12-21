@@ -1,5 +1,5 @@
 // Telegram error classification (TECHNICAL.md §14). Raw upstream
-// descriptions never reach telemetry or responses: only the stable
+// descriptions never reach logs or responses: only the stable
 // kind, error code, and retry_after are carried.
 
 export type TelegramErrorKind =

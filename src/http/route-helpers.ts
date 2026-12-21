@@ -87,9 +87,8 @@ export function routeParam(params: Record<string, string>, name: string): string
 /** Authenticate the bearer token, whatever its scopes. */
 export async function authRequest(request: Request, ctx: AppContext): Promise<AuthContext> {
   const context = await authenticate(request, ctx.db, ctx.now().toISOString());
-  ctx.telemetry.actorTokenId = context.tokenId;
   ctx.actor = context;
-  ctx.telemetry.authType = "bearer";
+  ctx.log.authType = "bearer";
   return context;
 }
 
@@ -100,7 +99,7 @@ export async function requireAuth(
   scope: string,
 ): Promise<AuthContext> {
   const context = await authRequest(request, ctx);
-  ctx.telemetry.scope = scope;
+  ctx.log.scope = scope;
   requireScope(context, scope);
   return context;
 }
@@ -113,7 +112,7 @@ export async function requireScopes(
   scopes: string[],
 ): Promise<AuthContext> {
   const context = await authRequest(request, ctx);
-  ctx.telemetry.scope = scopes.join("+");
+  ctx.log.scope = scopes.join("+");
   for (const scope of scopes) requireScope(context, scope);
   return context;
 }
@@ -126,7 +125,7 @@ export function isFullScope(scopes: string[]): boolean {
  *  existing admin tokens keep working and limited ones cannot escalate. */
 export async function requireRoot(request: Request, ctx: AppContext): Promise<AuthContext> {
   const auth = await authRequest(request, ctx);
-  ctx.telemetry.scope = "admin";
+  ctx.log.scope = "admin";
   if (!isFullScope(auth.scopes)) throw forbidden("This requires a full admin token");
   return auth;
 }

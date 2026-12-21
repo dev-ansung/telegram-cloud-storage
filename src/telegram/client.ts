@@ -95,6 +95,10 @@ export class TelegramClient implements TelegramApi {
     errorCode: number | null = null,
     retryAfterSeconds: number | null = null,
     bytes: number | null = null,
+    // #call retries transient/rate_limited up to maxRetries; every
+    // other outcome is final. Callers outside #call pass true.
+    final = outcome === "ok" ||
+      !((errorKind === "transient" || errorKind === "rate_limited") && attempt < this.#maxRetries),
   ): void {
     this.#observe({
       method,
@@ -105,6 +109,7 @@ export class TelegramClient implements TelegramApi {
       errorCode,
       retryAfterSeconds,
       bytes,
+      final,
     });
   }
 
@@ -112,7 +117,7 @@ export class TelegramClient implements TelegramApi {
     try {
       this.#observer?.({ ...event, channelId: this.#channelId });
     } catch {
-      // Telemetry must never fail a Telegram call.
+      // Observability must never fail a Telegram call.
     }
   }
 
@@ -239,11 +244,21 @@ export class TelegramClient implements TelegramApi {
         this.#attempt("downloadFileBytes", 0, started, "error", "cancelled");
         throw new CancelledError();
       }
-      this.#attempt("downloadFileBytes", 0, started, "error", "transient");
+      this.#attempt("downloadFileBytes", 0, started, "error", "transient", null, null, null, true);
       throw new TelegramError("transient", "Telegram file download failed");
     }
     if (!response.ok) {
-      this.#attempt("downloadFileBytes", 0, started, "error", "transient", response.status);
+      this.#attempt(
+        "downloadFileBytes",
+        0,
+        started,
+        "error",
+        "transient",
+        response.status,
+        null,
+        null,
+        true,
+      );
       throw new TelegramError("transient", "Telegram file download failed", response.status);
     }
     let bytes: Uint8Array;
@@ -254,7 +269,7 @@ export class TelegramClient implements TelegramApi {
         this.#attempt("downloadFileBytes", 0, started, "error", "cancelled");
         throw new CancelledError();
       }
-      this.#attempt("downloadFileBytes", 0, started, "error", "transient");
+      this.#attempt("downloadFileBytes", 0, started, "error", "transient", null, null, null, true);
       throw new TelegramError("transient", "Telegram file download failed");
     }
     this.#attempt("downloadFileBytes", 0, started, "ok", null, null, null, bytes.length);

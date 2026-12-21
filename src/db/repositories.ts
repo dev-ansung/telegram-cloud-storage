@@ -50,7 +50,7 @@ export interface FileRow {
   status: "active" | "deleting" | "deleted";
   created_at: string;
   deleted_at: string | null;
-  /** Null = system (telemetry archive), root-only. */
+  /** Null = system (internal or legacy), root-only. */
   owner_id: string | null;
 }
 

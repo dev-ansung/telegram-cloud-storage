@@ -6,7 +6,7 @@
 // - A secret name already on the Worker is preserved untouched. Its
 //   value is unknowable and unneeded.
 // - MASTER_ENCRYPTION_KEY is generated only when D1 holds no encrypted
-//   data (bot credentials, telemetry archives). Otherwise the original
+//   data (bot credentials). Otherwise the original
 //   backed-up key is required; a new one would orphan that data.
 // - SIGNING_SECRET may be generated when missing — the cost is only
 //   that previously signed links stop working, and the user is told.
@@ -37,8 +37,8 @@ function validMasterKey(value) {
 
 async function askBackedUpMasterKey(ctx) {
   ctx.ui.log(
-    "This database already holds encrypted bot credentials or telemetry " +
-      "archives, but the Worker has no MASTER_ENCRYPTION_KEY. Only the " +
+    "This database already holds encrypted bot credentials, but the " +
+      "Worker has no MASTER_ENCRYPTION_KEY. Only the " +
       "original key can read that data; setup will not invent a new one.",
   );
   for (;;) {
@@ -75,8 +75,7 @@ async function showGenerated(ctx, generated) {
   for (const [label, value] of generated) ctx.ui.log(`  ${label}: ${value}`);
   ctx.ui.log(
     "\nBack up these credentials in your password manager now. The master " +
-      "key is required to recover stored bot credentials and telemetry " +
-      "archives. Changing the signing secret invalidates existing signed " +
+      "key is required to recover stored bot credentials. Changing the signing secret invalidates existing signed " +
       "links. The admin token grants full instance access. Do not paste " +
       "these into chat, issue trackers, or logs. Setup will not save " +
       "plaintext credentials to disk.",

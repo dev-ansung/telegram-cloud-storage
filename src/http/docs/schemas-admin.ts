@@ -1,15 +1,8 @@
-// Component schemas for tokens, channels, admin files, and telemetry
-// — field for field what token-routes, channel-routes, admin-file-
-// routes, and telemetry/routes return. Bot tokens are write-only here:
+// Component schemas for tokens, channels, admin files, and Telegram
+// errors — field for field what their routes return. Bot tokens are write-only here:
 // no response schema carries one, because no response does.
 
 import { type JsonObject, arr, bool, dt, enumStr, int, nullable, obj, ref, str } from "./helpers";
-
-const counts = (description: string): JsonObject => ({
-  type: "object",
-  description,
-  additionalProperties: { type: "integer" },
-});
 
 export const ADMIN_SCHEMAS: Record<string, JsonObject> = {
   Me: obj({
@@ -156,7 +149,7 @@ export const ADMIN_SCHEMAS: Record<string, JsonObject> = {
     status: enumStr(["active", "deleting", "deleted"]),
     created_at: dt(),
     deleted_at: nullable(dt()),
-    owner_id: nullable(str("Null is the system (telemetry archives).")),
+    owner_id: nullable(str("Null is a system or legacy row.")),
     owner_name: nullable(str()),
     bot_count: int(),
     bot_name: nullable(str("Only when exactly one bot holds the file.")),
@@ -196,69 +189,22 @@ export const ADMIN_SCHEMAS: Record<string, JsonObject> = {
       }),
     ],
   },
-  TelemetryEvent: obj(
+  TelegramError: obj(
     {
-      id: str(),
+      id: int(),
       created_at: dt(),
-      day: str("UTC day, YYYY-MM-DD."),
-      request_id: str(),
-      seq: int(),
-      category: enumStr(["http", "telegram", "db", "system"]),
-      name: str("Route pattern or operation name; never a raw path, query, or secret."),
-      outcome: enumStr(["ok", "error", "disconnected"]),
-      duration_ms: int(),
-      status_code: nullable(int()),
-      error_code: nullable(str()),
-      actor_token_id: nullable(str()),
-      channel_id: nullable(str()),
-      resource_id: nullable(str()),
-      bytes: nullable(int()),
-      detail: {
-        type: "object",
-        description:
-          "Small bounded facts: auth type, scope, and the DB/Telegram calls folded into this row (db_calls, telegram_calls, first error). No bodies or filenames.",
-        additionalProperties: { type: ["string", "number", "boolean", "null"] },
-      },
+      method: str("Bot API method, e.g. sendDocument."),
+      error_kind: str(
+        "Stable classification: transient, rate_limited, authentication, permission, invalid_resource, or permanent.",
+      ),
+      error_code: nullable(int("Telegram error code, when it sent one.")),
+      attempts: int("Attempts made before giving up."),
+      retry_after_seconds: nullable(int()),
+      channel_id: nullable(str("Internal bot ID (ch_…), never a chat ID.")),
+      duration_ms: int("The final attempt's duration."),
+      request_id: str("Joins the Workers Logs line for the same request."),
     },
     [],
-    "Local telemetry only; there is no phone-home.",
+    "A failure that exhausted its retries. No token, filename, chat ID, or raw upstream text.",
   ),
-  TelemetryEvents: obj({
-    day: str(),
-    source: enumStr(["hot", "archive"]),
-    total: int("After filters, before paging."),
-    limit: int(),
-    offset: int(),
-    events: arr(ref("TelemetryEvent"), "Newest first."),
-  }),
-  TelemetrySummary: obj({
-    day: str(),
-    source: enumStr(["hot", "archive"]),
-    total: int(),
-    by_category: counts("Events per category."),
-    by_outcome: counts("Events per outcome."),
-    http_status_classes: counts("HTTP events per status class, e.g. 2xx."),
-    telegram_calls: int(),
-    telegram_errors: int(),
-    db_calls: int(),
-    audit_events: int("Authenticated mutating HTTP events."),
-    bytes: int(),
-    duration_ms_total: int(),
-    duration_ms_max: int(),
-  }),
-  TelemetryArchive: obj({
-    day: str(),
-    file_id: nullable(str()),
-    filename: nullable(str()),
-    status: enumStr(["pending", "complete", "failed"]),
-    row_count: int(),
-    plaintext_bytes: int(),
-    ciphertext_bytes: int(),
-    sha256: str(),
-    schema_version: int(),
-    key_version: str(),
-    error_code: nullable(str()),
-    created_at: dt(),
-    updated_at: dt(),
-  }),
 };

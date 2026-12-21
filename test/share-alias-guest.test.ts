@@ -1,6 +1,6 @@
-// Guest-upload aliases, telemetry, and retention (issue #14, §12.5):
+// Guest-upload aliases, logs, and retention (issue #14, §12.5):
 // one invitation identity however often the name resolves, the §12.4
-// redemption guarantees intact, no alias in telemetry, bounded cron.
+// redemption guarantees intact, no alias in logs, bounded cron.
 
 import { describe, expect, it } from "vitest";
 import { clearExpiredAliases } from "../src/db/share-aliases";
@@ -17,6 +17,7 @@ import {
 } from "./alias-helpers";
 import { SECRET_B, redeem, row } from "./guest-helpers";
 import { setupOwnership, uploadAs } from "./ownership-helpers";
+import { logText } from "./setup";
 import { utf8 } from "./test-context";
 
 const past = () => new Date(Date.now() - 600_000).toISOString();
@@ -129,7 +130,7 @@ describe("guest aliases (§12.5)", () => {
     expect(status.status).toBe(200);
   });
 
-  it("no alias or capability reaches telemetry; guessing writes no rows", async () => {
+  it("no alias or capability reaches a log line; guessing writes no rows", async () => {
     const { h, alice } = await setupOwnership();
     const { fileId } = await uploadAs(h, alice.token, "a.txt", utf8("quiet"));
     const download = minted(await mintDownloadAlias(h, alice.token, fileId)).alias;
@@ -138,17 +139,16 @@ describe("guest aliases (§12.5)", () => {
     const { invitation } = await invitationOf(h, guest);
     await revoke(h, alice.token, download);
     await new Promise((resolve) => setTimeout(resolve, 100));
-    const before = (await h.testEnv.db
-      .prepare("SELECT COUNT(*) AS n FROM telemetry_events")
-      .first()) as {
-      n: number;
-    };
+    const count = async () =>
+      (await h.testEnv.db.prepare("SELECT COUNT(*) AS n FROM telegram_errors").first()) as {
+        n: number;
+      };
+    const before = await count();
     for (let i = 0; i < 5; i++) await h.call("GET", `/s/guessed-name-${i}`);
     await new Promise((resolve) => setTimeout(resolve, 100));
-    const events = await h.testEnv.db.prepare("SELECT * FROM telemetry_events").all();
-    // Unauthenticated 404s are scanner noise (§17): five guesses, no rows.
-    expect(events.results.length).toBe(before.n);
-    const dump = JSON.stringify(events.results);
+    // Guessing names is console lines only (§17): no D1 rows at all.
+    expect((await count()).n).toBe(before.n);
+    const dump = logText();
     expect(dump).toContain("GET /s/:alias");
     expect(dump).toContain("GET /u/:alias");
     for (const secret of [download, guest, invitation, location.split("token=")[1] as string]) {

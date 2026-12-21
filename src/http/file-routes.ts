@@ -171,10 +171,9 @@ export async function getStatsRoute({ request, ctx }: HandlerArgs): Promise<Resp
  * again would turn a literal `%20` in a name into a space.
  * Content-Type parameters (`; charset=...`) are dropped and the
  * media type lowercased, then the multipart MIME validation applies;
- * omitted means application/octet-stream. Telemetry already holds
- * only the route template (router.ts), so the filename in the query
- * reaches no application log — external access logs are the
- * operator's, as the docs state.
+ * omitted means application/octet-stream. The log line holds only
+ * the route template (router.ts) and invocation logs are off (§17),
+ * so the filename in the query reaches no log this app controls.
  */
 export async function singleUploadRoute({ request, ctx, url }: HandlerArgs): Promise<Response> {
   await requireScopes(request, ctx, ["uploads:create", "uploads:complete"]);

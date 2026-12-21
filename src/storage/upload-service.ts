@@ -289,7 +289,7 @@ export async function createUpload(
     expires_at: expiresAt,
     completed_at: null,
     created_by_token_id: ctx.actor?.tokenId ?? null,
-    // No actor and no override is a system upload (telemetry archive):
+    // No actor and no override is an internal system upload:
     // NULL, root-only. A guest session carries the invitation's owner.
     owner_id: internal.ownerId ?? ctx.actor?.ownerId ?? null,
   };
@@ -327,7 +327,7 @@ async function sessionInfo(ctx: AppContext, session: UploadSessionRow): Promise<
   // out a fresh part-upload credential. And only to a caller that may
   // write parts: the capability IS a write credential, so a read-only
   // status check (uploads:read without uploads:create) must not mint
-  // one. No actor is system work (telemetry archive). Every preset
+  // one. No actor is internal system work. Every preset
   // that uploads carries uploads:create, so resume is unaffected.
   const mayWriteParts = ctx.actor === null || ctx.actor.scopes.includes("uploads:create");
   const capability =

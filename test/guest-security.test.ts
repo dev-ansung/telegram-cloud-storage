@@ -1,6 +1,6 @@
 // Capability abuse cases for sharing (issue #13, §12.3–§12.4):
 // expired, tampered, wrong scope, wrong method, cross-session, legacy
-// link compatibility, retention, and no capability in telemetry.
+// link compatibility, retention, and no capability in logs.
 
 import { describe, expect, it } from "vitest";
 import {
@@ -16,6 +16,7 @@ import { deleteExpiredRedemptions } from "../src/db/guest-redemptions";
 import { mintInvitation, redeemInvitation } from "../src/storage/guest-upload";
 import { SECRET_A, guestCall, mintLink, redeem, row } from "./guest-helpers";
 import { setupOwnership, uploadAs } from "./ownership-helpers";
+import { logText } from "./setup";
 import { makeTestChannel, makeTestEnv, utf8 } from "./test-context";
 
 const SECRET = "test-signing-secret-0123456789abcdef";
@@ -212,16 +213,15 @@ describe("guest capability security (§12.4)", () => {
     expect((await redeem(h, legacyInvite, { size: 16 })).status).toBe(401);
   });
 
-  it("no capability or guest secret reaches telemetry", async () => {
+  it("no capability or guest secret reaches a log line", async () => {
     const { h, alice } = await setupOwnership();
     const { invitation } = await mintLink(h, alice.token);
     const session = await redeem(h, invitation);
     const guest = session.json.guest_capability as string;
     await guestCall(h, "GET", `/api/guest/uploads/${session.json.upload_id}`, guest);
     await new Promise((resolve) => setTimeout(resolve, 100));
-    const events = await h.testEnv.db.prepare("SELECT * FROM telemetry_events").all();
-    const dump = JSON.stringify(events.results);
-    expect(events.results.length).toBeGreaterThan(0);
+    const dump = logText();
+    expect(dump.length).toBeGreaterThan(0);
     for (const secret of [invitation, guest, SECRET_A, invitation.split(".")[1] as string]) {
       expect(dump).not.toContain(secret);
     }

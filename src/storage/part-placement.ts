@@ -187,7 +187,7 @@ function failureKind(error: unknown): string {
  * an authenticated token created, single-request and multipart
  * alike, because both land here. `created_by_token_id` is the
  * provenance: guest sessions (an owner, no actor), system uploads
- * such as telemetry archives (neither), and pre-0005 sessions all
+ * (neither), and pre-0005 sessions all
  * carry null, so they stay opaque, as does every multi-part file.
  * The session row was sanitized and MIME-validated at creation;
  * re-sanitizing the name keeps a legacy or hand-edited row safe too

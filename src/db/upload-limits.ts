@@ -8,8 +8,8 @@ import type { UploadSessionRow } from "./repositories";
 
 /** Live (not yet expired, not terminal) sessions one owner may hold.
  *  The dashboard uploads a handful of files at a time; 32 is headroom,
- *  not a target. System sessions (telemetry archive, no owner) are
- *  exempt so cron can never be locked out by a client. */
+ *  not a target. System sessions (no owner) are exempt so internal
+ *  work can never be locked out by a client. */
 export const MAX_LIVE_SESSIONS_PER_OWNER = 32;
 
 /** Chunks per file. 10 GiB at the 16 MiB default is 640; this ceiling

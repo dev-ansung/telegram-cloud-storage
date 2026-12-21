@@ -61,18 +61,10 @@ const owners = [
 
 // [name, mime, bytes, created, bot count, owner id — null is a system file]
 // The signed-in token is Alex's, so the files page only ever gets Alex's
-// rows; Sam's file and the telemetry archive exist for the dashboard.
+// rows; Sam's file exists for the dashboard.
 const specs = [
   ["vacation-kyoto.mp4", "video/mp4", 183_402_112, "2026-12-14T18:24:00Z", 4, "own_alex"],
   ["design-handoff.zip", "application/zip", 312_475_648, "2026-12-13T15:20:00Z", 4, "own_sam"],
-  [
-    "telemetry-2026-12-12.jsonl.gz.enc",
-    "application/octet-stream",
-    188_416,
-    "2026-12-13T00:10:00Z",
-    1,
-    null,
-  ],
   ["photos-2026.tar", "application/x-tar", 1_241_902_080, "2026-12-12T10:08:00Z", 4, "own_alex"],
   ["backup-2026-12.zip", "application/zip", 842_731_520, "2026-12-10T03:15:00Z", 4, "own_alex"],
   ["podcast-ep12.mp3", "audio/mpeg", 48_318_464, "2026-12-08T16:42:00Z", 3, "own_alex"],
@@ -198,6 +190,7 @@ function apiBody(path, url) {
       last_checked_at: "2026-12-14T18:30:00Z",
     };
   }
+  if (path === "/api/telegram-errors") return { available: true, errors: [] };
   if (path === "/api/tokens") return { tokens, owners };
   if (path === "/api/files") {
     return { files: files.filter((f) => f.owner_id === "own_alex"), next_cursor: null };

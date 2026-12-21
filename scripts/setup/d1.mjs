@@ -27,8 +27,11 @@ export const KNOWN_TABLES = new Set([
   "cleanup_jobs",
   "cleanup_job_items",
   "upload_part_assignments",
+  // Pre-0012 tables stay known so an existing database is still
+  // recognised before its migrations run.
   "telemetry_events",
   "telemetry_archives",
+  "telegram_errors",
   "physical_chunks",
   "owners",
   "upload_invitations",

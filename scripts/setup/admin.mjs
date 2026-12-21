@@ -40,11 +40,7 @@ export async function findAdmin(ctx) {
 
 /** Encrypted data that only the original master key can read. */
 export async function hasEncryptedData(ctx) {
-  const rows = await d1Query(
-    ctx,
-    "SELECT (SELECT COUNT(*) FROM bot_credentials) + " +
-      "(SELECT COUNT(*) FROM telemetry_archives) AS n",
-  );
+  const rows = await d1Query(ctx, "SELECT COUNT(*) AS n FROM bot_credentials");
   return Number(rows[0]?.n ?? 0) > 0;
 }
 

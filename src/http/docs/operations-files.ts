@@ -198,7 +198,7 @@ export const FILE_OPERATIONS: Record<string, JsonObject> = {
     summary: "Storage aggregates",
     description:
       "Scope: stats:read. Instance-wide bare aggregates, whichever owner asks — " +
-      "telemetry itself is root-only.",
+      "Telegram errors themselves are root-only.",
     auth: scoped("stats:read"),
     responses: { "200": jsonResponse(ref("StorageStats")), ...errs(...AUTH_ERRORS) },
   }),

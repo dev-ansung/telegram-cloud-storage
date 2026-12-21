@@ -1,4 +1,4 @@
-// Operation metadata for telemetry, health, docs, and MCP, keyed by
+// Operation metadata for Telegram errors, health, docs, and MCP, keyed by
 // "METHOD /path" as route-table.ts dispatches it (see openapi.ts).
 
 import {
@@ -15,20 +15,12 @@ import {
   jsonResponse,
   obj,
   op,
-  pathParam,
   queryParam,
   ref,
   rootOnly,
   str,
 } from "./helpers";
 
-const ROOT =
-  "Root only (all 12 scopes): events name every owner's activity, which is " +
-  "operator data, not a scoped client's.";
-const day = queryParam(
-  "day",
-  "UTC day, YYYY-MM-DD. Default today. Hot and archived days share one shape.",
-);
 const DOCS_OFF = "404 when the instance sets ENABLE_API_DOCS=false.";
 
 /** What the MCP SDK accepts in MCP-Protocol-Version, pinned by
@@ -46,75 +38,24 @@ function textResponse(contentType: string, description: string): JsonObject {
 }
 
 export const META_OPERATIONS: Record<string, JsonObject> = {
-  "GET /api/telemetry/events": op({
-    id: "listTelemetryEvents",
-    tag: "Telemetry",
-    summary: "One UTC day of local events",
+  "GET /api/telegram-errors": op({
+    id: "listTelegramErrors",
+    tag: "Meta",
+    summary: "Recent Telegram failures",
     description: [
-      ROOT,
-      "Future days are 400; an old day with no archive is 404, one whose",
-      "archive is not complete 409 archive_not_ready.",
+      "Root only (all 12 scopes): bot health is operator data, not a",
+      "scoped client's. One row per Bot API failure that exhausted its",
+      "retries, kept 30 days. General request history is in Cloudflare",
+      "Workers Logs, not this API. available is false, with an empty",
+      "list, until the table's migration has been applied.",
     ].join(" "),
     auth: rootOnly(),
-    parameters: [
-      day,
-      queryParam("limit", "1-500, default 100.", { ...int(), minimum: 1, maximum: 500 }),
-      queryParam("offset", "Default 0.", { ...int(), minimum: 0 }),
-      queryParam(
-        "category",
-        "http, telegram, db, or system. db/telegram match request rows carrying those calls.",
+    parameters: [queryParam("limit", "1-200, default 50.", { ...int(), minimum: 1, maximum: 200 })],
+    responses: {
+      "200": jsonResponse(
+        obj({ available: bool(), errors: arr(ref("TelegramError"), "Newest first.") }),
       ),
-      queryParam("name", "Case-insensitive substring of the event name."),
-      queryParam("outcome", "ok, error, or disconnected."),
-      queryParam("request_id", "One request's row (older days: its timeline)."),
-      queryParam("channel_id", "One bot's events."),
-      queryParam("audit", "1 keeps authenticated mutating HTTP events only."),
-    ],
-    responses: {
-      "200": jsonResponse(ref("TelemetryEvents")),
-      ...errs(400, ...AUTH_ERRORS, 404, 409, 502),
-    },
-  }),
-  "GET /api/telemetry/summary": op({
-    id: "getTelemetrySummary",
-    tag: "Telemetry",
-    summary: "One UTC day, aggregated",
-    description: [ROOT, "Same day rules as events."].join(" "),
-    auth: rootOnly(),
-    parameters: [day],
-    responses: {
-      "200": jsonResponse(ref("TelemetrySummary")),
-      ...errs(400, ...AUTH_ERRORS, 404, 409, 502),
-    },
-  }),
-  "GET /api/telemetry/archives": op({
-    id: "listTelemetryArchives",
-    tag: "Telemetry",
-    summary: "Cold archive manifest",
-    description: [
-      ROOT,
-      "Older days are encrypted, gzipped JSONL stored through this same storage.",
-    ].join(" "),
-    auth: rootOnly(),
-    responses: {
-      "200": jsonResponse(obj({ archives: arr(ref("TelemetryArchive")) })),
-      ...errs(...AUTH_ERRORS),
-    },
-  }),
-  "GET /api/telemetry/archives/{day}/download": op({
-    id: "downloadTelemetryArchive",
-    tag: "Telemetry",
-    summary: "Download one decrypted day as JSONL",
-    description: [
-      ROOT,
-      "Streamed only to the authenticated operator, never through a signed URL. 404",
-      "until that day's archive is complete.",
-    ].join(" "),
-    auth: rootOnly(),
-    parameters: [pathParam("day", "UTC day, YYYY-MM-DD.")],
-    responses: {
-      "200": textResponse("application/x-ndjson", "One telemetry event per line."),
-      ...errs(400, ...AUTH_ERRORS, 404, 502),
+      ...errs(400, ...AUTH_ERRORS),
     },
   }),
   "GET /healthz": op({
@@ -203,7 +144,7 @@ export const META_OPERATIONS: Record<string, JsonObject> = {
       "failures are MCP isError results with a stable {code, message}, not HTTP " +
       "errors. Bytes never move through MCP: create_upload returns a signed " +
       "part-URL template, get_download_url a signed download URL. A subset of " +
-      "REST — no token management, telemetry, admin files, channel health, " +
+      "REST — no token management, Telegram errors, admin files, channel health, " +
       "/api/me, or authenticated content download. Tool names and scopes: " +
       "GET /llms.txt; schemas come from tools/list itself.",
     auth: anyToken(),

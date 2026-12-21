@@ -77,8 +77,7 @@ const TAGS = [
   ["Tokens", "Scoped bearer tokens and owners. Root manages them."],
   ["Admin", "All owners' files and chunk maps. Root only."],
   ["Channels", "The bot pool: destinations, health, credentials."],
-  ["Telemetry", "Local events and cold archives. Root only, no phone-home."],
-  ["Meta", "Health, these docs, and MCP."],
+  ["Meta", "Health, Telegram errors, these docs, and MCP."],
 ].map(([name, description]) => ({ name, description }));
 
 function errorResponse(description: string): JsonObject {

@@ -93,8 +93,8 @@ npm run deploy
 ```
 
 Now the two secrets. Generate, **back up**, then store them —
-losing `MASTER_ENCRYPTION_KEY` makes stored bot tokens (and
-telemetry archives) unrecoverable:
+losing `MASTER_ENCRYPTION_KEY` makes stored bot tokens
+unrecoverable:
 
 ```bash
 MASTER_ENCRYPTION_KEY=$(openssl rand -base64 32)   # exactly 32 bytes, base64
@@ -191,8 +191,8 @@ By default every document in the channel is a random
 `chunk_<uuid>.bin`. Set `"TELEGRAM_PRESERVE_FILENAMES": "true"` in
 your config's `vars` and redeploy, and newly uploaded single-part
 files of yours (one chunk or less, 16 MiB by default) keep their
-filename and type in Telegram instead. Guest submissions, telemetry
-archives, and multi-part files stay opaque; a duplicate of bytes
+filename and type in Telegram instead. Guest submissions,
+internal files, and multi-part files stay opaque; a duplicate of bytes
 already stored sends nothing, so it keeps the first upload's name;
 nothing already stored is renamed. Anyone who can read the channel
 may then see those names and types — that is the trade. Rerunning
@@ -224,13 +224,13 @@ login. And it only means anything once `workers.dev` is off (above).
   logs, since it rides in a URL path (SECURITY.md).
 - **An API token.** Revoke it in **Settings → Tokens** (or
   `DELETE /api/tokens/{id}`). Revocation is immediate; the value can
-  never be reused. Then read the telemetry audit filter for that
-  token ID to see what it did. Signed links it already minted live
+  never be reused. Then filter Cloudflare Workers Logs on that
+  token ID to see what it did, within log retention (7 days free). Signed links it already minted live
   until their own expiry — rotate `SIGNING_SECRET` if that matters.
 - **The admin (root) token.** Mint a replacement first (the server
   refuses to revoke the last admin or the token you are using), switch
-  to it, revoke the leaked one, rotate `SIGNING_SECRET`, and audit
-  telemetry for token, bot, and file changes. If you no longer hold
+  to it, revoke the leaked one, rotate `SIGNING_SECRET`, and check
+  Workers Logs for token, bot, and file changes. If you no longer hold
   any admin token, mint one directly in D1 — see **Lost admin token**
   below.
 - **A bot token.** Revoke it at BotFather first — that is the real
@@ -240,8 +240,8 @@ login. And it only means anything once `workers.dev` is off (above).
   (TECHNICAL.md §4.3).
 - **The master key.** Assume every stored bot token is known: revoke
   them all at BotFather, set a new `MASTER_ENCRYPTION_KEY`, and
-  re-enter the bot tokens. Telemetry archives under the old key are
-  gone. There is no rotation tool (TECHNICAL.md §13.1).
+  re-enter the bot tokens. There is no rotation tool
+  (TECHNICAL.md §13.1).
 
 ## Backups
 
@@ -293,8 +293,7 @@ throwaway database before you need it.
   dashboard (**Settings → Tokens**). Nobody else can do this for
   you: there is no account recovery service behind a self-hosted
   instance.
-- **Lost master key.** Stored bot tokens and telemetry archives are
-  gone; re-enter bot tokens by hand. No rotation tool
+- **Lost master key.** Stored bot tokens are gone; re-enter bot tokens by hand. No rotation tool
   ([TECHNICAL.md](../TECHNICAL.md) §13.1).
 - **Changing `SIGNING_SECRET`** invalidates every outstanding link,
   signed and short alike — short links are bound to the secret that

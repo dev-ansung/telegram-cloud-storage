@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { SCOPES } from "../src/auth/api-tokens";
 import type { Env } from "../src/context";
 import { handleRequest } from "../src/http/router";
+import { logText } from "./setup";
 import { makeAdminToken, makeTestEnv } from "./test-context";
 
 async function setup() {
@@ -81,8 +82,8 @@ describe("token presets and one-time plaintext", () => {
     ).toBe(400);
   });
 
-  it("never puts plaintext or hashes in the list or telemetry", async () => {
-    const { admin, call, db } = await setup();
+  it("never puts plaintext or hashes in the list or logs", async () => {
+    const { admin, call } = await setup();
     const created = await create(call, admin, { name: "mcp", preset: "files" });
     const own = await create(call, admin, {
       name: "phone",
@@ -95,8 +96,7 @@ describe("token presets and one-time plaintext", () => {
     for (const secret of [created.token, own.token, admin, "token_hash"]) {
       expect(list.text).not.toContain(secret);
     }
-    const events = await db.prepare("SELECT * FROM telemetry_events").all();
-    const serialized = JSON.stringify(events.results);
+    const serialized = logText();
     for (const secret of [created.token, own.token, admin]) {
       expect(serialized).not.toContain(secret);
     }

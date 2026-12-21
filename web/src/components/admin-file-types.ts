@@ -1,7 +1,7 @@
 import type { FileInfo } from "@/lib/types";
 
 /** Admin listing row (GET /api/admin/files): every owner, not just the
- *  caller's. A null owner is a system file, e.g. a telemetry archive. */
+ *  caller's. A null owner is a system file, e.g. a legacy archive. */
 export interface AdminFile extends FileInfo {
   owner_id: string | null;
   owner_name: string | null;

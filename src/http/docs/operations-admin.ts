@@ -93,7 +93,7 @@ export const ADMIN_OPERATIONS: Record<string, JsonObject> = {
       queryParam("page", "From 1, default 1.", { ...int(), minimum: 1 }),
       queryParam("page_size", "1-100, default 25.", { ...int(), minimum: 1, maximum: 100 }),
       queryParam("q", "Filename search, at most 200 characters."),
-      queryParam("owner_id", 'Exact owner ID, or "system" for telemetry archives.'),
+      queryParam("owner_id", 'Exact owner ID, or "system" for NULL-owner legacy rows.'),
       queryParam("include_deleted", "0 or 1, default 0.", enumStr(["0", "1"])),
       queryParam("sort", "Default uploaded.", enumStr(["name", "size", "uploaded"])),
       queryParam("dir", "Default desc.", enumStr(["asc", "desc"])),

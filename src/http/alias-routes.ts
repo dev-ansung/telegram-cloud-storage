@@ -1,8 +1,8 @@
 // Memorable sharing routes (TECHNICAL.md §12.5): authenticated mints
 // and revoke, public resolvers. The alias is a bearer secret in a
-// path — that is the feature — so nothing here adds it to telemetry
-// (the route pattern is /s/:alias, the parameter is never a resource
-// ID), the resolvers answer no-store/no-referrer, and mint/revoke
+// path — that is the feature — so nothing here adds it to a log
+// line (the route pattern is /s/:alias; invocation logs are off,
+// §17), the resolvers answer no-store/no-referrer, and mint/revoke
 // carry the name in bodies, never paths.
 
 import {
@@ -52,7 +52,7 @@ export async function createDownloadAliasRoute({
 /** POST /api/upload-invitations/alias — generated only, ever. */
 export async function createGuestAliasRoute({ request, ctx }: HandlerArgs): Promise<Response> {
   const auth = await authRequest(request, ctx);
-  ctx.telemetry.scope = "uploads:create";
+  ctx.log.scope = "uploads:create";
   const body = await readJsonBody(request);
   const minted = await mintGuestAlias(ctx, auth, { alias: body.alias });
   return jsonResponse(mintedView(request, minted), 201);
@@ -69,9 +69,8 @@ export async function revokeAliasRoute({ request, ctx }: HandlerArgs): Promise<R
 
 /**
  * One resolver answer: a redirect into the existing signed path.
- * No auth type is claimed, on purpose — an unauthenticated 404 is
- * scanner noise (§17), so guessing names writes no telemetry rows,
- * while a link that resolves records only its route pattern.
+ * No auth type is claimed, on purpose. A guess and a real link log
+ * the same route pattern (§17) and neither writes a D1 row.
  */
 function redirect(location: string): Response {
   return new Response(null, {

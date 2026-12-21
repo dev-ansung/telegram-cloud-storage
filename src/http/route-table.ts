@@ -12,12 +12,6 @@
 // Public handlers live in public-routes.ts keyed by name, because the
 // docs handlers read this table and the table must not import them.
 
-import {
-  telemetryArchiveDownloadRoute,
-  telemetryArchivesRoute,
-  telemetryEventsRoute,
-  telemetrySummaryRoute,
-} from "../telemetry/routes";
 import { adminFilesRoute, fileMetadataRoute } from "./admin-file-routes";
 import {
   createDownloadAliasRoute,
@@ -59,6 +53,7 @@ import {
   redeemInvitationRoute,
 } from "./guest-routes";
 import type { RouteEntry } from "./route-helpers";
+import { telegramErrorsRoute } from "./telegram-error-routes";
 import { createTokenRoute, listTokensRoute, meRoute, revokeTokenRoute } from "./token-routes";
 import { getTransferDownload, putUploadPart } from "./transfer-routes";
 
@@ -76,7 +71,7 @@ export const ROUTES: RouteEntry[] = [
   { methods: ["POST"], pattern: ["api", "uploads"], handler: createUploadRoute },
   // File requests (§12.4): authenticated mint, capability-only guest
   // calls. Capabilities ride in bodies and a header, never the path,
-  // so route names and resource IDs stay clean in telemetry.
+  // so route names stay clean in logs.
   { methods: ["POST"], pattern: ["api", "upload-invitations"], handler: createInvitationRoute },
   {
     methods: ["POST"],
@@ -105,7 +100,7 @@ export const ROUTES: RouteEntry[] = [
   { methods: ["DELETE"], pattern: ["api", "uploads", ":id"], handler: cancelUploadRoute },
   { methods: ["GET"], pattern: ["api", "files"], handler: listFilesRoute },
   // Single-request upload (§8.8): the filename rides in the query, so
-  // the pattern — all telemetry ever records — stays clean.
+  // the pattern — all a log line ever records — stays clean.
   { methods: ["POST"], pattern: ["api", "files"], handler: singleUploadRoute },
   { methods: ["GET"], pattern: ["api", "files", ":id"], handler: getFileRoute },
   {
@@ -124,8 +119,8 @@ export const ROUTES: RouteEntry[] = [
     handler: createDownloadAliasRoute,
   },
   { methods: ["POST"], pattern: ["api", "aliases", "revoke"], handler: revokeAliasRoute },
-  // Memorable links (§12.5): :alias, never :id, so telemetry records
-  // the pattern and no bearer name ever becomes a resource ID.
+  // Memorable links (§12.5): :alias — a log line records the
+  // pattern only, never the secret in the path.
   { methods: ["GET"], pattern: ["s", ":alias"], handler: resolveDownloadAliasRoute },
   { methods: ["GET"], pattern: ["u", ":alias"], handler: resolveGuestAliasRoute },
   { methods: ["DELETE"], pattern: ["api", "files", ":id"], handler: deleteFileRoute },
@@ -137,14 +132,7 @@ export const ROUTES: RouteEntry[] = [
   { methods: ["GET"], pattern: ["api", "tokens"], handler: listTokensRoute },
   { methods: ["POST"], pattern: ["api", "tokens"], handler: createTokenRoute },
   { methods: ["DELETE"], pattern: ["api", "tokens", ":id"], handler: revokeTokenRoute },
-  { methods: ["GET"], pattern: ["api", "telemetry", "events"], handler: telemetryEventsRoute },
-  { methods: ["GET"], pattern: ["api", "telemetry", "summary"], handler: telemetrySummaryRoute },
-  { methods: ["GET"], pattern: ["api", "telemetry", "archives"], handler: telemetryArchivesRoute },
-  {
-    methods: ["GET"],
-    pattern: ["api", "telemetry", "archives", ":day", "download"],
-    handler: telemetryArchiveDownloadRoute,
-  },
+  { methods: ["GET"], pattern: ["api", "telegram-errors"], handler: telegramErrorsRoute },
   { methods: ["GET"], pattern: ["api", "channels"], handler: listChannelsRoute },
   { methods: ["POST"], pattern: ["api", "channels"], handler: createChannelRoute },
   { methods: ["GET"], pattern: ["api", "channels", ":id"], handler: getChannelRoute },

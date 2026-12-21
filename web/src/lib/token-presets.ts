@@ -26,7 +26,7 @@ export const TOKEN_PRESETS = [
   {
     value: "admin",
     label: "Admin",
-    hint: "Everything, including bots, telemetry, and tokens.",
+    hint: "Everything, including bots and tokens.",
     scopes: [
       ...UPLOADS,
       "files:read",

@@ -4,8 +4,8 @@
 // stream, no session to terminate). Every POST requires a valid scoped
 // bearer token, including initialize and tools/list. tools/list only
 // shows tools the token's scopes allow; handlers still enforce scope.
-// JSON-RPC bodies/arguments are never logged: telemetry records only
-// the method/tool name, required scope, actor, and resource ID.
+// JSON-RPC bodies/arguments are never logged: the log line (§17)
+// records only the method/tool name, required scope, and owner.
 
 import { McpServer, WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/server";
 import { type AuthContext, authenticate } from "../auth/middleware";
@@ -46,10 +46,7 @@ function jsonRpcError(
 interface BodyPeek {
   method: string | null;
   toolName: string | null;
-  resourceId: string | null;
 }
-
-const RESOURCE_KEYS = ["upload_id", "file_id", "channel_id", "cleanup_job_id"] as const;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -57,50 +54,39 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function resourceIdFrom(args: Record<string, unknown> | null): string | null {
-  if (!args) return null;
-  for (const key of RESOURCE_KEYS) {
-    const value = args[key];
-    if (typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value)) return value;
-  }
-  return null;
-}
-
-/** Read only method/tool/resource identifiers for telemetry attribution.
+/** Read only method/tool identifiers for log attribution.
  * Arguments themselves (filenames, chat IDs, bot tokens) are not kept. */
 function peekBody(parsed: unknown): BodyPeek {
-  const peek: BodyPeek = { method: null, toolName: null, resourceId: null };
+  const peek: BodyPeek = { method: null, toolName: null };
   const body = asRecord(parsed);
   if (!body) return peek;
   // Protocol-shaped only: a caller-invented method string must not
-  // land in telemetry verbatim (events.ts truncates as a backstop).
+  // land in a log line verbatim.
   if (typeof body.method === "string" && /^[A-Za-z0-9_./-]{1,64}$/.test(body.method)) {
     peek.method = body.method;
   }
   const params = asRecord(body.params);
   if (peek.method === "tools/call" && params && typeof params.name === "string") {
     peek.toolName = params.name;
-    peek.resourceId = resourceIdFrom(asRecord(params.arguments));
   }
   return peek;
 }
 
-/** Attribute the HTTP telemetry event: read-only MCP operations are not
- * audit mutations, mutating tool calls are. Scope detail is the tool's
- * required scope on tools/call. */
-function attributeTelemetry(ctx: AppContext, peek: BodyPeek): void {
+/** Attribute the request log line: read-only MCP operations are not
+ * mutations, mutating tool calls are. Scope is the tool's required
+ * scope on tools/call. */
+function attributeLog(ctx: AppContext, peek: BodyPeek): void {
   if (peek.method === "tools/call" && peek.toolName && isMcpToolName(peek.toolName)) {
     const meta = MCP_TOOL_META[peek.toolName];
-    ctx.telemetry.routeName = `${meta.readOnly ? "MCP" : "POST"} /mcp tools/call ${peek.toolName}`;
-    ctx.telemetry.scope = meta.scope;
-    ctx.telemetry.resourceId = peek.resourceId;
+    ctx.log.routeName = `${meta.readOnly ? "MCP" : "POST"} /mcp tools/call ${peek.toolName}`;
+    ctx.log.scope = meta.scope;
     return;
   }
   if (peek.method) {
-    ctx.telemetry.routeName = `MCP /mcp ${peek.method}`;
+    ctx.log.routeName = `MCP /mcp ${peek.method}`;
     return;
   }
-  ctx.telemetry.routeName = "POST /mcp";
+  ctx.log.routeName = "POST /mcp";
 }
 
 /** Filter a tools/list JSON response to the token's scopes. Visibility
@@ -139,7 +125,7 @@ export async function handleMcpRequest(
   requestId: string,
 ): Promise<Response> {
   if (request.method !== "POST") {
-    ctx.telemetry.routeName = `${request.method} /mcp`;
+    ctx.log.routeName = `${request.method} /mcp`;
     return jsonRpcError(
       405,
       -32000,
@@ -153,7 +139,7 @@ export async function handleMcpRequest(
   try {
     auth = await authenticate(request, ctx.db, ctx.now().toISOString());
   } catch (error) {
-    ctx.telemetry.routeName = "POST /mcp";
+    ctx.log.routeName = "POST /mcp";
     const code = error instanceof HttpError ? error.code : "unauthorized";
     return jsonRpcError(
       401,
@@ -163,13 +149,12 @@ export async function handleMcpRequest(
       { "WWW-Authenticate": 'Bearer realm="telegram-cloud-storage"' },
     );
   }
-  ctx.telemetry.actorTokenId = auth.tokenId;
   ctx.actor = auth;
-  ctx.telemetry.authType = "bearer";
+  ctx.log.authType = "bearer";
 
   const contentLength = request.headers.get("Content-Length");
   if (contentLength !== null && Number(contentLength) > MAX_MCP_BODY_BYTES) {
-    ctx.telemetry.routeName = "POST /mcp";
+    ctx.log.routeName = "POST /mcp";
     return jsonRpcError(413, -32000, "Request body is too large", {
       code: "too_large",
       request_id: requestId,
@@ -178,7 +163,7 @@ export async function handleMcpRequest(
   const clone = request.clone();
   const text = await request.text();
   if (new TextEncoder().encode(text).length > MAX_MCP_BODY_BYTES) {
-    ctx.telemetry.routeName = "POST /mcp";
+    ctx.log.routeName = "POST /mcp";
     return jsonRpcError(413, -32000, "Request body is too large", {
       code: "too_large",
       request_id: requestId,
@@ -191,7 +176,7 @@ export async function handleMcpRequest(
     parsedBody = undefined; // Let the SDK produce the protocol parse error.
   }
   const peek = peekBody(parsedBody);
-  attributeTelemetry(ctx, peek);
+  attributeLog(ctx, peek);
 
   const server = new McpServer(
     { name: "telegram-cloud-storage", version: "0.1.0-beta" },

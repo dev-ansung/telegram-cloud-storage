@@ -1,11 +1,11 @@
 // Ownership beyond plain file routes (migration 0006): upload sessions,
 // owner-scoped idempotency (legacy keys included), global dedup, MCP
 // isolation through the same services, cursor paging, and a real
-// telemetry archive landing system-owned.
+// internal system file staying root-only.
 
 import { describe, expect, it } from "vitest";
 import { processDueCleanupJobs } from "../src/storage/cleanup-service";
-import { archiveTelemetryDay } from "../src/telemetry/archive-service";
+import { acceptPart, completeUpload, createUpload } from "../src/storage/upload-service";
 import { initialize, structured } from "./mcp-helpers";
 import {
   createSession,
@@ -138,7 +138,7 @@ describe("upload sessions", () => {
   });
 });
 
-describe("MCP and telemetry", () => {
+describe("MCP and system rows", () => {
   it("isolates MCP list, info, download, delete, session, and cleanup", async () => {
     const { h, alice, bob } = await setupOwnership();
     const hers = await uploadAs(h, alice.token, "alice.bin", A);
@@ -182,51 +182,43 @@ describe("MCP and telemetry", () => {
     expect((structured(status.result).error as { code: string }).code).toBe("not_found");
   });
 
-  it("archives telemetry as a system file only root can reach", async () => {
+  it("keeps an internal system file root-only, and Telegram errors too", async () => {
     const { h, alice } = await setupOwnership();
-    await h.testEnv.db
-      .prepare(
-        `INSERT INTO telemetry_events
-           (id, created_at, day, request_id, seq, category, name, outcome)
-         VALUES ('evt_1', '2026-12-10T01:00:00.000Z', '2026-12-10', 'req-1', 1,
-                 'http', 'GET /api/stats', 'ok')`,
-      )
-      .run();
-    const archive = await archiveTelemetryDay(h.testEnv.ctx, "2026-12-10");
-    expect(archive.status).toBe("complete");
+    // No actor on the test ctx: an internal/legacy NULL-owner file,
+    // the shape pre-0012 archives still have.
+    const data = utf8("system bytes");
+    const session = await createUpload(h.testEnv.ctx, {
+      filename: "legacy-archive.enc",
+      size: data.length,
+    });
+    await acceptPart(h.testEnv.ctx, session.upload_id, 0, data);
+    const file = await completeUpload(h.testEnv.ctx, session.upload_id);
     const rows = await h.testEnv.db
       .prepare(
         `SELECT (SELECT owner_id FROM files WHERE id = ?) AS file_owner,
                 (SELECT owner_id FROM upload_sessions WHERE id = ?) AS session_owner`,
       )
-      .bind(archive.file_id, archive.file_id)
+      .bind(file.file_id, file.file_id)
       .first<{ file_owner: string | null; session_owner: string | null }>();
     expect(rows).toEqual({ file_owner: null, session_owner: null });
-    expect(
-      (await h.call("GET", `/api/files/${archive.file_id}`, { token: alice.token })).status,
-    ).toBe(404);
+    expect((await h.call("GET", `/api/files/${file.file_id}`, { token: alice.token })).status).toBe(
+      404,
+    );
     expect(listedNames((await h.call("GET", "/api/files", { token: h.admin })).json)).toEqual([]);
     expect(
       listedNames(
         (await h.call("GET", "/api/admin/files?owner_id=system", { token: h.admin })).json,
       ),
-    ).toEqual(["telemetry-2026-12-10.jsonl.gz.enc"]);
+    ).toEqual(["legacy-archive.enc"]);
 
-    // Telemetry is root-only (issue #8): stats:read gets a 403 for the
-    // archive, as it does for events and summaries.
+    // Telegram errors are root-only: stats:read gets a 403.
     const stats = await makeToken(h, h.admin, {
       name: "alice-stats",
       scopes: ["stats:read"],
       owner_id: alice.ownerId,
     });
-    expect(
-      (await h.call("GET", "/api/telemetry/archives/2026-12-10/download", { token: stats.token }))
-        .status,
-    ).toBe(403);
-    expect(
-      (await h.call("GET", "/api/telemetry/archives/2026-12-10/download", { token: h.admin }))
-        .status,
-    ).toBe(200);
+    expect((await h.call("GET", "/api/telegram-errors", { token: stats.token })).status).toBe(403);
+    expect((await h.call("GET", "/api/telegram-errors", { token: h.admin })).status).toBe(200);
     // Stats themselves stay global, as designed.
     const summary = await h.call("GET", "/api/stats", { token: stats.token });
     expect((summary.json.files as { count: number }).count).toBe(1);

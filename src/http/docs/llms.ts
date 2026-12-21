@@ -39,7 +39,7 @@ ${SCOPES.join(", ")}.
 Missing/invalid token 401, missing scope 403. All 12 together are root
 — there is no admin scope, and root is a superuser for the whole
 instance whichever owner the token belongs to. Token management,
-telemetry, and admin files are root-only.
+Telegram errors, and admin files are root-only.
 
 Every token belongs to one owner. Listing is own-owner only, root
 included (GET /api/admin/files is the all-owners view). Direct access
@@ -73,7 +73,7 @@ signed URL. Same placement, dedup, and limits as multipart — it is
 that lifecycle run internally — but no pinning, no preflight, no
 guest credentials. Prefer multipart for larger files, resume, a
 pinned bot, skipping bytes your own storage already holds, or a
-filename too sensitive for a URL (app telemetry keeps only the route
+filename too sensitive for a URL (the app log keeps only the route
 template; external access logs may capture the name).
 
 Send an Idempotency-Key (at most 256 characters): per owner, this
@@ -190,7 +190,7 @@ Stateless Streamable HTTP, JSON-RPC, bearer token on every request
 scopes; handlers enforce them again. Bytes never move through MCP:
 create_upload returns a signed part-URL template, get_download_url a
 signed download URL — then use HTTP as above. A subset of REST: no
-token management, telemetry, admin files, channel health, /api/me, or
+token management, Telegram errors, admin files, channel health, /api/me, or
 authenticated content download.
 
 Headers, exactly: Content-Type: application/json (415 otherwise) and
@@ -219,6 +219,6 @@ ${tools}
   channel stops new placement only; downloads keep working.
 - Defaults are not promises: chunk size, file cap, and TTLs are
   instance config. Trust chunk_size, total_chunks, expires_at.
-- Do not put tokens or capability URLs in logs, telemetry, or chat.
+- Do not put tokens or capability URLs in logs or chat.
   If you need a link to hand a person, mint a fresh short-lived one.
 `;

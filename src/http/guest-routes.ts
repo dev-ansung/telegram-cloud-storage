@@ -2,7 +2,7 @@
 // guest calls authorized by capability alone. The invitation travels in
 // a URL fragment and a POST body, the guest credential in a header —
 // neither in a path or query string, so neither lands in server logs,
-// telemetry route names, or browser history as a request URL.
+// log route names, or browser history as a request URL.
 
 import { authorizeGuestSession, mintInvitation, redeemInvitation } from "../storage/guest-upload";
 import {
@@ -50,7 +50,7 @@ function guestView(request: Request, info: UploadSessionInfo) {
 /** POST /api/upload-invitations — one link, one file, the caller's owner. */
 export async function createInvitationRoute({ request, ctx }: HandlerArgs): Promise<Response> {
   const auth = await authRequest(request, ctx);
-  ctx.telemetry.scope = "uploads:create";
+  ctx.log.scope = "uploads:create";
   const minted = await mintInvitation(ctx, auth);
   return jsonResponse(
     {
@@ -67,8 +67,8 @@ export async function createInvitationRoute({ request, ctx }: HandlerArgs): Prom
 
 /** POST /api/guest/redeem — claim the invitation, get the session. */
 export async function redeemInvitationRoute({ request, ctx }: HandlerArgs): Promise<Response> {
-  ctx.telemetry.authType = "signed";
-  ctx.telemetry.scope = "upload:invite";
+  ctx.log.authType = "signed";
+  ctx.log.scope = "upload:invite";
   const body = await readJsonBody(request);
   if (typeof body.invitation !== "string" || typeof body.guest_secret !== "string") {
     throw badRequest("invitation and guest_secret are required");
@@ -81,13 +81,12 @@ export async function redeemInvitationRoute({ request, ctx }: HandlerArgs): Prom
     mime_type: body.mime_type as string | undefined,
     size: body.size,
   });
-  ctx.telemetry.resourceId = info.upload_id;
   return jsonResponse({ ...guestView(request, info), guest_capability: guestCapability }, 201);
 }
 
 async function guestSession({ request, ctx, params }: HandlerArgs): Promise<string> {
-  ctx.telemetry.authType = "signed";
-  ctx.telemetry.scope = "upload:guest";
+  ctx.log.authType = "signed";
+  ctx.log.scope = "upload:guest";
   const uploadId = routeParam(params, "id");
   await authorizeGuestSession(
     ctx,

@@ -27,7 +27,7 @@ export const CORE_SCHEMAS: Record<string, JsonObject> = {
       error: obj({
         code: str("Stable machine-readable code, e.g. not_found, session_expired."),
         message: str("Human-readable; internal and upstream bodies are never echoed."),
-        request_id: str("Per-request UUID, also the telemetry key."),
+        request_id: str("Per-request UUID, also the log line's request_id."),
       }),
     },
     [],

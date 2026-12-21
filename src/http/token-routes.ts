@@ -2,7 +2,7 @@
 // tokens:write scope: managing tokens requires the full 12-scope set, so
 // existing admin tokens keep working and a limited token can never
 // escalate itself. Plaintext is returned exactly once, at creation, and
-// never appears in listings, telemetry, or logs.
+// never appears in listings or logs.
 
 import {
   SCOPES,

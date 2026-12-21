@@ -1,15 +1,13 @@
 // Bounded budgets and cleanup recovery (issue #8): live-session and
 // chunk ceilings, a cron work budget, stranded-job requeue, shared
-// chunks reported as retained, public channels refused, and telemetry
-// fields bounded at the buffer.
+// chunks reported as retained, public channels refused, and
+// last_used_at throttled so a read stays a read.
 
 import { describe, expect, it } from "vitest";
 import { createChannel, updateChannel } from "../src/pool/service";
 import { processDueCleanupJobs } from "../src/storage/cleanup-service";
 import { deleteFile } from "../src/storage/file-service";
 import { completeUpload, createUpload } from "../src/storage/upload-service";
-import { wrapDb } from "../src/telemetry/db";
-import { TelemetryBuffer } from "../src/telemetry/events";
 import { type McpHarness, makeMcpHarness } from "./mcp-helpers";
 import {
   TEST_BOT_ID,
@@ -157,7 +155,7 @@ describe("cleanup recovery and budget", () => {
   });
 });
 
-describe("public channels and telemetry bounds", () => {
+describe("public channels and write bounds", () => {
   it("refuses a public channel on create and on chat change only", async () => {
     const h = await makeMcpHarness();
     const ctx = h.testEnv.ctx;
@@ -177,37 +175,8 @@ describe("public channels and telemetry bounds", () => {
     expect((await updateChannel(ctx, channel.id, { name: "renamed" })).name).toBe("renamed");
   });
 
-  it("bounds caller-influenced telemetry fields at the buffer", () => {
-    const buffer = new TelemetryBuffer("req-1");
-    buffer.resourceId = `../../${"x".repeat(500)}`;
-    buffer.finish({
-      category: "http",
-      name: `MCP /mcp ${"m".repeat(500)}\u0001`,
-      outcome: "error",
-      errorCode: "e".repeat(500),
-      channelId: "not an id!",
-      detail: { scope: "s".repeat(500), count: 3 },
-    });
-    const event = buffer.events[0];
-    expect(event?.name.length).toBeLessThanOrEqual(128);
-    expect(event?.name).not.toContain("\u0001");
-    expect(event?.resource_id).toBeNull();
-    expect(event?.channel_id).toBeNull();
-    expect(event?.error_code?.length).toBe(64);
-    expect(String(event?.detail.scope).length).toBe(128);
-    expect(event?.detail.count).toBe(3);
-  });
-
-  it("collapses a DB batch into one aggregated call and throttles last_used_at", async () => {
+  it("throttles last_used_at", async () => {
     const h = await makeMcpHarness();
-    const buffer = new TelemetryBuffer("req-2");
-    const db = wrapDb(h.testEnv.db, buffer);
-    await db.batch(Array.from({ length: 5 }, () => db.prepare("SELECT 1")));
-    expect(buffer.events).toHaveLength(0); // calls are never rows
-    buffer.finish({ category: "system", name: "probe", outcome: "ok" });
-    expect(buffer.events[0]?.detail.db_calls).toBe(1);
-    expect(buffer.events[0]?.detail.db_statements).toBe(5);
-
     const recent = new Date().toISOString();
     await h.testEnv.db.prepare("UPDATE api_tokens SET last_used_at = ?").bind(recent).run();
     await h.call("GET", "/api/stats", { token: h.admin });

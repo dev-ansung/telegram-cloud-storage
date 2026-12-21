@@ -4,7 +4,7 @@
 import { type Scope, createApiToken } from "../src/auth/api-tokens";
 import type { Env } from "../src/context";
 import { handleRequest } from "../src/http/router";
-import type { TelegramApi } from "../src/telegram/client";
+import type { TelegramClientFactory } from "../src/telegram/client";
 import { type TestEnv, makeAdminToken, makeTestEnv } from "./test-context";
 
 export interface HttpResult {
@@ -17,7 +17,7 @@ export interface HttpResult {
 export interface McpHarness {
   testEnv: TestEnv;
   env: Env;
-  factory: (token: string) => TelegramApi;
+  factory: TelegramClientFactory;
   admin: string;
   call: (
     method: string,
@@ -57,7 +57,8 @@ export async function makeMcpHarness(): Promise<McpHarness> {
     MAX_PART_RETRIES: "3",
     CLEANUP_BATCH_SIZE: "25",
   };
-  const factory = (token: string) => testEnv.mock.clientFor(token);
+  const factory: TelegramClientFactory = (token, _maxConcurrent, options) =>
+    testEnv.mock.clientFor(token, options?.observer, options?.channelId ?? null);
   const admin = await makeAdminToken(testEnv.ctx);
 
   const call: McpHarness["call"] = async (method, path, options = {}) => {

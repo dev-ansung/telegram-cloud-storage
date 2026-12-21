@@ -240,13 +240,13 @@ describe("docs endpoints (§11.4)", () => {
     expect((await h.call("GET", "/docs.md")).text).not.toContain("app_public");
   });
 
-  it("writes no telemetry rows for static docs", async () => {
+  it("writes no D1 rows for static docs", async () => {
     const h = await makeDocsHarness();
     for (const path of ["/openapi.json", "/llms.txt", "/docs", "/docs.md", "/swagger"]) {
       await h.call("GET", path);
     }
     const row = await h.test.db
-      .prepare("SELECT COUNT(*) AS n FROM telemetry_events")
+      .prepare("SELECT COUNT(*) AS n FROM telegram_errors")
       .first<{ n: number }>();
     expect(row?.n).toBe(0);
   });

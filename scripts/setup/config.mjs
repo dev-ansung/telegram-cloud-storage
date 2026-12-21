@@ -28,6 +28,9 @@ export const DATABASE_NAME = "telegram-cloud-storage";
 export const TEMPLATE = {
   compatibility_date: "2025-12-01",
   triggers: { crons: ["*/5 * * * *"] },
+  // Workers Logs on, invocation logs off: invocation logs carry
+  // request URLs, which can hold a share alias or a filename (§17).
+  observability: { enabled: true, logs: { enabled: true, invocation_logs: false } },
   vars: {
     CHUNK_SIZE: "16777216",
     MAX_FILE_SIZE: "10737418240",
@@ -59,6 +62,7 @@ export function buildConfig({ accountId, workerName, databaseId, databaseName })
       },
     ],
     triggers: TEMPLATE.triggers,
+    observability: TEMPLATE.observability,
     vars: TEMPLATE.vars,
   };
 }

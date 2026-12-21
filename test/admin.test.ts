@@ -58,7 +58,7 @@ async function call(
 }
 
 describe("admin dashboard (GET /dashboard)", () => {
-  it("serves the React app at /dashboard, with all seven tabs", async () => {
+  it("serves the React app at /dashboard, with all six tabs", async () => {
     const env = await makeTestEnv(16);
     const routerEnv = routerEnvFor(env);
     const factory: Factory = (token: string) => env.mock.clientFor(token);
@@ -69,9 +69,11 @@ describe("admin dashboard (GET /dashboard)", () => {
       // The page is a React root plus one inlined bundle; tab labels and
       // UI copy live in that bundle as string literals.
       expect(res.text).toContain('<div id="root">');
-      for (const tab of ["Overview", "Telemetry", "Upload", "Download", "API", "MCP", "Settings"]) {
+      for (const tab of ["Overview", "Upload", "Download", "API", "MCP", "Settings"]) {
         expect(res.text).toContain(tab);
       }
+      expect(res.text).not.toContain("/api/telemetry");
+      expect(res.text).toContain("Recent Telegram errors");
       expect(res.text).toContain("Admin API token");
       // Pool interaction: one "Add bot" button, per-row "Edit bot", one
       // pool "Refresh" that health-checks every bot. Both forms live in

@@ -35,6 +35,7 @@ const MIGRATIONS = [
   "0009_alias_key_generation.sql",
   "0010_token_suffix.sql",
   "0011_telemetry_indexes.sql",
+  "0012_telegram_errors.sql",
 ];
 const whoamiTable = (rows) =>
   [
@@ -103,6 +104,7 @@ describe("generated config", () => {
     );
     expect(TEMPLATE.vars).toEqual(template.vars);
     expect(TEMPLATE.triggers).toEqual(template.triggers);
+    expect(TEMPLATE.observability).toEqual(template.observability);
     expect(TEMPLATE.compatibility_date).toBe(template.compatibility_date);
   });
   it("is workers.dev only, account-pinned, with .setup-relative paths", () => {

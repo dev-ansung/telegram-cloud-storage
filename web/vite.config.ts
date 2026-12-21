@@ -8,7 +8,7 @@ import { viteSingleFile } from "vite-plugin-singlefile";
 // (root.html -> dist-root/, `vite build --mode root`), and the guest
 // upload page (guest.html -> dist-guest/, `--mode guest`). Separate
 // builds, not one SPA switching on pathname, so opening / on a phone
-// never downloads the charts, telemetry, or admin tabs — and a guest
+// never downloads the charts or admin tabs — and a guest
 // with a file-request link downloads no framework at all.
 export default defineConfig(({ mode }) => ({
   plugins: [react(), tailwindcss(), viteSingleFile()],

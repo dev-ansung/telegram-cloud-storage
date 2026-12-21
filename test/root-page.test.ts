@@ -46,17 +46,17 @@ describe("root page and dashboard split", () => {
     expect(root.text).toContain("Password or token");
     expect(root.text).toContain("Drop a file here, or click to pick one");
     expect(root.text).toContain("Dashboard →");
-    // Separate build: no admin tabs, telemetry, bot or token management,
+    // Separate build: no admin tabs, bot or token management,
     // and it never calls the admin-only endpoints a limited token lacks.
     for (const adminOnly of [
-      "Telemetry",
+      "Recent Telegram errors",
       "Add bot",
       "Load balancing",
       "Create token",
       "Interrupted uploads",
       "/api/channels",
       "/api/stats",
-      "/api/telemetry",
+      "/api/telegram-errors",
       "/api/tokens",
     ]) {
       expect(root.text).not.toContain(adminOnly);
@@ -73,7 +73,7 @@ describe("root page and dashboard split", () => {
 
     const dashboard = await api("GET", "/dashboard");
     expect(dashboard.response.status).toBe(200);
-    expect(dashboard.text).toContain("Telemetry");
+    expect(dashboard.text).toContain("Recent Telegram errors");
     expect(dashboard.text).toContain("Create token");
 
     const old = await api("GET", "/admin");

@@ -54,7 +54,7 @@ export async function publicRoute(
 ): Promise<Response | null> {
   const method = request.method;
   if (method === "OPTIONS") {
-    ctx.telemetry.routeName = "OPTIONS preflight";
+    ctx.log.routeName = "OPTIONS preflight";
     const prefix = parts[0] ?? "";
     if (
       (CORS_PREFLIGHT.prefixes as readonly string[]).includes(prefix) ||
@@ -71,7 +71,7 @@ export async function publicRoute(
     }
     // MCP re-attributes itself (tool name, scope); everyone else keeps
     // the pattern, never a raw path or query.
-    ctx.telemetry.routeName = `${method} ${entry.path}`;
+    ctx.log.routeName = `${method} ${entry.path}`;
     return HANDLERS[entry.name]({ request, ctx, requestId, url, params: {} });
   }
   return null;

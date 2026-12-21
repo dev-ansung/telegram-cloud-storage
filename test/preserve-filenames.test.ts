@@ -5,7 +5,7 @@
 // Config parsing and the real client's form: preserve-filenames-wire.
 
 import { describe, expect, it } from "vitest";
-import { archiveTelemetryDay } from "../src/telemetry/archive-service";
+import { acceptPart, completeUpload, createUpload } from "../src/storage/upload-service";
 import { guestCall, mintLink, redeem } from "./guest-helpers";
 import { type OwnershipSetup, putParts, setupOwnership } from "./ownership-helpers";
 import { postFile } from "./single-upload-helpers";
@@ -140,44 +140,22 @@ describe("filename preservation at the send boundary (§8.9)", () => {
     expectOpaque(s.h.testEnv.mock.sendCalls[0] as Send, data);
   });
 
-  it("on: an internal telemetry archive stays opaque, even single-part", async () => {
+  it("on: an internal system upload stays opaque, even single-part", async () => {
     const env = await makeTestEnv(8192); // one part, so size is not the reason
     env.ctx.config.telegramPreserveFilenames = true;
     await makeTestChannel(env.ctx);
-    await env.db
-      .prepare(
-        `INSERT INTO telemetry_events
-          (id, created_at, day, request_id, seq, category, name, outcome,
-           duration_ms, status_code, error_code, actor_token_id, channel_id,
-           resource_id, bytes, detail_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        "evt_1",
-        "2026-12-10T01:00:00.000Z",
-        "2026-12-10",
-        "req-1",
-        1,
-        "http",
-        "GET /api/stats",
-        "ok",
-        3,
-        200,
-        null,
-        null,
-        null,
-        null,
-        42,
-        "{}",
-      )
-      .run();
-    const manifest = await archiveTelemetryDay(env.ctx, "2026-12-10");
-    expect(manifest.status).toBe("complete");
+    // No actor: internal system work, so no token provenance (§8.9).
+    const data = utf8("internal bytes");
+    const session = await createUpload(env.ctx, {
+      filename: "internal-secret.bin",
+      size: data.length,
+    });
+    await acceptPart(env.ctx, session.upload_id, 0, data);
+    await completeUpload(env.ctx, session.upload_id);
     expect(env.mock.sendCalls).toHaveLength(1);
     const send = env.mock.sendCalls[0] as Send;
     expectOpaque(send);
-    expect(send.filename).not.toContain("telemetry");
-    expect(send.bytes.length).toBe(manifest.ciphertext_bytes);
+    expect(send.filename).not.toContain("internal");
   });
 
   it("on: paths, controls, excessive length, and an empty result are made safe", async () => {

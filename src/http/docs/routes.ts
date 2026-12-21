@@ -3,8 +3,8 @@
 // the same as a route that never existed. No-store everywhere, like
 // the pages: rendering is memoized and cheap, and a deploy or a flag
 // flip takes effect immediately instead of after a cache lifetime.
-// These routes write no telemetry rows (telemetry/http.ts) — a stranger
-// reading static docs must not be able to write D1 rows at will.
+// These routes write no D1 rows at all (§17) — a stranger reading
+// static docs cannot spend the write budget.
 
 import type { AppContext } from "../../context";
 import { notFound } from "../errors";

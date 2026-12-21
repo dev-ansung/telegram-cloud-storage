@@ -64,8 +64,8 @@ export interface TelegramApi {
   deleteMessage(chatId: string, messageId: number): Promise<boolean>;
 }
 
-/** One Bot API attempt, reported to telemetry. No token, chat ID,
- * filename, file ID/path, or raw upstream body is ever included. */
+/** One Bot API attempt, reported to observability (§17). No token,
+ * chat ID, filename, file ID/path, or raw upstream body is included. */
 export interface TelegramAttemptEvent {
   method: string;
   attempt: number;
@@ -76,6 +76,9 @@ export interface TelegramAttemptEvent {
   retryAfterSeconds: number | null;
   bytes: number | null;
   channelId: string | null;
+  /** True when no retry follows: success, a non-retryable failure,
+   *  or retries exhausted. Only final failures earn a D1 row. */
+  final: boolean;
 }
 
 export type TelegramAttemptObserver = (event: TelegramAttemptEvent) => void;

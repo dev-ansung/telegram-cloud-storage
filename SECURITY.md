@@ -40,8 +40,7 @@ Fixes land on the latest release. There are no backported patches.
   person isolates nothing unless they get their own owner. The
   normal file list shows only that owner's files — the admin's too —
   and another owner's file ID answers 404, the same as a file that
-  does not exist. Telemetry archives are system-owned and
-  admin-only. `Default` (`owner_default`) is seeded on every
+  does not exist. System and legacy rows are admin-only. `Default` (`owner_default`) is seeded on every
   install: pre-ownership files and tokens were assigned to it, and
   the bootstrap token lands there, so on most instances it holds
   the operator's personal files. Treat it as personal, not shared.
@@ -49,7 +48,7 @@ Fixes land on the latest release. There are no backported patches.
   `GET /docs#ownership-pattern` on the instance.
 - **A full 12-scope token is root.** Whichever owner it belongs to,
   it can reach every file by ID, see all owners in the dashboard,
-  manage tokens and bots, and read telemetry. Treat it as a
+  manage tokens and bots, and read Telegram errors. Treat it as a
   superuser credential, not a daily driver.
 - **Signed links are bearer secrets.** A download, upload, or
   file-request link is HMAC-signed, scoped to one file, session, or
@@ -85,23 +84,23 @@ Fixes land on the latest release. There are no backported patches.
   minutes by default: at a sustained million guesses a second, far
   beyond what one Worker will serve, that is about 5×10⁻¹¹ against
   one live name and 2×10⁻⁹ against fifty (one owner's cap; more
-  owners scale it linearly). Guesses write no telemetry rows and
+  owners scale it linearly). Guesses write no database rows and
   learn nothing — missing, expired, revoked, wrong-type, and
   rotated-away names are one generic 404. Raising
   `DOWNLOAD_TTL_SECONDS` to its 24-hour cap widens the window
   proportionally, and `G` with it. The name
-  rides in a URL path, so **Cloudflare access logs can contain it**,
-  unlike a guest fragment; application telemetry records only the
-  route pattern. Chosen names are guessable by construction:
+  rides in a URL path, so **platform products you enable can
+  contain it**, unlike a guest fragment; the app's log line records
+  only the route template and invocation logs are off (§17). Chosen names are guessable by construction:
   downloads only, behind an explicit public opt-in, never for guest
   uploads. Names are never recycled — expired and revoked names stay
   taken — and revoking a name stops future resolution, not a signed
   URL already issued or a session already redeemed
   ([TECHNICAL.md](./TECHNICAL.md) §12.5).
 - **Bot tokens are encrypted at rest** (AES-256-GCM under your
-  master key) and never returned by the API, written to telemetry,
-  or put in errors. Telemetry records operations, not bodies,
-  filenames, headers, chat IDs, or secrets.
+  master key) and never returned by the API, written to a log, or
+  put in errors. Log lines record route templates and internal IDs,
+  not bodies, filenames, headers, chat IDs, or secrets (§17).
 - **The channel must be private.** The setup wizard, dashboard,
   REST, and MCP all refuse a public channel when a bot is added or
   moved.
@@ -129,7 +128,7 @@ is admin. Scopes say *what*; the token's owner says *whose files*.
 | `channels:delete` | Disable a bot | ✓ | — | — | — |
 | `credentials:write` | Rotate or retire bot credentials | ✓ | — | — | — |
 | `stats:read` | Instance-wide aggregate counts | ✓ | — | — | — |
-| **All 12 together** | Tokens, telemetry, admin files/metadata, dashboard, root access to every file by ID | ✓ | — | — | — |
+| **All 12 together** | Tokens, Telegram errors, admin files/metadata, dashboard, root access to every file by ID | ✓ | — | — | — |
 
 Not in the table: scopes do not split finer than this —
 `files:download` cannot be had without minting signed URLs and
@@ -179,8 +178,8 @@ Contracts in [TECHNICAL.md](./TECHNICAL.md); the short list:
   (HTML/XML/SVG/XHTML) sandboxed in an opaque origin, media and PDF
   left playable ([§9](./TECHNICAL.md#9-downloads-and-range)).
 - Read scopes never mint write credentials or return bytes ([§12.3](./TECHNICAL.md#123-signed-transfer-capabilities)).
-- Telemetry admin-only, fields and queries bounded; scanner noise
-  writes no rows ([§17](./TECHNICAL.md#17-telemetry-and-operations)).
+- No per-request database rows; Telegram failures only, root-only,
+  capped and pruned ([§17](./TECHNICAL.md#17-observability-and-operations)).
 - Floors on chosen token values and the signing secret (§12.1, §16);
   budgets on sessions, chunks, bodies, parts, and cron ([§9.3](./TECHNICAL.md#93-memory-and-concurrency)), with
   cleanup that requeues rather than strands (§10.2).
@@ -191,8 +190,8 @@ Contracts in [TECHNICAL.md](./TECHNICAL.md); the short list:
 
 ## Limitations, plainly
 
-- **File chunks are not encrypted.** Bot tokens and telemetry
-  archives are; file content is not. A private channel and opaque
+- **File chunks are not encrypted.** Bot tokens are; file content
+  is not. A private channel and opaque
   chunk names are the protection. If a file needs more than that,
   encrypt it before uploading.
 - **`TELEGRAM_PRESERVE_FILENAMES` trades name privacy for a readable
@@ -218,7 +217,7 @@ Contracts in [TECHNICAL.md](./TECHNICAL.md); the short list:
   under a new one. That HMAC also lets a database reader test guesses
   at a weak, hand-chosen secret offline, which is one more reason to
   use a generated one. Losing the master key loses the stored bot
-  tokens and telemetry archives. Back both up offline.
+  tokens. Back both secrets up offline.
 - **Single-copy storage.** Each chunk is one Telegram message, with
   no replication, and the database holds the only chunk maps.
 - **No quotas or ownership transfer** between owners — sharing is

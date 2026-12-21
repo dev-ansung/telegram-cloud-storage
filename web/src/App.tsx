@@ -4,7 +4,6 @@ import { LogoMark } from "@/components/LogoMark";
 import { McpTab } from "@/components/McpTab";
 import { OverviewTab } from "@/components/OverviewTab";
 import { SettingsTab } from "@/components/SettingsTab";
-import { TelemetryTab } from "@/components/TelemetryTab";
 import { TokenBar } from "@/components/TokenBar";
 import { UploadTab } from "@/components/UploadTab";
 import { Button } from "@/components/ui/button";
@@ -13,7 +12,6 @@ import { Toaster } from "@/components/ui/sonner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDashboard } from "@/hooks/useDashboard";
 import {
-  Activity,
   Blocks,
   Braces,
   CloudDownload,
@@ -25,13 +23,12 @@ import {
 import { useEffect, useState } from "react";
 
 const TAB_KEY = "tcs_admin_tab";
-const TABS = ["overview", "telemetry", "upload", "download", "api", "mcp", "settings"] as const;
+const TABS = ["overview", "upload", "download", "api", "mcp", "settings"] as const;
 type TabName = (typeof TABS)[number];
 
 /** The real tabs, in order, with the icon the nav shows beside each. */
 const NAV = [
   { value: "overview", label: "Overview", icon: LayoutDashboard },
-  { value: "telemetry", label: "Telemetry", icon: Activity },
   { value: "upload", label: "Upload", icon: CloudUpload },
   { value: "download", label: "Download", icon: CloudDownload },
   { value: "api", label: "API", icon: Braces },
@@ -147,13 +144,6 @@ export default function App() {
                 statsError={dash.statsError}
                 connected={dash.connected}
                 onRefresh={() => void dash.refreshAll()}
-              />
-            </TabsContent>
-            <TabsContent value="telemetry">
-              <TelemetryTab
-                token={dash.token}
-                connected={dash.connected}
-                channels={dash.channels}
               />
             </TabsContent>
             <TabsContent value="upload">
