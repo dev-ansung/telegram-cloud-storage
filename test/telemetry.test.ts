@@ -1,6 +1,8 @@
-// Telemetry capture tests (TECHNICAL.md §17): uniform HTTP/Telegram/
-// DB events, redaction, retry attempts, flush-failure isolation, and
-// audit-as-filter semantics.
+// Telemetry capture tests (TECHNICAL.md §17): one row per request
+// with DB/Telegram calls aggregated into it, redaction, retry
+// attempts, flush-failure isolation, and audit-as-filter semantics.
+// Aggregation counters, cron rows, and pre-aggregation shapes are in
+// telemetry-aggregation.test.ts.
 
 import { describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/context";
@@ -52,7 +54,7 @@ async function routerSetup() {
 }
 
 describe("uniform telemetry capture", () => {
-  it("logs HTTP, DB, and Telegram events for an upload flow, redacted", async () => {
+  it("writes one row per request for an upload flow, calls aggregated, redacted", async () => {
     const { token, call, events } = await routerSetup();
     const auth = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
     const created = await call(
@@ -88,17 +90,21 @@ describe("uniform telemetry capture", () => {
     expect(completed.response.status).toBe(200);
 
     const all = await events();
-    const categories = new Set(all.map((e) => e.category));
-    expect(categories).toEqual(new Set(["http", "db", "telegram"]));
-    expect(all.some((e) => e.category === "telegram" && e.name === "sendDocument")).toBe(true);
-    expect(all.some((e) => e.category === "http" && e.name === "POST /api/uploads")).toBe(true);
-    expect(
-      all.some((e) => e.category === "http" && e.name.startsWith("PUT /transfer/uploads/")),
-    ).toBe(true);
-    // One request_id links the HTTP event to its DB/Telegram events.
+    // Four requests, four rows: the DB queries and Telegram sends
+    // behind them are counters on the row, not rows of their own.
+    expect(all).toHaveLength(4);
+    expect(new Set(all.map((e) => e.category))).toEqual(new Set(["http"]));
+    expect(new Set(all.map((e) => e.request_id)).size).toBe(4);
+    expect(all.every((e) => Number(e.detail.db_calls) > 0)).toBe(true);
+    const puts = all.filter((e) => e.name.startsWith("PUT /transfer/uploads/"));
+    expect(puts).toHaveLength(2);
+    for (const put of puts) {
+      expect(Number(put.detail.telegram_calls)).toBeGreaterThanOrEqual(1);
+      expect(String(put.detail.telegram_methods)).toContain("sendDocument");
+      expect(put.channel_id).toBeTruthy(); // the one bot it touched
+    }
     const http = all.find((e) => e.name === "POST /api/uploads");
     expect(http?.actor_token_id).toBeTruthy();
-    expect(all.filter((e) => e.request_id === http?.request_id).length).toBeGreaterThan(2);
 
     const serialized = JSON.stringify(all);
     for (const secret of [token, capability, "secret-name.mp4", TEST_CHAT_ID, TEST_BOT_TOKEN]) {

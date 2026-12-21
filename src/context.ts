@@ -1,7 +1,7 @@
 // Application context shared by all services (TECHNICAL.md §3).
 // Built once per request/cron run from the Worker Env: validated
 // config, master key material, signing secret, wrapped D1 binding
-// (every DB call is telemetry-logged), raw D1 binding (telemetry sink
+// (every DB call folds into telemetry), raw D1 binding (telemetry sink
 // and archive manifest), telemetry buffer, and a Telegram client
 // factory that reports every Bot API attempt to the buffer.
 

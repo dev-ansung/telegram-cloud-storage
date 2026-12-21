@@ -186,7 +186,9 @@ export function TelemetryTab({ token, connected, channels }: TelemetryTabProps) 
             </Button>
           </div>
 
-          {timelineMode ? <p className="text-sm text-muted-foreground">Request timeline.</p> : null}
+          {timelineMode ? (
+            <p className="text-sm text-muted-foreground">Filtered to one request.</p>
+          ) : null}
 
           <TelemetryEventTable
             events={shown}

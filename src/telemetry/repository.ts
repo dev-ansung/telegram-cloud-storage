@@ -114,21 +114,36 @@ export async function upsertArchive(rawDb: D1Database, row: TelemetryArchiveRow)
 }
 
 /** Oldest complete day before `beforeDay` that still has hot rows and
- * no complete archive. Bounded backfill picks one per cron run. */
+ * no complete archive. Bounded backfill picks one per cron run.
+ *
+ * Walked day by day with MIN(day) seeks on idx_telemetry_day_time, not
+ * a GROUP BY over every hot row: this runs every 5 minutes, yesterday
+ * stays hot a full extra day, and D1 bills rows read — grouping
+ * re-read yesterday's whole telemetry 288 times a day to learn it was
+ * already archived. Hot days are normally two or three; each step is
+ * one index seek plus one manifest lookup. */
 export async function oldestUnarchivedDay(
   rawDb: D1Database,
   beforeDay: string,
 ): Promise<string | null> {
-  const row = await rawDb
-    .prepare(
-      `SELECT e.day AS day FROM telemetry_events e
-       LEFT JOIN telemetry_archives a ON a.day = e.day AND a.status = 'complete'
-       WHERE e.day < ? AND a.day IS NULL
-       GROUP BY e.day ORDER BY e.day ASC LIMIT 1`,
-    )
-    .bind(beforeDay)
-    .first<{ day: string }>();
-  return row?.day ?? null;
+  let after: string | null = null;
+  for (;;) {
+    // Two plain shapes, so SQLite's MIN-on-an-index seek applies to both.
+    const row: { day: string | null } | null =
+      after === null
+        ? await rawDb
+            .prepare("SELECT MIN(day) AS day FROM telemetry_events WHERE day < ?")
+            .bind(beforeDay)
+            .first<{ day: string | null }>()
+        : await rawDb
+            .prepare("SELECT MIN(day) AS day FROM telemetry_events WHERE day > ? AND day < ?")
+            .bind(after, beforeDay)
+            .first<{ day: string | null }>();
+    const day: string | null = row?.day ?? null;
+    if (!day) return null;
+    if ((await getArchive(rawDb, day))?.status !== "complete") return day;
+    after = day;
+  }
 }
 
 /** Delete hot rows older than the two-day window, only for days with

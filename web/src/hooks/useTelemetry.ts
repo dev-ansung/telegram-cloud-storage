@@ -114,7 +114,7 @@ export function useTelemetry(token: string, connected: boolean, channels: Channe
         ["Events", summary.total],
         ["Errors", errors],
         ["API requests", summary.by_category.http ?? 0],
-        ["Telegram calls", summary.by_category.telegram ?? 0],
+        ["Telegram calls", summary.telegram_calls],
         ["DB calls", summary.db_calls],
         ["Audit events", summary.audit_events],
       ]

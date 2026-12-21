@@ -1,7 +1,8 @@
-// HTTP telemetry wrapper (TECHNICAL.md §17): every request gets one
-// uniform http event, finalized when the response stream completes,
-// disconnects, or errors. Buffered DB/Telegram events flush with it,
-// once, best-effort via waitUntil when available.
+// HTTP telemetry wrapper (TECHNICAL.md §17): every request gets at
+// most one row, finalized when the response stream completes,
+// disconnects, or errors, with its DB/Telegram calls aggregated into
+// the row's detail. Flushed once, best-effort via waitUntil when
+// available.
 
 import type { AppContext } from "../context";
 import { HttpError, errorResponseFor } from "../http/errors";
@@ -116,11 +117,11 @@ export async function withHttpTelemetry(
   });
   const finalize = (responseBytes: number, streamOutcome: "ok" | "disconnected" | "error") => {
     if (isNoise(ctx, request, status)) {
-      ctx.telemetry.events.length = 0; // buffered DB rows go too
+      ctx.telemetry.discard(); // the buffered calls go too
       resolveDone();
       return;
     }
-    ctx.telemetry.record({
+    ctx.telemetry.finish({
       category: "http",
       name: ctx.telemetry.routeName ?? `${request.method} unmatched`,
       outcome:

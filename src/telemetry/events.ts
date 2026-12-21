@@ -1,15 +1,21 @@
 // Uniform local telemetry events (TECHNICAL.md §17).
 //
-// One event shape for HTTP, Telegram, DB, and system work. Events are
-// buffered in memory for one request/cron run and flushed once,
-// best-effort. The redaction rule is structural: callers only pass
+// At most one row per HTTP request or cron run that did work: DB and
+// Telegram calls fold in memory into that row's detail (aggregate.ts),
+// never rows of their own, and the row flushes once, best-effort. Rows
+// written before aggregation — one per DB/Telegram call — keep the
+// same shape and stay readable; filters and the summary below handle
+// both. The redaction rule is structural: callers only pass
 // templates, names, fingerprints, IDs, counts, durations, and outcomes.
 // Secrets, headers, query strings, bodies, DB parameter values,
 // filenames, chat IDs, signed URLs, and Telegram file IDs/paths have
 // no field to land in.
 
+import { CallAggregate, boundedDetail, boundedId, boundedText } from "./aggregate";
+
 export type TelemetryCategory = "http" | "telegram" | "db" | "system";
 export type TelemetryOutcome = "ok" | "error" | "disconnected";
+export type TelemetryDetail = Record<string, string | number | boolean | null>;
 
 export interface TelemetryEvent {
   id: string;
@@ -27,7 +33,7 @@ export interface TelemetryEvent {
   channel_id: string | null;
   resource_id: string | null;
   bytes: number | null;
-  detail: Record<string, string | number | boolean | null>;
+  detail: TelemetryDetail;
 }
 
 export interface TelemetryEventInput {
@@ -40,7 +46,7 @@ export interface TelemetryEventInput {
   channelId?: string | null;
   resourceId?: string | null;
   bytes?: number | null;
-  detail?: Record<string, string | number | boolean | null>;
+  detail?: TelemetryDetail;
 }
 
 export function utcDay(date: Date): string {
@@ -60,39 +66,11 @@ export function isValidDay(day: string): boolean {
 }
 
 /**
- * Bounds for anything a caller can influence (a route name built from
- * a path or an MCP method, a resource ID from a URL segment). Enforced
- * here, once, so no call site has to remember: names and detail strings
- * are truncated and stripped of control characters, and an ID that is
- * not ID-shaped is dropped rather than stored.
+ * In-memory buffer for one HTTP request or cron run. Sub-events (DB,
+ * Telegram, system notes) aggregate; `finish` writes the run's single
+ * row, at most once. A run that never finishes — a no-op cron, noise
+ * HTTP — writes nothing.
  */
-const ID_SHAPE = /^[A-Za-z0-9_-]{1,128}$/;
-
-function boundedText(value: string, max = 128): string {
-  let out = "";
-  for (const ch of value) {
-    const code = ch.codePointAt(0);
-    if (code !== undefined && code >= 0x20 && code !== 0x7f) out += ch;
-    if (out.length >= max) break;
-  }
-  return out.slice(0, max);
-}
-
-function boundedId(value: string | null | undefined): string | null {
-  return value && ID_SHAPE.test(value) ? value : null;
-}
-
-function boundedDetail(
-  detail: Record<string, string | number | boolean | null>,
-): Record<string, string | number | boolean | null> {
-  const out: Record<string, string | number | boolean | null> = {};
-  for (const [key, value] of Object.entries(detail)) {
-    out[key] = typeof value === "string" ? boundedText(value) : value;
-  }
-  return out;
-}
-
-/** In-memory event buffer for one HTTP request or cron run. */
 export class TelemetryBuffer {
   readonly requestId: string;
   readonly events: TelemetryEvent[] = [];
@@ -101,7 +79,7 @@ export class TelemetryBuffer {
   resourceId: string | null = null;
   authType: string | null = null;
   scope: string | null = null;
-  #seq = 0;
+  #aggregate = new CallAggregate();
   readonly #now: () => Date;
 
   constructor(requestId: string, now: () => Date = () => new Date()) {
@@ -109,15 +87,39 @@ export class TelemetryBuffer {
     this.#now = now;
   }
 
+  /** A DB call, Telegram attempt, or system sub-event: folded into
+   *  the run's aggregate, never a row. */
   record(input: TelemetryEventInput): void {
+    this.#aggregate.record(input);
+  }
+
+  /** Drop everything buffered (noise HTTP writes no row at all). */
+  discard(): void {
+    this.events.length = 0;
+    this.#aggregate = new CallAggregate();
+  }
+
+  /** Take the finished row, if any, and reset — a flushed buffer
+   *  carries no stale aggregate into anything that reuses it. */
+  drain(): TelemetryEvent | null {
+    const [event] = this.events.splice(0, this.events.length);
+    this.#aggregate = new CallAggregate();
+    return event ?? null;
+  }
+
+  /** The run's one row — the HTTP request, or a cron run that did work
+   *  or failed — carrying the aggregated calls in `detail`. A second
+   *  call is ignored, so one row per run is structural, not a
+   *  convention call sites must keep. */
+  finish(input: TelemetryEventInput): void {
+    if (this.events.length > 0) return;
     const created = this.#now();
-    this.#seq += 1;
     this.events.push({
       id: `evt_${crypto.randomUUID()}`,
       created_at: created.toISOString(),
       day: utcDay(created),
       request_id: this.requestId,
-      seq: this.#seq,
+      seq: 1,
       category: input.category,
       name: boundedText(input.name),
       outcome: input.outcome,
@@ -125,10 +127,10 @@ export class TelemetryBuffer {
       status_code: input.statusCode ?? null,
       error_code: input.errorCode ? boundedText(input.errorCode, 64) : null,
       actor_token_id: this.actorTokenId,
-      channel_id: boundedId(input.channelId),
+      channel_id: boundedId(input.channelId) ?? this.#aggregate.soleChannelId,
       resource_id: boundedId(input.resourceId ?? this.resourceId),
       bytes: input.bytes ?? null,
-      detail: boundedDetail(input.detail ?? {}),
+      detail: { ...this.#aggregate.detail(), ...boundedDetail(input.detail ?? {}) },
     });
   }
 }
@@ -170,9 +172,20 @@ export interface TelemetryFilters {
   audit?: boolean;
 }
 
+/** Category match across both row shapes: a pre-aggregation db or
+ *  telegram row, or a request row whose detail carries those calls —
+ *  so the dashboard's DB/Telegram toggles keep meaning "requests that
+ *  touched the DB / Telegram" instead of going empty. */
+function matchesCategory(event: TelemetryEvent, category: string): boolean {
+  if (event.category === category) return true;
+  if (category === "db") return typeof event.detail.db_calls === "number";
+  if (category === "telegram") return typeof event.detail.telegram_calls === "number";
+  return false;
+}
+
 function matchesFilters(event: TelemetryEvent, filters: TelemetryFilters): boolean {
   const checks: boolean[] = [
-    !filters.category || event.category === filters.category,
+    !filters.category || matchesCategory(event, filters.category),
     !filters.name || event.name.toLowerCase().includes(filters.name.toLowerCase()),
     !filters.outcome || event.outcome === filters.outcome,
     !filters.requestId || event.request_id === filters.requestId,
@@ -196,6 +209,7 @@ export interface TelemetrySummary {
   by_category: Record<string, number>;
   by_outcome: Record<string, number>;
   http_status_classes: Record<string, number>;
+  telegram_calls: number;
   telegram_errors: number;
   db_calls: number;
   audit_events: number;
@@ -216,6 +230,7 @@ export function summarizeEvents(
     by_category: {},
     by_outcome: {},
     http_status_classes: {},
+    telegram_calls: 0,
     telegram_errors: 0,
     db_calls: 0,
     audit_events: 0,
@@ -230,10 +245,16 @@ export function summarizeEvents(
       const klass = `${Math.floor(event.status_code / 100)}xx`;
       summary.http_status_classes[klass] = (summary.http_status_classes[klass] ?? 0) + 1;
     }
-    if (event.category === "telegram" && event.outcome === "error") {
-      summary.telegram_errors += 1;
-    }
-    if (event.category === "db") summary.db_calls += 1;
+    // Both shapes: pre-aggregation per-call rows, and the counters on
+    // a request row. A day spanning the change sums the two without
+    // double-counting — old request rows carry no counters.
+    const count = (key: string) =>
+      typeof event.detail[key] === "number" ? (event.detail[key] as number) : 0;
+    summary.db_calls += (event.category === "db" ? 1 : 0) + count("db_calls");
+    summary.telegram_calls += (event.category === "telegram" ? 1 : 0) + count("telegram_calls");
+    summary.telegram_errors +=
+      (event.category === "telegram" && event.outcome === "error" ? 1 : 0) +
+      count("telegram_errors");
     if (isAuditEvent(event)) summary.audit_events += 1;
     summary.bytes += event.bytes ?? 0;
     summary.duration_ms_total += event.duration_ms;

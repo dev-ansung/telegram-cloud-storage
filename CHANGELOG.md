@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Telemetry: one row per request** — DB and Telegram calls fold
+  into counters on the request row (counts, durations, slowest query,
+  first error) instead of a D1 row each, cron writes only when it did
+  work or failed, and migration `0011_telemetry_indexes.sql` drops
+  the three telemetry indexes no query used. A telemetry row goes
+  from about six D1 rows written to about three, and telemetry volume
+  now scales with requests, not queries — the old shape could spend
+  the free tier's 100,000 rows written/day on logging. Old hot days
+  and archives stay readable; the code runs before or after the
+  migration. Given up: the per-call timeline. TECHNICAL.md §17.
+
 - **Single-request upload** — `POST /api/files?filename=...` with raw
   bytes publishes a file of one chunk or less (16 MiB by default) in
   one authenticated request, running the multipart lifecycle

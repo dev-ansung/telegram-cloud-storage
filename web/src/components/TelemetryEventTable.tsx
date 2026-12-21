@@ -17,6 +17,28 @@ function categoryLabel(category: TelemetryEvent["category"]): string {
   return category === "http" ? "API" : category === "db" ? "DB" : category;
 }
 
+/**
+ * The calls folded into a request row (§17), so a request that
+ * retried Telegram or hit a DB error says so in the list, not only in
+ * the expanded JSON. Pre-aggregation rows carry no counters and get
+ * no line.
+ */
+function CallsLine({ event }: { event: TelemetryEvent }) {
+  const n = (key: string) =>
+    typeof event.detail[key] === "number" ? (event.detail[key] as number) : 0;
+  const parts: string[] = [];
+  if (n("db_calls") > 0) parts.push(`DB ${n("db_calls")}`);
+  if (n("telegram_calls") > 0) parts.push(`Telegram ${n("telegram_calls")}`);
+  const errors = n("db_errors") + n("telegram_errors");
+  if (errors > 0) parts.push(`${errors} call error${errors === 1 ? "" : "s"}`);
+  if (parts.length === 0) return null;
+  return (
+    <span className={`block ${errors > 0 ? "text-destructive" : "text-muted-foreground"}`}>
+      {parts.join(" · ")}
+    </span>
+  );
+}
+
 /** Expanded detail in local time; the backend partition day is not shown. */
 function displayEvent(event: TelemetryEvent): Record<string, unknown> {
   const { day: _partitionDay, ...rest } = event;
@@ -75,6 +97,7 @@ export function TelemetryEventTable({
                   <span className="block text-muted-foreground sm:hidden">
                     {categoryLabel(event.category)}
                   </span>
+                  <CallsLine event={event} />
                 </TableCell>
                 <TableCell>
                   <Badge variant={event.outcome === "ok" ? "outline" : "destructive"}>

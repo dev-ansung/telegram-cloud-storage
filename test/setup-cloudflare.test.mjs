@@ -34,6 +34,7 @@ const MIGRATIONS = [
   "0008_share_aliases.sql",
   "0009_alias_key_generation.sql",
   "0010_token_suffix.sql",
+  "0011_telemetry_indexes.sql",
 ];
 const whoamiTable = (rows) =>
   [

@@ -50,7 +50,7 @@ and the pages.
 
 | Path | What |
 |---|---|
-| `src/index.ts`, `context.ts`, `config.ts` | Worker + cron entry, per-request context, config |
+| `src/index.ts`, `cron.ts`, `context.ts`, `config.ts` | Worker entry, cron run, per-request context, config |
 | `src/http/` | Route tables, CORS, errors, REST handlers, API docs (`docs/`), committed page HTML |
 | `src/storage/` | Uploads, placement, dedup, downloads, cleanup, files |
 | `src/pool/` | Bots/channels, credentials, striping, health |
@@ -1204,35 +1204,66 @@ failure stops the later steps that run.
 Local only, no phone-home ([DESIGN.md](./DESIGN.md#11-hotcold-telemetry-tiering-d1-days-encrypted-telegram-archives) §11). One event shape
 (UTC day, request ID, sequence, category, name, outcome, duration,
 status/error code, actor/channel/resource IDs, bytes, small
-`detail`), buffered per request/cron run, flushed best-effort —
-telemetry failure never fails the operation; events can be lost.
+`detail`), and at most one row per HTTP request or cron run that did
+work, flushed best-effort — telemetry failure never fails the
+operation; rows can be lost. DB and Telegram calls are never rows:
+D1 bills rows written per table row plus per index against the free
+tier's 100,000/day, so a row per query made telemetry the dominant
+writer. Calls fold in memory into the request row's `detail`; what
+that gives up is the per-call timeline — ordering, per-query
+durations beyond the slowest, retry-by-retry Telegram history.
 
 ### 17.1 Event capture
 
-- **HTTP:** one event per request that gets a context (config
-  failures before that are not recorded), named by route template,
-  e.g. `GET /api/files/:id`. Health checks, CORS preflights,
+- **HTTP:** one row per request that gets a context (config failures
+  before that are not recorded), named by route template, e.g.
+  `GET /api/files/:id`. Health checks, CORS preflights,
   unauthenticated 404s, and the static API docs (§11.4) write no
   rows at all — scanner noise must not be able to write D1 at will;
   authenticated and signed-link 404s are kept.
-- **Telegram:** every Bot API attempt including retries and file
-  downloads — method, attempt, outcome, error kind/code,
-  `retry_after`, bytes.
-- **DB:** calls through the app-context wrapper only — verb, table,
-  SQL-template fingerprint, parameter **count**, row counts. The
-  telemetry sink and archive reads/writes use the raw binding and
-  are not logged, so this is not literally every DB call.
-- **System:** cron and archive outcomes.
+- **DB, aggregated:** calls through the app-context wrapper only —
+  `db_calls` (a batch is one call, `db_statements` when they differ),
+  total and max duration, the slowest call as verb/table/SQL-template
+  fingerprint, rows read/written where D1 reported them, and on
+  failure the error count plus the first error's code and call. The
+  telemetry sink and archive reads/writes use the raw binding and are
+  not counted, so this is not literally every DB call.
+- **Telegram, aggregated:** every Bot API attempt including retries
+  and file downloads — `telegram_calls`, methods with counts, total
+  and max duration, bytes, the largest `retry_after`, and on failure
+  the error count plus the first error's kind, method, and status. A
+  request that retried and then succeeded is an `ok` row carrying
+  `telegram_errors`. `channel_id` is set when exactly one bot was
+  touched; a striped request gets `telegram_channels` instead.
+- **System:** cron, work-or-error only. A run that did something
+  writes one row counting what (cleanup jobs/items, expired uploads,
+  redemptions, aliases, the archived day, pruned rows, the archive
+  sub-event flattened under `telemetry_archive_*`); a failed run one
+  error row naming the work that landed first; a no-op run — nearly
+  all of the 288 a day — nothing. No heartbeat: yesterday always gets
+  an archive manifest, so a live cron still leaves about a row a day,
+  and a dead one shows up as a missing archive.
 
 No field holds headers, query strings, bodies, parameter values,
 filenames, chat IDs, signed URLs, Telegram file IDs/paths, or
 secrets. Caller-influenced fields are bounded once, at the buffer:
 names and detail strings truncated and stripped of control
 characters, an ID that is not ID-shaped dropped, an MCP method kept
-only if protocol-shaped, a DB batch collapsed to one event with a
-statement count. Audit is a filter
+only if protocol-shaped. Audit is a filter
 (authenticated mutating HTTP events; mutating MCP tool calls count,
 read-only ones don't), not a separate log.
+
+Rows written before aggregation — one per DB/Telegram call, in hot
+days and archives alike — keep the same shape and stay readable. The
+`db`/`telegram` category filters match those rows and request rows
+carrying the counters; `summary` counts `db_calls`,
+`telegram_calls`, and `telegram_errors` from both, so a day spanning
+the change sums without double-counting. One index serves the table,
+`(day, created_at, seq)` (migration 0011 dropped the rest): every
+query loads or seeks by day and filtering happens in memory over that
+day, so a telemetry row costs about three rows written — table,
+primary key, day index. The code runs identically before 0011 is
+applied; the migration is only the write saving.
 
 Queries (root-only — events name every owner's activity;
 `GET /api/stats` stays `stats:read` bare aggregates): `events` takes `day` (default today UTC),
@@ -1289,7 +1320,7 @@ telemetry leakage, QR decode, recovery from local state after
 invitation expiry), memorable aliases (pinned entropy, rejection
 sampling, fail-closed matrix, tombstones, limits, telemetry leakage,
 signing-secret rotation and pre-`0009` rows, naming-scheme
-independence), telemetry/archives, API docs (OpenAPI validator, route
+independence), telemetry (one row per request, cron work-or-error, pre-aggregation days)/archives, API docs (OpenAPI validator, route
 parity, behavioural scope probes, representative schemas, MCP
 transport headers, fresh-agent flow, the published curl quickstart
 executed verbatim; §11.4), MCP

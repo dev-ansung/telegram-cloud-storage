@@ -215,7 +215,8 @@ export const ADMIN_SCHEMAS: Record<string, JsonObject> = {
       bytes: nullable(int()),
       detail: {
         type: "object",
-        description: "Small bounded facts (auth type, scope, counts). No bodies or filenames.",
+        description:
+          "Small bounded facts: auth type, scope, and the DB/Telegram calls folded into this row (db_calls, telegram_calls, first error). No bodies or filenames.",
         additionalProperties: { type: ["string", "number", "boolean", "null"] },
       },
     },
@@ -237,6 +238,7 @@ export const ADMIN_SCHEMAS: Record<string, JsonObject> = {
     by_category: counts("Events per category."),
     by_outcome: counts("Events per outcome."),
     http_status_classes: counts("HTTP events per status class, e.g. 2xx."),
+    telegram_calls: int(),
     telegram_errors: int(),
     db_calls: int(),
     audit_events: int("Authenticated mutating HTTP events."),

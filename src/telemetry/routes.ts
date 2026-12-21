@@ -63,7 +63,7 @@ export async function telemetryEventsRoute(args: TelemetryHandlerArgs): Promise<
     channelId: url.searchParams.get("channel_id") ?? undefined,
     audit: url.searchParams.get("audit") === "1",
   });
-  // Newest first for the dashboard; request timelines re-sort by seq.
+  // Newest first for the dashboard; pre-aggregation request timelines re-sort by seq.
   const newestFirst = [...filtered].reverse();
   return jsonResponse({
     day,

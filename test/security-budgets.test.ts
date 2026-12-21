@@ -180,7 +180,7 @@ describe("public channels and telemetry bounds", () => {
   it("bounds caller-influenced telemetry fields at the buffer", () => {
     const buffer = new TelemetryBuffer("req-1");
     buffer.resourceId = `../../${"x".repeat(500)}`;
-    buffer.record({
+    buffer.finish({
       category: "http",
       name: `MCP /mcp ${"m".repeat(500)}\u0001`,
       outcome: "error",
@@ -198,13 +198,15 @@ describe("public channels and telemetry bounds", () => {
     expect(event?.detail.count).toBe(3);
   });
 
-  it("collapses a DB batch into one event and throttles last_used_at", async () => {
+  it("collapses a DB batch into one aggregated call and throttles last_used_at", async () => {
     const h = await makeMcpHarness();
     const buffer = new TelemetryBuffer("req-2");
     const db = wrapDb(h.testEnv.db, buffer);
     await db.batch(Array.from({ length: 5 }, () => db.prepare("SELECT 1")));
-    expect(buffer.events).toHaveLength(1);
-    expect(buffer.events[0]?.detail.statement_count).toBe(5);
+    expect(buffer.events).toHaveLength(0); // calls are never rows
+    buffer.finish({ category: "system", name: "probe", outcome: "ok" });
+    expect(buffer.events[0]?.detail.db_calls).toBe(1);
+    expect(buffer.events[0]?.detail.db_statements).toBe(5);
 
     const recent = new Date().toISOString();
     await h.testEnv.db.prepare("UPDATE api_tokens SET last_used_at = ?").bind(recent).run();

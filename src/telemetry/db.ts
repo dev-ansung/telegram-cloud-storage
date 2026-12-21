@@ -1,15 +1,16 @@
 // Wrapped D1 binding + telemetry persistence (TECHNICAL.md §17).
 //
-// Every DB call made through the app context is recorded into the
-// request buffer: operation, SQL verb/table/fingerprint, parameter
-// count, duration, outcome, and row counts. Parameter values are
-// never read. The telemetry flush itself uses the raw binding (the
-// sink), so logging a DB call cannot recursively log itself.
+// Every DB call made through the app context folds into the request
+// buffer's aggregate (aggregate.ts): operation, SQL
+// verb/table/fingerprint, duration, outcome, and row counts, kept as
+// counters plus the slowest and first-failed call — never a row per
+// query. Parameter values are never read. The telemetry flush itself
+// uses the raw binding (the sink), so logging a DB call cannot
+// recursively log itself.
 
 import { type TelemetryBuffer, sqlFingerprint, sqlVerbAndTable } from "./events";
 
 interface StatementMeta {
-  changes?: number;
   rows_read?: number;
   rows_written?: number;
 }
@@ -22,17 +23,15 @@ class TelemetryStatement {
   readonly sql: string;
   readonly #raw: D1PreparedStatement;
   readonly #buffer: TelemetryBuffer;
-  readonly #paramCount: number;
 
-  constructor(raw: D1PreparedStatement, sql: string, buffer: TelemetryBuffer, paramCount = 0) {
+  constructor(raw: D1PreparedStatement, sql: string, buffer: TelemetryBuffer) {
     this.#raw = raw;
     this.sql = sql;
     this.#buffer = buffer;
-    this.#paramCount = paramCount;
   }
 
   bind(...params: unknown[]): TelemetryStatement {
-    return new TelemetryStatement(this.#raw.bind(...params), this.sql, this.#buffer, params.length);
+    return new TelemetryStatement(this.#raw.bind(...params), this.sql, this.#buffer);
   }
 
   async #record<T>(
@@ -54,8 +53,6 @@ class TelemetryStatement {
           verb,
           table,
           fingerprint: sqlFingerprint(this.sql),
-          param_count: this.#paramCount,
-          changes: meta.changes ?? null,
           rows_read: meta.rows_read ?? null,
           rows_written: meta.rows_written ?? null,
         },
@@ -73,7 +70,6 @@ class TelemetryStatement {
           verb,
           table,
           fingerprint: sqlFingerprint(this.sql),
-          param_count: this.#paramCount,
         },
       });
       throw error;
@@ -134,9 +130,7 @@ class TelemetryStatement {
         verb,
         table,
         fingerprint: sqlFingerprint(this.sql),
-        param_count: this.#paramCount,
         statement_count: statementCount,
-        changes: meta.changes ?? null,
         rows_read: meta.rows_read ?? null,
         rows_written: meta.rows_written ?? null,
       },
@@ -161,14 +155,14 @@ class TelemetryDb {
     const started = Date.now();
     try {
       const results = await this.#raw.batch(statements.map((s) => s.rawStatement));
-      // One event per batch, not per statement: a batch is one D1 call
-      // of (almost always) one SQL shape, and per-statement rows made
-      // telemetry volume scale with chunk count for no extra signal.
+      // One call per batch, not per statement: a batch is one D1 call
+      // of (almost always) one SQL shape; the statement count rides
+      // along in the aggregate.
       const sum = (key: keyof StatementMeta) =>
         results.reduce((n, r) => n + (r.meta?.[key] ?? 0), 0);
       statements[0]?.recordBatch(
         Date.now() - started,
-        { changes: sum("changes"), rows_read: sum("rows_read"), rows_written: sum("rows_written") },
+        { rows_read: sum("rows_read"), rows_written: sum("rows_written") },
         statements.length,
       );
       return results;
@@ -219,38 +213,32 @@ const INSERT_SQL = `INSERT INTO telemetry_events
    resource_id, bytes, detail_json)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
-/** Flush buffered events once, best-effort. Never throws. */
+/** Flush the run's single row, if it has one, best-effort. Never throws. */
 export async function flushTelemetry(rawDb: D1Database, buffer: TelemetryBuffer): Promise<void> {
-  if (buffer.events.length === 0) return;
-  const events = buffer.events.splice(0, buffer.events.length);
+  const event = buffer.drain();
+  if (!event) return;
   try {
-    for (let i = 0; i < events.length; i += 100) {
-      const chunk = events.slice(i, i + 100);
-      await rawDb.batch(
-        chunk.map((event) =>
-          rawDb
-            .prepare(INSERT_SQL)
-            .bind(
-              event.id,
-              event.created_at,
-              event.day,
-              event.request_id,
-              event.seq,
-              event.category,
-              event.name,
-              event.outcome,
-              event.duration_ms,
-              event.status_code,
-              event.error_code,
-              event.actor_token_id,
-              event.channel_id,
-              event.resource_id,
-              event.bytes,
-              JSON.stringify(event.detail),
-            ),
-        ),
-      );
-    }
+    await rawDb
+      .prepare(INSERT_SQL)
+      .bind(
+        event.id,
+        event.created_at,
+        event.day,
+        event.request_id,
+        event.seq,
+        event.category,
+        event.name,
+        event.outcome,
+        event.duration_ms,
+        event.status_code,
+        event.error_code,
+        event.actor_token_id,
+        event.channel_id,
+        event.resource_id,
+        event.bytes,
+        JSON.stringify(event.detail),
+      )
+      .run();
   } catch {
     // Telemetry failure must never fail storage operations.
   }

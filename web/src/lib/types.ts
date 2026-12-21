@@ -134,6 +134,7 @@ export interface TelemetrySummary {
   by_category: Record<string, number>;
   by_outcome: Record<string, number>;
   http_status_classes: Record<string, number>;
+  telegram_calls: number;
   telegram_errors: number;
   db_calls: number;
   audit_events: number;
