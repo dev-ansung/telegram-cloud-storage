@@ -36,6 +36,7 @@ export const TEMPLATE = {
     MAX_CONCURRENT_TELEGRAM_OPERATIONS: "2",
     MAX_PART_RETRIES: "3",
     CLEANUP_BATCH_SIZE: "25",
+    ENABLE_API_DOCS: "true",
   },
 };
 

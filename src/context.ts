@@ -45,6 +45,7 @@ export interface Env {
   MAX_CONCURRENT_TELEGRAM_OPERATIONS?: string;
   MAX_PART_RETRIES?: string;
   CLEANUP_BATCH_SIZE?: string;
+  ENABLE_API_DOCS?: string;
 }
 
 export interface ContextOverrides {
@@ -62,6 +63,7 @@ export async function buildContext(env: Env, overrides?: ContextOverrides): Prom
     MAX_CONCURRENT_TELEGRAM_OPERATIONS: env.MAX_CONCURRENT_TELEGRAM_OPERATIONS,
     MAX_PART_RETRIES: env.MAX_PART_RETRIES,
     CLEANUP_BATCH_SIZE: env.CLEANUP_BATCH_SIZE,
+    ENABLE_API_DOCS: env.ENABLE_API_DOCS,
   });
   const master = await importMasterKeyMaterial(env.MASTER_ENCRYPTION_KEY);
   const now = overrides?.now ?? (() => new Date());

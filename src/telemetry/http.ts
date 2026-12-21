@@ -28,11 +28,22 @@ function requestBytesOf(request: Request): number | null {
  * preflights, and unauthenticated 404s (scanner noise — an unknown
  * path from nobody says nothing, and letting strangers write D1 rows
  * at will is its own problem). Authenticated and signed-link 404s are
- * kept: those are real clients hitting real routes.
+ * kept: those are real clients hitting real routes. The static API
+ * docs are noise for the same reason as health checks: public,
+ * unauthenticated, and a D1 row per read would let strangers write at
+ * will. Route names are patterns, so nothing here can leak a secret.
  */
+const DOCS_ROUTES = new Set([
+  "GET /openapi.json",
+  "GET /llms.txt",
+  "GET /docs",
+  "GET /docs.md",
+  "GET /swagger",
+]);
 function isNoise(ctx: AppContext, request: Request, status: number): boolean {
   if (request.method === "OPTIONS") return true;
   if (ctx.telemetry.routeName === "GET /healthz") return true;
+  if (ctx.telemetry.routeName && DOCS_ROUTES.has(ctx.telemetry.routeName)) return true;
   return status === 404 && ctx.telemetry.actorTokenId === null && ctx.telemetry.authType === null;
 }
 

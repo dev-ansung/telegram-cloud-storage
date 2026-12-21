@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **The Worker documents itself** — `/docs` and `/docs.md` for people,
+  `/openapi.json` (OpenAPI 3.1) and `/llms.txt` for agents, `/swagger`
+  redirecting to `/docs`. Paths and methods are generated from the
+  dispatch tables and the builder refuses an undocumented route;
+  scopes are probed behaviourally in tests, and a fresh-agent test
+  runs upload → resume → complete → download from the docs alone.
+  Public by default, no console and no token field, no telemetry rows;
+  `ENABLE_API_DOCS=false` hides all of it. [TECHNICAL.md](./TECHNICAL.md)
+  §11.4.
+
 - **Memorable sharing URLs** — either share dialog can make a short,
   typeable link on request (`/s/sleepy-blue-panda-k7m9-x2p8` to
   download, `/u/…` to request a file): same expiry and guarantees as

@@ -1,0 +1,181 @@
+// GET /llms.txt: the agent guide. Scopes and MCP tools are read from
+// the code that enforces them, the curl flow is the shared quickstart,
+// and every number is a config default or a code constant — response
+// fields stay authoritative for the instance you are talking to.
+
+import { SCOPES } from "../../auth/api-tokens";
+import { MCP_TOOL_META, MCP_TOOL_NAMES } from "../../mcp/shared";
+import { CURL_QUICKSTART } from "./quickstart";
+
+const tools = MCP_TOOL_NAMES.map(
+  (name) =>
+    `- ${name} (${MCP_TOOL_META[name].scope}${MCP_TOOL_META[name].readOnly ? ", read-only" : ""})`,
+).join("\n");
+
+export const LLMS_TXT = `# Telegram Cloud Storage
+
+Self-hosted file storage with Telegram as the only backend. Files split
+into chunks striped across a pool of Telegram bots in one private
+channel; a Cloudflare Worker coordinates auth, placement, dedup, and
+streaming; D1 holds metadata only. Chunks are not encrypted — encrypt
+before uploading if you need more than a private channel.
+
+Machine contract: GET /openapi.json (OpenAPI 3.1, paths generated from
+the router). Human reference: GET /docs, same thing as GET /docs.md.
+This file is the flow and the gotchas; the spec is the field list.
+
+Pages (not API): / simple files page, /dashboard admin (/admin
+redirects there), /request guest upload page. All unauthenticated
+HTML; they call this API with a token the person pastes in.
+
+## Auth: scopes say what, owner says whose
+
+Management routes: Authorization: Bearer <token>. The 12 scopes:
+${SCOPES.join(", ")}.
+Missing/invalid token 401, missing scope 403. All 12 together are root
+— there is no admin scope, and root is a superuser for the whole
+instance whichever owner the token belongs to. Token management,
+telemetry, and admin files are root-only.
+
+Every token belongs to one owner. Listing is own-owner only, root
+included (GET /api/admin/files is the all-owners view). Direct access
+by ID is the owner plus root; anyone else gets the same 404 as a row
+that does not exist, never a 403 confirming the ID. So a 404 can mean
+"not yours" — do not retry it as a permissions problem.
+
+GET /api/me (any token) tells you your scopes and owner. Start there
+when unsure. Presets when minting: admin, files, upload_download,
+read_only, or explicit scopes.
+
+## Capability URLs are bearer secrets
+
+Signed part URLs, download links, invitations, guest capabilities, and
+short-link names authorize whoever holds them, until they expire.
+Never log them, never paste them into public messages or commits.
+Minting is ownership-checked; using is not. There is no revocation
+list for signed links: short TTLs, deleting the file or cancelling the
+session, or rotating the signing secret are the controls. Short links
+(/s/..., /u/...) are revocable, but a signed URL already issued from
+one runs to its own expiry.
+
+## Upload: create, PUT parts, complete
+
+1. POST /api/uploads {filename, size, mime_type?} (uploads:create).
+   Exact size up front; zero-byte files are rejected. Optional channel
+   pins every chunk to one bot (no dedup, failover only with
+   allow_failover); omitted stripes across enabled bots. Send an
+   Idempotency-Key: per owner, same key + same request returns the
+   original session (still 201, maybe completed with upload_url null
+   and file_id set), same key + different request is 409.
+2. The response fixes chunk_size (16 MiB default; capped at 20 MiB
+   because Telegram's Bot API download limit, not just uploads, bounds
+   a chunk), total_chunks, part_assignments, expires_at, upload_url.
+   Use the response values, never assumed defaults.
+3. PUT raw bytes to upload_url with /{part} inserted before the query
+   string (PUT /transfer/uploads/{uploadId}/{part}?token=...). No bearer token — the signed capability is the credential.
+   Parts are zero-based, any order, exactly chunk_size except the last
+   (the remainder). One part in flight per channel_id; parallelize
+   only across bots. Scheduling is client-side.
+4. POST /api/uploads/{id}/complete (uploads:complete). Idempotent.
+   File ID = upload ID.
+
+Gotchas, in the order they bite:
+
+- The session lifetime is fixed (1 hour default), not extended by
+  activity. Status mints a fresh upload_url, but expires_at still
+  gates part writes: past it, parts are 409 session_expired and cron
+  reclaims the session. Finish or start over; there is no extension.
+- upload_url is null when the session accepts no parts, and on a
+  status check without uploads:create — the capability is a write
+  credential, so uploads:read alone never receives one.
+- Identical bytes for a landed part are idempotent, even after
+  completion. Different bytes are 409. A concurrent PUT of the same
+  part can be 409 part_in_progress; retry.
+- Telegram failure on a part is 502, rate limiting included — rate
+  limits never trigger failover. Retry the part later; the session
+  stays resumable. A hard bot failure re-places unlanded chunks inside
+  the request and returns new part_assignments: re-schedule from them.
+- Resume is GET /api/uploads/{id}: missing_chunks is the send list,
+  accepted_parts carries server-computed SHA-256 digests. Verify those
+  against your local chunks before resuming, or a different file with
+  the same name and size mixes into one upload. The server will 409 a
+  contradicting re-send, but only for parts you actually re-send.
+- Budgets: 32 live sessions per owner (429), 4096 chunks per file and
+  MAX_FILE_SIZE 10 GiB by default (413), 422 when no bot is enabled.
+- Filenames are sanitized metadata; the stored name may differ.
+
+Deduplication: POST /api/uploads/{id}/preflight with your chunk
+SHA-256 digests adopts parts your own owner already stores — own
+owner only, root included, no global hash lookup, pinned uploads
+adopt nothing. Separately, bytes you do send may answer
+deduplicated: true when an identical chunk exists somewhere on the
+instance.
+
+## Curl: upload, resume, complete, download
+
+\`\`\`bash
+${CURL_QUICKSTART}
+\`\`\`
+
+## Download
+
+GET /api/files/{id}/content with files:download, or POST
+/api/files/{id}/download-url for a signed link
+(GET /transfer/downloads/{fileId}?token=..., 15 minutes default,
+instance-wide, not per link). files:read sees metadata, never bytes.
+Single Range only (bytes=A-B, A-, -N); malformed, multiple, or
+unsatisfiable is 416. If-Range needs an exact strong ETag match or
+Range is ignored and the full 200 served. HEAD works on both paths.
+Chunks are SHA-256 verified before emission; &download=1 on a signed
+link forces an attachment. Deleting hides a file immediately (202);
+Telegram removal is an asynchronous cleanup job you can poll.
+
+## Sharing and guest uploads
+
+- POST /api/upload-invitations (uploads:create + uploads:complete):
+  one file up to 1 GiB into the caller's own files, 15 minutes to
+  redeem, one browser. The guest POSTs /api/guest/redeem with the
+  invitation, a client-generated guest_secret (32-128 URL-safe chars),
+  filename, and size; the same secret + same file recovers the one
+  session even after the invitation expires. Then normal part PUTs,
+  plus X-Guest-Capability for status/complete/cancel. Guests never
+  preflight, never pin a bot, and completion returns no file ID.
+- Short links: POST /api/files/{id}/share-alias (/s/name) and POST
+  /api/upload-invitations/alias (/u/name, generated names only).
+  Same expiry as the signed link underneath, revocable via POST
+  /api/aliases/revoke {alias}, never recycled. Generated names are
+  about 64 bits inside a short window — convenience, not a signed
+  link's unguessability. Chosen download names need public: true.
+  Resolvers answer one generic 404 for everything not live.
+
+## MCP: POST /mcp
+
+Stateless Streamable HTTP, JSON-RPC, bearer token on every request
+(initialize included), POST only (405 otherwise, OPTIONS preflight
+204), bodies over 64 KiB are 413. tools/list is filtered to your
+scopes; handlers enforce them again. Bytes never move through MCP:
+create_upload returns a signed part-URL template, get_download_url a
+signed download URL — then use HTTP as above. A subset of REST: no
+token management, telemetry, admin files, channel health, /api/me, or
+authenticated content download.
+
+Tools (scope):
+${tools}
+
+## Conventions and pitfalls
+
+- Errors: {error: {code, message, request_id}}. Branch on code, not
+  message. A known path with the wrong method is 404, not 405.
+- JSON bodies must be objects, at most 65,536 characters (preflight
+  1 MiB); empty means {}. Unknown fields are ignored. CORS is open;
+  the token is the only gate.
+- stats:read aggregates and the bot pool are instance-wide, not
+  per-owner. A 401/403 on channel create can be Telegram rejecting
+  the bot token or its channel access, not your bearer token.
+- Public Telegram channels are refused as destinations. Disabling a
+  channel stops new placement only; downloads keep working.
+- Defaults are not promises: chunk size, file cap, and TTLs are
+  instance config. Trust chunk_size, total_chunks, expires_at.
+- Do not put tokens or capability URLs in logs, telemetry, or chat.
+  If you need a link to hand a person, mint a fresh short-lived one.
+`;

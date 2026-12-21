@@ -65,7 +65,7 @@ The wizard guides you through creating one bot and a private channel (a public `
 
 ### API in five steps
 
-Bearer token with the matching scope; [full contract](TECHNICAL.md#11-rest-api-contract) §11.
+Bearer token with the matching scope; [full contract](TECHNICAL.md#11-rest-api-contract) §11. Your instance also documents itself: **`/docs`** for people, **`/openapi.json`** (OpenAPI 3.1, paths generated from the router) and **`/llms.txt`** (the flow and its gotchas) for agents — public, no token field, off with `ENABLE_API_DOCS=false`.
 
 1. `POST /api/uploads` `{filename, mime_type, size}` (optional `channel` pin, `allow_failover`, `Idempotency-Key`) → `201` with `upload_id`, `upload_url`, `chunk_size`, `total_chunks`, `part_assignments`, `expires_at`.
 2. `PUT` each part's raw bytes to `upload_url` with `/{part_number}` inserted before `?token=...` — the signed capability authorizes it, no bearer token. One part in flight per bot; scheduling is client-side.
@@ -92,7 +92,7 @@ Give an agent only the scopes it needs, under its own owner if it should not tou
 
 ## Configuration
 
-Worker vars, all optional: `CHUNK_SIZE` 16 MiB (capped at 20 MiB — the Bot API download limit, not just uploads), `MAX_FILE_SIZE` 10 GiB, `UPLOAD_TTL_SECONDS` 3600, `DOWNLOAD_TTL_SECONDS` 900. Caps, the rest, and the 5-minute cron (cleanup, expired-upload reclaim, telemetry archive): [§16](TECHNICAL.md#16-configuration-contract).
+Worker vars, all optional: `CHUNK_SIZE` 16 MiB (capped at 20 MiB — the Bot API download limit, not just uploads), `MAX_FILE_SIZE` 10 GiB, `UPLOAD_TTL_SECONDS` 3600, `DOWNLOAD_TTL_SECONDS` 900, `ENABLE_API_DOCS` on. Caps, the rest, and the 5-minute cron (cleanup, expired-upload reclaim, telemetry archive): [§16](TECHNICAL.md#16-configuration-contract).
 
 ## Project status & limitations
 

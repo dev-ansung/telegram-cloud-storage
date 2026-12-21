@@ -1,0 +1,163 @@
+// Operation metadata for the multipart upload engine, keyed by
+// "METHOD /path" exactly as route-table.ts dispatches it. Paths and
+// methods in the spec come from the table; this file is the contract
+// hung on them (see openapi.ts).
+
+import {
+  AUTH_ERRORS,
+  type JsonObject,
+  capability,
+  errs,
+  headerParam,
+  int,
+  jsonBody,
+  jsonResponse,
+  op,
+  pathParam,
+  queryParam,
+  ref,
+  scoped,
+  str,
+} from "./helpers";
+
+const uploadId = pathParam("id", "Upload session ID.");
+
+export const UPLOAD_OPERATIONS: Record<string, JsonObject> = {
+  "POST /api/uploads": op({
+    id: "createUpload",
+    tag: "Uploads",
+    summary: "Create an upload session",
+    description:
+      "Scope: uploads:create. Declares the exact size up front; the server fixes " +
+      "chunk_size (16 MiB by default, capped at 20 MiB by Telegram's Bot API " +
+      "download limit), stripes parts across the enabled bots, and returns a " +
+      "signed part-upload URL. The session expires at expires_at (1 hour by " +
+      "default) — a fixed lifetime, not extended by activity.\n\n" +
+      "Idempotency-Key is per owner: same key and same request returns the " +
+      "original session (still 201, possibly completed, with upload_url null " +
+      "and file_id set); same key with a different filename, MIME type, size, " +
+      "or channel is 409 idempotency_conflict. Other failures: 404 unknown " +
+      "pinned channel, 413 over MAX_FILE_SIZE (10 GiB default) or 4096 chunks, " +
+      "422 no_destination / channel_disabled, 429 over 32 live sessions for " +
+      "the owner.",
+    auth: scoped("uploads:create"),
+    parameters: [
+      headerParam(
+        "Idempotency-Key",
+        "Optional client key, scoped to the caller's owner. Reuse it when retrying " +
+          "a create whose response was lost.",
+      ),
+    ],
+    requestBody: jsonBody(ref("CreateUploadRequest")),
+    responses: {
+      "201": jsonResponse(ref("UploadCreated"), "Session created, or the idempotent original."),
+      ...errs(400, ...AUTH_ERRORS, 404, 409, 413, 422, 429),
+    },
+  }),
+  "GET /api/uploads/{id}": op({
+    id: "getUpload",
+    tag: "Uploads",
+    summary: "Upload status — the resume endpoint",
+    description:
+      "Scope: uploads:read. Accepted and missing parts, accepted digests, and " +
+      "the current assignment map. Verify accepted_parts against your local " +
+      "chunks before resuming: same name and size is not same file. upload_url " +
+      "and capability are minted fresh only while the session accepts parts " +
+      "and only for a caller also holding uploads:create — the capability is a " +
+      "write credential, so a read-only status check gets null. Another " +
+      "owner's session is 404, never 403 (root sees all).",
+    auth: scoped("uploads:read"),
+    parameters: [uploadId],
+    responses: {
+      "200": jsonResponse(ref("UploadSession")),
+      ...errs(...AUTH_ERRORS, 404),
+    },
+  }),
+  "POST /api/uploads/{id}/preflight": op({
+    id: "preflightUpload",
+    tag: "Uploads",
+    summary: "Adopt chunks your own storage already holds",
+    description:
+      "Scope: uploads:create. Source-side deduplication: offer the SHA-256 of " +
+      "each local chunk, parts the caller's own owner already stores are " +
+      "adopted without sending bytes, the rest upload normally. Own owner " +
+      "only, root included — this answers existence questions, so it answers " +
+      "them about the caller's files alone; there is no global hash lookup. " +
+      "Pinned uploads adopt nothing. 409 session_state / session_expired, or " +
+      "a digest contradicting a part that already landed. Body cap 1 MiB here, " +
+      "not the usual 64 KiB.",
+    auth: scoped("uploads:create"),
+    parameters: [uploadId],
+    requestBody: jsonBody(ref("PreflightRequest")),
+    responses: {
+      "200": jsonResponse(ref("PreflightResult")),
+      ...errs(400, ...AUTH_ERRORS, 404, 409, 413),
+    },
+  }),
+  "POST /api/uploads/{id}/complete": op({
+    id: "completeUpload",
+    tag: "Uploads",
+    summary: "Publish the file",
+    description:
+      "Scope: uploads:complete. All parts must be present at their exact sizes. " +
+      "Idempotent: repeating it returns the same file (file ID = upload ID). " +
+      "409 incomplete_upload (session stays uploading — send the missing parts " +
+      "and retry), session_state, or session_conflict (retry). No body.",
+    auth: scoped("uploads:complete"),
+    parameters: [uploadId],
+    responses: {
+      "200": jsonResponse(ref("CompletedFile")),
+      ...errs(...AUTH_ERRORS, 404, 409),
+    },
+  }),
+  "DELETE /api/uploads/{id}": op({
+    id: "cancelUpload",
+    tag: "Uploads",
+    summary: "Cancel an upload session",
+    description:
+      "Scope: uploads:cancel. No further part writes; accepted parts are queued " +
+      "for Telegram cleanup. Already cancelled or completed is a no-op and " +
+      "still answers cancelled — check status first if that distinction " +
+      "matters. 409 while finalizing, or on a concurrent change (retry).",
+    auth: scoped("uploads:cancel"),
+    parameters: [uploadId],
+    responses: {
+      "200": jsonResponse(ref("CancelledUpload")),
+      ...errs(...AUTH_ERRORS, 404, 409),
+    },
+  }),
+  "PUT /transfer/uploads/{uploadId}/{part}": op({
+    id: "putUploadPart",
+    tag: "Uploads",
+    summary: "Upload one part (signed capability, no bearer token)",
+    description:
+      "The signed capability in ?token= authorizes exactly this session's parts; " +
+      "take upload_url from create or status and insert /{part} before the " +
+      "query string. The URL is a bearer secret until it expires — never log " +
+      "it. Raw bytes, exactly chunk_size for every part but the last (the " +
+      "remainder), any order, one part in flight per bot. Identical bytes " +
+      "again are idempotent, even after completion; different bytes for a " +
+      "landed part are 409. Also 409 session_expired / session_state / " +
+      "part_in_progress (a concurrent PUT of the same part), 413 over the " +
+      "capability's max part size, 502 when Telegram fails the part — rate " +
+      "limiting included; retry the part later, the session stays resumable. " +
+      "A hard bot failure re-places unlanded chunks inside the request and " +
+      "returns the new part_assignments.",
+    auth: capability("signed-upload-capability"),
+    parameters: [
+      pathParam("uploadId", "Upload session ID."),
+      pathParam("part", "Zero-based part number.", { ...int(), minimum: 0 }),
+      queryParam("token", "Signed upload capability from upload_url.", str(), true),
+    ],
+    requestBody: {
+      required: true,
+      content: {
+        "application/octet-stream": { schema: { type: "string", format: "binary" } },
+      },
+    },
+    responses: {
+      "200": jsonResponse(ref("PartAccepted")),
+      ...errs(400, 401, 404, 409, 413, 502),
+    },
+  }),
+};

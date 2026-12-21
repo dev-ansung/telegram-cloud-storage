@@ -46,6 +46,7 @@ export async function makeTestEnv(chunkSize = 16): Promise<TestEnv> {
       maxConcurrentTelegramOperations: 2,
       maxPartRetries: 3,
       cleanupBatchSize: 25,
+      apiDocsEnabled: true,
     },
     signingSecret: "test-signing-secret-0123456789abcdef",
     masterKey: master.key,

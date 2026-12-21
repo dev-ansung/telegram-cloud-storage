@@ -51,7 +51,7 @@ and the pages.
 | Path | What |
 |---|---|
 | `src/index.ts`, `context.ts`, `config.ts` | Worker + cron entry, per-request context, config |
-| `src/http/` | Route table, CORS, errors, REST handlers, committed page HTML |
+| `src/http/` | Route tables, CORS, errors, REST handlers, API docs (`docs/`), committed page HTML |
 | `src/storage/` | Uploads, placement, dedup, downloads, cleanup, files |
 | `src/pool/` | Bots/channels, credentials, striping, health |
 | `src/telegram/` | Bot API client, error classification, retries |
@@ -527,8 +527,9 @@ chunk status, and live-reference count. Deleted files included.
 
 ### 11.1 Route matrix
 
-`src/http/router.ts` is the source of truth. Success is 200 unless
-shown. "Admin" = all 12 scopes.
+`src/http/route-table.ts` is the source of truth; `router.ts`
+dispatches from it and the API docs generate from it (§11.4).
+Success is 200 unless shown. "Admin" = all 12 scopes.
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
@@ -537,6 +538,8 @@ shown. "Admin" = all 12 scopes.
 | GET | `/admin` | public | 302 → `/dashboard` |
 | GET | `/healthz` | public | `{"ok":true}`; still needs valid config |
 | OPTIONS | `/api/*`, `/transfer/*`, `/healthz`, `/mcp` | public | 204 CORS preflight; 404 elsewhere |
+| GET | `/docs`, `/docs.md`, `/openapi.json`, `/llms.txt` | public | §11.4; 404 when `ENABLE_API_DOCS=false` |
+| GET | `/swagger` | public | 302 → `/docs` |
 | POST | `/mcp` | bearer | §15; other methods 405 |
 | PUT | `/transfer/uploads/{id}/{part}` | signed | §8.3 |
 | GET, HEAD | `/transfer/downloads/{id}` | signed | `?download=1`; 200/206/416 |
@@ -583,7 +586,8 @@ that propagate map by kind to fixed messages (400
 `upstream_error`), while upload/download paths report their own
 failures as 502. In use: 400, 401 (`unauthorized`,
 `invalid_capability`), 403, 404, 409 (state conflicts, named codes
-above), 413, 416, 422, 429, 500, 502. **No 503 is ever emitted.**
+above), 413, 416, 422, 429, 500, 502, and 503 in exactly one place:
+five generated alias names colliding in a row (§12.5).
 A known path with the wrong method is 404, not 405 — MCP is the
 only 405. REST JSON bodies over 65,536 characters are 413; a body
 must be a JSON object (empty = `{}`).
@@ -603,6 +607,43 @@ material. File views: ID, filename, MIME type, size, chunk
 size/count, status, `created_at`. Filenames are sanitized metadata
 (path separators, controls, and most punctuation removed, ≤255
 chars), so the stored name may differ from the uploaded one.
+
+### 11.4 Served docs: generated paths, hand-written contracts
+
+The Worker documents itself, public and unauthenticated by default:
+`/openapi.json` (OpenAPI 3.1), `/llms.txt` (agent guide: flow,
+gotchas, MCP tools read from the tool metadata), `/docs` and
+`/docs.md` (the same spec object rendered; self-contained HTML, no
+JavaScript, no console, no token field), `/swagger` → `/docs`.
+`ENABLE_API_DOCS=false` (or `0`) makes all five a plain 404 and
+drops the `Link: service-desc/service-doc` headers root, `/healthz`,
+and the docs otherwise carry. No-store, no telemetry rows (§17.1),
+strict CSP on the HTML. Nothing instance-specific is in them:
+defaults are labelled defaults, examples synthetic, and a broken
+config still 500s them like every route.
+
+Hybrid generation, because the router is a table and handlers are
+not schemas: paths and methods come from `route-table.ts` (the
+pattern table plus exact-path public routes), contracts are
+hand-written operation metadata in `src/http/docs/` keyed by
+`METHOD /path`, scopes in `x-required-scopes` (AND list; all 12 is
+root; alias revoke, whose scope follows the link type, carries
+`x-required-scopes-any-of`). The builder throws on a dispatched
+route with no metadata and no stated exclusion, and on metadata for
+a route that no longer exists — the pages and the CORS preflight are
+the only exclusions, named with reasons. MCP contributes its POST;
+other methods are its 405, stated in the operation.
+
+What generation cannot prove, tests probe (§18): every bearer
+operation with exactly its documented scopes (never 403) and with
+each documented scope missing (always 403), representative mock
+responses against the documented schemas (extra fields fail), and a
+fresh-agent flow that reads the docs and runs upload → resume →
+complete → download → share → preflight. Limits, stated plainly:
+scope probes use dummy IDs, so a scope checked only after a row is
+found needs a hand probe (alias revoke has one); schema checks cover
+representative responses, not every route; descriptions are prose
+and can still go stale where no test reads them.
 
 ## 12. Authentication and authorization
 
@@ -984,9 +1025,11 @@ Missing or invalid → 500 on every route. Local dev reads them from
 | `MAX_CONCURRENT_TELEGRAM_OPERATIONS` | 2 | 32 | Per-client-instance semaphore (§14) |
 | `MAX_PART_RETRIES` | 3 | 10 | Service-layer transient retries per part/chunk |
 | `CLEANUP_BATCH_SIZE` | 25 | 100 | Cleanup **jobs** claimed per cron run |
+| `ENABLE_API_DOCS` | on | — | `false`/`0` hides `/docs`, `/docs.md`, `/openapi.json`, `/llms.txt`, `/swagger` (§11.4) |
 
-All must be positive integers; anything else is a config error
-(500 everywhere). Cron `*/5 * * * *` runs cleanup, then expired-
+The numeric vars must be positive integers and `ENABLE_API_DOCS`
+one of `true`/`false`/`1`/`0`; anything else is a config error
+(500 everywhere) — a typo must not silently publish or hide docs. Cron `*/5 * * * *` runs cleanup, then expired-
 upload reclaim, then telemetry archive/prune, in that order — a
 failure stops the later steps that run.
 
@@ -1002,10 +1045,10 @@ telemetry failure never fails the operation; events can be lost.
 
 - **HTTP:** one event per request that gets a context (config
   failures before that are not recorded), named by route template,
-  e.g. `GET /api/files/:id`. Health checks, CORS preflights, and
-  unauthenticated 404s write no rows at all — scanner noise must not
-  be able to write D1 at will; authenticated and signed-link 404s
-  are kept.
+  e.g. `GET /api/files/:id`. Health checks, CORS preflights,
+  unauthenticated 404s, and the static API docs (§11.4) write no
+  rows at all — scanner noise must not be able to write D1 at will;
+  authenticated and signed-link 404s are kept.
 - **Telegram:** every Bot API attempt including retries and file
   downloads — method, attempt, outcome, error kind/code,
   `retry_after`, bytes.
@@ -1076,7 +1119,8 @@ telemetry leakage, QR decode, recovery from local state after
 invitation expiry), memorable aliases (pinned entropy, rejection
 sampling, fail-closed matrix, tombstones, limits, telemetry leakage,
 signing-secret rotation and pre-`0009` rows, naming-scheme
-independence), telemetry/archives, MCP
+independence), telemetry/archives, API docs (route parity, behavioural scope
+probes, representative schemas, fresh-agent flow; §11.4), MCP
 tools/scopes with the official client, a mock-Telegram end-to-end
 flow. Security (`security-*.test.ts`): file-header matrix (sandbox
 only for scriptable types; 200/206/HEAD, both routes), negative

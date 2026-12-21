@@ -33,6 +33,9 @@ export interface AppConfig {
   maxConcurrentTelegramOperations: number;
   maxPartRetries: number;
   cleanupBatchSize: number;
+  /** Public API docs (/docs, /openapi.json, /llms.txt); on unless
+   *  ENABLE_API_DOCS is "false" or "0". */
+  apiDocsEnabled: boolean;
 }
 
 function parsePositiveInt(
@@ -50,6 +53,17 @@ function parsePositiveInt(
     throw new Error(`Invalid configuration: ${name} must not exceed ${max}`);
   }
   return parsed;
+}
+
+/** The one boolean var: unset means on, "false"/"0" means off,
+ *  anything else unrecognised is a config error, like a bad integer —
+ *  a typo must not silently publish or hide the docs. */
+function parseDocsFlag(value: string | undefined): boolean {
+  if (value === undefined || value.trim() === "") return true;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "true" || normalized === "1") return true;
+  if (normalized === "false" || normalized === "0") return false;
+  throw new Error('Invalid configuration: ENABLE_API_DOCS must be "true", "false", "1", or "0"');
 }
 
 export function parseConfig(vars: Record<string, string | undefined>): AppConfig {
@@ -86,6 +100,7 @@ export function parseConfig(vars: Record<string, string | undefined>): AppConfig
       "CLEANUP_BATCH_SIZE",
       MAX_CLEANUP_BATCH_SIZE,
     ),
+    apiDocsEnabled: parseDocsFlag(vars.ENABLE_API_DOCS),
   };
   if (config.chunkSize > config.maxFileSize) {
     throw new Error("Invalid configuration: CHUNK_SIZE must not exceed MAX_FILE_SIZE");

@@ -174,6 +174,17 @@ your domain is bypassed by anyone using the old hostname. Set
 `"workers_dev": false` in the same config file and redeploy, then
 confirm the old address no longer answers.
 
+## API docs
+
+Public by default, on your own origin: `/docs` (human reference),
+`/openapi.json` (OpenAPI 3.1), `/llms.txt` (agent guide), `/docs.md`.
+They carry no instance data, no tokens, and no console — defaults are
+labelled defaults and examples are synthetic. To hide them, set
+`"ENABLE_API_DOCS": "false"` in your config's `vars` and redeploy;
+all five docs routes answer a plain 404 and the API is untouched.
+Anything else unrecognised is a config error, so a typo cannot
+silently publish or hide them. Detail: TECHNICAL.md §11.4, §16.
+
 ## Optional: Cloudflare Access
 
 The token is the gate; Access is a second one for the dashboard page

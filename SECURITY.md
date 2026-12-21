@@ -152,6 +152,10 @@ Read these before storing anything that matters.
 - **Your browser holds the token you paste**, in that origin's
   localStorage. Use a scoped token on machines you do not control —
   or better, don't.
+- **The API docs are public by default** (`/docs`, `/openapi.json`,
+  `/llms.txt`): the contract, not your instance — no data, no tokens,
+  no console, and the source is public anyway. `ENABLE_API_DOCS=false`
+  hides them if you would rather not advertise the surface.
 
 ## What is hardened
 
