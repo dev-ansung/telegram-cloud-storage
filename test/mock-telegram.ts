@@ -101,6 +101,7 @@ export class MockTelegramServer {
         bytes,
         channelId,
         final: true, // the mock never retries
+        detail: error?.detail ?? null,
       });
     };
     const wrap = async <T>(

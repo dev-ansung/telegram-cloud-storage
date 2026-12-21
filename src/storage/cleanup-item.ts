@@ -40,11 +40,12 @@ async function deleteTelegramMessage(
       if (
         error.kind === "authentication" ||
         error.kind === "permission" ||
-        error.kind === "invalid_resource"
+        error.kind === "invalid_resource" ||
+        error.kind === "permanent"
       ) {
-        // "message to delete not found" arrives as invalid_resource from
-        // some clients; treat a missing message as already deleted.
-        if (error.kind === "invalid_resource") return { status: "deleted", errorCode: null };
+        // Already-absent never reaches here (the client returns
+        // false); a hard refusal means the message may still exist,
+        // so it is unavailable, never deleted or retired.
         return { status: "unavailable", errorCode: error.kind };
       }
       return { status: "retry_wait", errorCode: error.kind };

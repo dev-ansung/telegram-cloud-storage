@@ -6,7 +6,12 @@
 // always respected. Per-bot concurrency is bounded by a semaphore.
 
 import { CancelledError, isCancelled, sleep, throwIfCancelled, withTimeout } from "../cancellation";
-import { TelegramError, classifyTelegramError, sanitizeTelegramDescription } from "./errors";
+import {
+  TelegramError,
+  classifyTelegramError,
+  isMessageToDeleteNotFound,
+  sanitizeTelegramDescription,
+} from "./errors";
 import { Semaphore } from "./semaphore";
 import type {
   BotChat,
@@ -99,6 +104,7 @@ export class TelegramClient implements TelegramApi {
     // other outcome is final. Callers outside #call pass true.
     final = outcome === "ok" ||
       !((errorKind === "transient" || errorKind === "rate_limited") && attempt < this.#maxRetries),
+    detail: string | null = null,
   ): void {
     this.#observe({
       method,
@@ -110,6 +116,7 @@ export class TelegramClient implements TelegramApi {
       retryAfterSeconds,
       bytes,
       final,
+      detail,
     });
   }
 
@@ -159,12 +166,27 @@ export class TelegramClient implements TelegramApi {
       const errorCode = parsed?.error_code ?? response.status;
       const retryAfter = parsed?.parameters?.retry_after;
       const kind = classifyTelegramError(errorCode, parsed?.description, retryAfter);
-      this.#attempt(method, attempt, started, "error", kind, errorCode, retryAfter ?? null, bytes);
+      const detail = isMessageToDeleteNotFound(errorCode, parsed?.description)
+        ? ("message_to_delete_not_found" as const)
+        : undefined;
+      this.#attempt(
+        method,
+        attempt,
+        started,
+        "error",
+        kind,
+        errorCode,
+        retryAfter ?? null,
+        bytes,
+        undefined,
+        detail ?? null,
+      );
       throw new TelegramError(
         kind,
         sanitizeTelegramDescription(parsed?.description),
         errorCode,
         retryAfter,
+        detail,
       );
     }
     this.#attempt(method, attempt, started, "ok", null, null, null, bytes);
@@ -296,8 +318,10 @@ export class TelegramClient implements TelegramApi {
       await this.#call<true>("deleteMessage", { chat_id: chatId, message_id: messageId });
       return true;
     } catch (error) {
-      if (error instanceof TelegramError && error.kind === "invalid_resource") {
-        // Already gone: deletion is a no-op for the caller.
+      if (error instanceof TelegramError && error.detail === "message_to_delete_not_found") {
+        // Already absent, exactly: deletion is a no-op for the caller.
+        // Any other 400/404 (chat not found, can't be deleted, rights)
+        // throws — a message may still be there.
         return false;
       }
       throw error;

@@ -10,7 +10,7 @@
 import type { AppContext } from "./context";
 import { deleteExpiredRedemptions } from "./db/guest-redemptions";
 import { clearExpiredAliases } from "./db/share-aliases";
-import { flushTelegramErrors, pruneTelegramErrors } from "./observability";
+import { errorCodeOf, flushTelegramErrors, pruneTelegramErrors } from "./observability";
 import { processDueCleanupJobs } from "./storage/cleanup-service";
 import { reclaimExpiredUploads } from "./storage/upload-service";
 
@@ -49,8 +49,11 @@ export async function runCron(ctx: AppContext): Promise<void> {
     count("pruned_telegram_errors", await pruneTelegramErrors(ctx));
     log("ok", null);
   } catch (error) {
-    log("error", error instanceof Error ? error.name : "cron_failed");
-    throw error;
+    log("error", errorCodeOf(error));
+    // Generic rethrow: Cloudflare records the exception, and a raw
+    // D1 or upstream message must not ride into that record. The
+    // stable code is in the log line above.
+    throw new Error("cron run failed");
   } finally {
     await flushTelegramErrors(ctx);
   }

@@ -300,6 +300,20 @@ throwaway database before you need it.
   minted them and are never re-signed under a new one. Tokens and
   stored files are unaffected. Applying migration `0009` does the
   same to short links minted before it, by design; mint new ones.
+- **D1 writes blocked for the day.** The free tier stops writes at
+  100,000 rows/day (indexes count) until 00:00 UTC; reads and data
+  are unaffected. Deploying code still works, applying a migration
+  may not — re-run `wrangler d1 migrations apply ... --remote` after
+  the reset and confirm `GET /api/telegram-errors` reports
+  `available: true`. Sanity-check the budget against production the
+  same way the suite prices it ([TECHNICAL.md](../TECHNICAL.md)
+  §17, `test/d1-write-budget.test.ts`): note the database's rows
+  written in Cloudflare's D1 analytics, upload one small unique
+  file on an otherwise idle instance, and compare the delta with
+  the test's number for your bot count (52 at four bots, plus any
+  cron work that landed in the window). A large gap means the model
+  or the deployment drifted; the exact test is the regression guard,
+  this is the occasional reality check.
 - **Data loss.** Single copy, D1 holds the only chunk maps: every
   bot dead, channel deleted, or D1 lost = data gone. Keep
   independent backups and export D1 regularly ([Backups](#backups)).

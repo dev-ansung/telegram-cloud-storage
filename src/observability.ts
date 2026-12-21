@@ -57,7 +57,7 @@ export class RequestLog {
     // A cancelled call is the client leaving, not Telegram failing;
     // deleting an already-gone message is the client's documented no-op.
     if (event.errorKind === "cancelled") return;
-    if (event.method === "deleteMessage" && event.errorKind === "invalid_resource") return;
+    if (event.detail === "message_to_delete_not_found") return;
     this.telegramFailures++;
     if (this.errors.length >= MAX_ERROR_ROWS) return;
     this.errors.push({
@@ -99,8 +99,20 @@ export async function flushTelegramErrors(ctx: AppContext): Promise<void> {
           ),
       ),
     );
-  } catch {
-    // Missing table or capped D1: the console line already said it.
+  } catch (error) {
+    // Missing table, capped D1, or an outage: storage already
+    // succeeded or failed on its own merits, but the lost rows must
+    // not be silent. One bounded warning per flush, stable fields
+    // only — no exception text, SQL, or upstream description.
+    const text = error instanceof Error ? error.message : "";
+    console.warn(
+      JSON.stringify({
+        event: "telegram_errors_persistence_failed",
+        request_id: ctx.log.requestId,
+        reason: /no such table/i.test(text) ? "missing_table" : "write_failed",
+        rows_dropped: pending.length,
+      }),
+    );
   }
 }
 
@@ -151,7 +163,7 @@ export async function listTelegramErrors(
   }
 }
 
-function errorCodeOf(error: unknown): string {
+export function errorCodeOf(error: unknown): string {
   if (error instanceof HttpError) return error.code;
   if (error instanceof TelegramError) return error.kind;
   return "internal_error";
@@ -182,9 +194,12 @@ function wrapBody(
           bytes += value.length;
           controller.enqueue(value);
         }
-      } catch (error) {
+      } catch {
         finish("error");
-        controller.error(error);
+        // Generic on purpose: a stream error is a platform
+        // exception, and the original message could carry upstream
+        // text. The log line already carries the stable outcome.
+        controller.error(new Error("response stream failed"));
       }
     },
     async cancel(reason) {

@@ -1118,7 +1118,13 @@ the client.
 `MAX_CONCURRENT_TELEGRAM_OPERATIONS` sizes a semaphore inside one
 client instance; clients are built per operation, so it is not
 per-bot or global concurrency control ([DESIGN.md](./DESIGN.md#5-bounded-concurrency-and-buffering--client-scheduled-no-global-backpressure) §5).
-`deleteMessage` treats "already gone" as success.
+`deleteMessage` treats exactly one answer as already absent: a 400
+whose description is "message to delete not found". Every other
+400/404 — "message can't be deleted", "chat not found", rights —
+throws, cleanup reports `unavailable`, and the failure earns a §17
+row, because a message may still exist. Telegram publishes no
+description catalogue, so the string is observed behaviour: if it
+is reworded, cleanup fails safe rather than retiring live chunks.
 
 ## 15. MCP contract
 
@@ -1236,7 +1242,16 @@ if protocol-shaped, a tool name only if real. Invocation logs are
 disabled in the Worker config for the same reason: they carry
 request URLs, and URLs here can hold a share alias (§12.5) or a
 filename (§8.8). Other platform products the operator enables
-(analytics, a proxy) are outside this boundary.
+(analytics, a proxy) are outside this boundary. Platform exception
+records are the one surface the app does not author: every error
+this code lets escape is generic by construction — unhandled request
+errors become a fixed 500 envelope, a failed response stream and a
+failed cron or config load throw fixed messages, and stable codes
+ride the log line — so no URL, alias, filename, SQL, or upstream
+text is in an exception message. What Cloudflare attaches around an
+exception (and anything a dependency logs on its own) is the
+platform's, not verified here; keep Workers Logs access to trusted
+operators, since owner and token IDs are correlatable.
 
 What this gives up, plainly: request history past Workers Logs
 retention, an in-app audit view, and per-query DB detail. Audit
@@ -1260,7 +1275,13 @@ that grows only on failure. Cron deletes rows past 30 days, at most
 Writes and reads are best-effort: a missing table (migration not
 yet applied) or a capped D1 never fails a storage operation, a cron
 run, or the dashboard — `GET /api/telegram-errors` answers
-`{available: false, errors: []}` until the table exists. The
+`{available: false, errors: []}` until the table exists. Lost rows
+are not silent: a failed flush emits one bounded structured warning
+(`telegram_errors_persistence_failed`, reason `missing_table` or
+`write_failed`, rows dropped) with no exception text or SQL, so a
+pending migration and a D1 outage are distinguishable in Workers
+Logs. Applying migrations is still a deploy step, not something the
+Worker does for itself. The
 endpoint is root-only (`limit` 1–200, default 50, newest first);
 `GET /api/stats` stays `stats:read` bare aggregates. The dashboard
 shows the latest 20 under Settings → Bots.

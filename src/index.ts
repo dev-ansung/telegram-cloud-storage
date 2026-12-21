@@ -16,7 +16,14 @@ export default {
 
   /** Cron trigger, every 5 minutes; the run itself is cron.ts. */
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
-    const appCtx = await buildContext(env);
+    let appCtx: Awaited<ReturnType<typeof buildContext>>;
+    try {
+      appCtx = await buildContext(env);
+    } catch {
+      // Config failures name variables, never values, but the
+      // platform exception still gets a generic message (§17).
+      throw new Error("worker configuration invalid");
+    }
     ctx.waitUntil(runCron(appCtx));
   },
 };

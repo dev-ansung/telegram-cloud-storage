@@ -6,14 +6,16 @@ import { beforeEach } from "vitest";
 
 export const capturedLogs: string[] = [];
 
-const realLog = console.log.bind(console);
-console.log = (...args: unknown[]) => {
-  if (args.length === 1 && typeof args[0] === "string" && args[0].startsWith('{"event":')) {
-    capturedLogs.push(args[0]);
-    return;
-  }
-  realLog(...args);
-};
+for (const level of ["log", "warn"] as const) {
+  const real = console[level].bind(console);
+  console[level] = (...args: unknown[]) => {
+    if (args.length === 1 && typeof args[0] === "string" && args[0].startsWith('{"event":')) {
+      capturedLogs.push(args[0]);
+      return;
+    }
+    real(...args);
+  };
+}
 
 beforeEach(() => {
   capturedLogs.length = 0;

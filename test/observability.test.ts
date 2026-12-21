@@ -5,8 +5,14 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { runCron } from "../src/cron";
-import { RequestLog, pruneTelegramErrors } from "../src/observability";
+import {
+  RequestLog,
+  flushTelegramErrors,
+  pruneTelegramErrors,
+  withRequestLog,
+} from "../src/observability";
 import { TelegramClient } from "../src/telegram/client";
+import { isMessageToDeleteNotFound } from "../src/telegram/errors";
 import type { TelegramAttemptEvent } from "../src/telegram/types";
 import { makeMcpHarness } from "./mcp-helpers";
 import { capturedLogs, logText } from "./setup";
@@ -115,7 +121,13 @@ describe("observability", () => {
     const log = new RequestLog("req-1");
     log.recordTelegram(attempt({ final: false })); // a retry follows
     log.recordTelegram(attempt({ errorKind: "cancelled" }));
-    log.recordTelegram(attempt({ method: "deleteMessage", errorKind: "invalid_resource" }));
+    log.recordTelegram(
+      attempt({
+        method: "deleteMessage",
+        errorKind: "invalid_resource",
+        detail: "message_to_delete_not_found",
+      }),
+    );
     log.recordTelegram(attempt({ outcome: "ok", errorKind: null }));
     expect(log.errors).toEqual([]);
     log.recordTelegram(attempt({ attempt: 3 }));
@@ -189,5 +201,125 @@ describe("observability", () => {
     const cron = capturedLogs.map((l) => JSON.parse(l)).filter((l) => l.event === "cron");
     expect(cron).toHaveLength(1);
     expect(cron[0]).toMatchObject({ outcome: "ok" });
+  });
+
+  it("only the exact already-absent delete answer is a no-op", async () => {
+    expect(isMessageToDeleteNotFound(400, "Bad Request: message to delete not found")).toBe(true);
+    expect(isMessageToDeleteNotFound(400, "message to delete not found")).toBe(true);
+    for (const [code, text] of [
+      [400, "Bad Request: message can't be deleted"],
+      [400, "Bad Request: chat not found"],
+      [400, "Bad Request: not enough rights to delete a message"],
+      [400, "Bad Request: message not found"],
+      [400, "Bad Request: message to delete not found (extra)"],
+      [404, "Bad Request: message to delete not found"],
+      [400, undefined],
+    ] as const) {
+      expect(isMessageToDeleteNotFound(code, text)).toBe(false);
+    }
+    // Through the real client: already-absent returns false and earns
+    // no error row; a refusal throws and does.
+    const cases = [
+      ["Bad Request: message to delete not found", false],
+      ["Bad Request: message can't be deleted", true],
+      ["Bad Request: chat not found", true],
+    ] as const;
+    for (const [description, throws] of cases) {
+      const log = new RequestLog("req-del");
+      vi.stubGlobal(
+        "fetch",
+        async () =>
+          new Response(JSON.stringify({ ok: false, error_code: 400, description }), {
+            status: 400,
+          }),
+      );
+      try {
+        const client = new TelegramClient("not-a-real-token", {
+          observer: (e) => log.recordTelegram(e),
+        });
+        if (throws) await expect(client.deleteMessage("-1", 7)).rejects.toThrow();
+        else expect(await client.deleteMessage("-1", 7)).toBe(false);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      expect(log.errors).toHaveLength(throws ? 1 : 0);
+      if (throws) expect(log.errors[0]).toMatchObject({ method: "deleteMessage", errorCode: 400 });
+    }
+  });
+
+  it("failed error persistence warns once, stable fields only", async () => {
+    const h = await makeMcpHarness();
+    const ctx = h.testEnv.ctx;
+    ctx.log.recordTelegram(attempt({}));
+    ctx.log.recordTelegram(attempt({}));
+    await ctx.db.prepare("DROP TABLE telegram_errors").run();
+    await flushTelegramErrors(ctx);
+    const warnings = capturedLogs
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((l) => l.event === "telegram_errors_persistence_failed");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({ reason: "missing_table", rows_dropped: 2 });
+    expect(JSON.stringify(warnings)).not.toMatch(/INSERT|no such|sqlite/i);
+    // A non-missing-table failure is a different, still stable reason.
+    ctx.log.recordTelegram(attempt({}));
+    const brokenDb = {
+      prepare: () => ({ bind: () => ({}) }),
+      batch: async () => {
+        throw new Error("D1 secret-sql-text");
+      },
+    };
+    await flushTelegramErrors({ ...ctx, db: brokenDb as unknown as D1Database });
+    const all = capturedLogs.map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(all.at(-1)).toMatchObject({ reason: "write_failed", rows_dropped: 1 });
+    expect(logText()).not.toContain("secret-sql-text");
+  });
+
+  it("unhandled and stream errors reach logs and platform generic", async () => {
+    const h = await makeMcpHarness();
+    const ctx = h.testEnv.ctx;
+    const secret = "sleepy-blue-panda-secret";
+    const failed = await withRequestLog(
+      ctx,
+      new Request(`https://x.test/s/${secret}?filename=${secret}.txt`),
+      "req-x",
+      async () => {
+        throw new Error(`boom ${secret}`);
+      },
+    );
+    expect(failed.status).toBe(500);
+    expect(await failed.text()).not.toContain(secret);
+
+    const streamed = await withRequestLog(
+      ctx,
+      new Request(`https://x.test/s/${secret}`),
+      "req-y",
+      async () =>
+        new Response(
+          new ReadableStream({
+            pull(controller) {
+              controller.error(new Error(`upstream ${secret}`));
+            },
+          }),
+        ),
+    );
+    await expect(streamed.text()).rejects.toThrow("response stream failed");
+    expect(logText()).not.toContain(secret);
+  });
+
+  it("a refused delete is unavailable in cleanup, never deleted", async () => {
+    const s = await setupSingle();
+    const up = await postFile(s, s.alice.token, "a.txt", utf8("bytes"));
+    expect(up.status).toBe(201);
+    s.h.testEnv.mock.failDelete(TEST_BOT_ID, "invalid_resource");
+    expect(
+      (await s.h.call("DELETE", `/api/files/${up.json.file_id}`, { token: s.alice.token })).status,
+    ).toBeLessThan(300);
+    await runCron(s.h.testEnv.ctx);
+    const items = await s.h.testEnv.db
+      .prepare("SELECT status, last_error_code FROM cleanup_job_items")
+      .all<{ status: string; last_error_code: string | null }>();
+    expect(items.results).toEqual([{ status: "unavailable", last_error_code: "invalid_resource" }]);
+    expect(s.h.testEnv.mock.messageCount()).toBeGreaterThan(0);
+    expect((await errorRows(s.h.testEnv.db)).some((r) => r.method === "deleteMessage")).toBe(true);
   });
 });

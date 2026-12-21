@@ -79,6 +79,8 @@ export interface TelegramAttemptEvent {
   /** True when no retry follows: success, a non-retryable failure,
    *  or retries exhausted. Only final failures earn a D1 row. */
   final: boolean;
+  /** Stable sub-classification where one exists (§14); never raw text. */
+  detail?: string | null;
 }
 
 export type TelegramAttemptObserver = (event: TelegramAttemptEvent) => void;
