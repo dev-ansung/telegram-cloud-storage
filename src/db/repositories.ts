@@ -124,6 +124,8 @@ export interface ApiTokenRow {
   id: string;
   name: string;
   token_hash: string;
+  /** Last four characters, for the admin list; NULL until known. */
+  token_suffix: string | null;
   scopes_json: string;
   created_at: string;
   last_used_at: string | null;
@@ -675,16 +677,24 @@ export async function insertApiToken(
   db: D1Database,
   row: Pick<
     ApiTokenRow,
-    "id" | "name" | "token_hash" | "scopes_json" | "created_at" | "expires_at" | "owner_id"
+    | "id"
+    | "name"
+    | "token_hash"
+    | "token_suffix"
+    | "scopes_json"
+    | "created_at"
+    | "expires_at"
+    | "owner_id"
   >,
 ): Promise<void> {
   await run(
     db,
-    `INSERT INTO api_tokens (id, name, token_hash, scopes_json, created_at, last_used_at, expires_at, revoked_at, owner_id)
-     VALUES (?, ?, ?, ?, ?, NULL, ?, NULL, ?)`,
+    `INSERT INTO api_tokens (id, name, token_hash, token_suffix, scopes_json, created_at, last_used_at, expires_at, revoked_at, owner_id)
+     VALUES (?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?)`,
     row.id,
     row.name,
     row.token_hash,
+    row.token_suffix,
     row.scopes_json,
     row.created_at,
     row.expires_at,
@@ -692,8 +702,21 @@ export async function insertApiToken(
   );
 }
 
-export async function updateTokenLastUsed(db: D1Database, id: string, now: string): Promise<void> {
-  await run(db, "UPDATE api_tokens SET last_used_at = ? WHERE id = ?", now, id);
+export async function updateTokenLastUsed(
+  db: D1Database,
+  id: string,
+  now: string,
+  suffix: string,
+): Promise<void> {
+  // COALESCE backfills the suffix for tokens created before migration
+  // 0010 the first time they are presented again; it never rewrites one.
+  await run(
+    db,
+    "UPDATE api_tokens SET last_used_at = ?, token_suffix = COALESCE(token_suffix, ?) WHERE id = ?",
+    now,
+    suffix,
+    id,
+  );
 }
 
 export async function revokeApiToken(db: D1Database, id: string, now: string): Promise<boolean> {

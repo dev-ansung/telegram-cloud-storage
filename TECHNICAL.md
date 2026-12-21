@@ -704,7 +704,9 @@ invitation, ops tokens) lives in `GET /docs#ownership-pattern`.
 
 ### 12.1 API tokens
 
-Random `tcs_…` bearer tokens, SHA-256 hash stored, plaintext shown
+Random `tcs_…` bearer tokens, SHA-256 hash plus the last four
+characters stored (`token_suffix`, so the admin list can tell tokens
+apart; rows predating it backfill on next use), plaintext shown
 once, optional expiry, `last_used_at` updated at most every five
 minutes (a read must not become a D1 write). Revoked or
 expired tokens fail 401. Token management requires all 12 scopes —

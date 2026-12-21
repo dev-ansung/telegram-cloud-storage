@@ -29,9 +29,15 @@ export const ADMIN_SCHEMAS: Record<string, JsonObject> = {
       expires_at: nullable(dt()),
       owner_id: str(),
       owner_name: str(),
+      token_suffix: nullable(
+        str(
+          "Last four characters, to tell tokens apart. Null only for a token " +
+            "created before suffixes and not used since; it fills in on next use.",
+        ),
+      ),
     },
     [],
-    "Never the plaintext, never the hash.",
+    "Never the plaintext, never the hash — the last four characters only.",
   ),
   TokenList: obj({
     tokens: arr(ref("ApiToken"), "Active tokens only."),
@@ -73,7 +79,10 @@ export const ADMIN_SCHEMAS: Record<string, JsonObject> = {
     expires_at: nullable(dt()),
     owner_id: str(),
     owner_name: str(),
-    token: str("Plaintext bearer token, shown exactly once. Only its hash is stored."),
+    token_suffix: str("Last four characters of the token."),
+    token: str(
+      "Plaintext bearer token, shown exactly once. Only its hash and last four are stored.",
+    ),
   }),
   Channel: obj(
     {

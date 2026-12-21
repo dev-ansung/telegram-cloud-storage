@@ -131,22 +131,31 @@ function metadata(file) {
 }
 
 const tokens = [
-  { id: "tok_admin", name: "admin", scopes: SCOPES, last_used_at: "2026-12-14T18:24:00Z" },
+  {
+    id: "tok_admin",
+    name: "admin",
+    scopes: SCOPES,
+    token_suffix: "k7m9",
+    last_used_at: "2026-12-14T18:24:00Z",
+  },
   {
     id: "tok_mcp",
     name: "mcp-agent",
+    token_suffix: "x2p8",
     scopes: SCOPES.slice(0, 7),
     last_used_at: "2026-12-13T15:02:00Z",
   },
   {
     id: "tok_phone",
     name: "phone",
+    token_suffix: "a1b2",
     scopes: [...SCOPES.slice(0, 6)],
     last_used_at: "2026-12-12T10:08:00Z",
   },
   {
     id: "tok_sam",
     name: "sam-laptop",
+    token_suffix: "q4r6",
     scopes: SCOPES.slice(0, 7),
     last_used_at: "2026-12-13T15:20:00Z",
     owner_id: "own_sam",

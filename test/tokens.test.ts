@@ -180,3 +180,41 @@ describe("token management authorization and guards", () => {
     expect((await call("DELETE", "/api/tokens/tok_nope", admin)).status).toBe(404);
   });
 });
+
+describe("token suffix", () => {
+  it("lists the last four, backfills pre-suffix rows on use, root only", async () => {
+    const { admin, call, db } = await setup();
+    const generated = await create(call, admin, { name: "mcp", preset: "files" });
+    const chosen = await create(call, admin, {
+      name: "phone",
+      preset: "read_only",
+      value: "a-memorable-test-word",
+    });
+    expect((generated as { token_suffix?: string }).token_suffix).toBe(generated.token.slice(-4));
+
+    const suffixOf = async (id: string) => {
+      const list = await call("GET", "/api/tokens", admin);
+      const rows = list.json.tokens as { id: string; token_suffix: string | null }[];
+      return rows.find((t) => t.id === id)?.token_suffix;
+    };
+    expect(await suffixOf(generated.id)).toBe(generated.token.slice(-4));
+    expect(await suffixOf(chosen.id)).toBe("word");
+
+    // A row from before migration 0010: null until the token is
+    // presented again, then filled from that request — no reissuing.
+    await db
+      .prepare("UPDATE api_tokens SET token_suffix = NULL WHERE id = ?")
+      .bind(generated.id)
+      .run();
+    expect(await suffixOf(generated.id)).toBeNull();
+    expect((await call("GET", "/api/me", generated.token)).status).toBe(200);
+    expect(await suffixOf(generated.id)).toBe(generated.token.slice(-4));
+
+    // Suffixes live only in the root-only list: a limited token gets
+    // 403 there, and /api/me never carries one.
+    expect((await call("GET", "/api/tokens", generated.token)).status).toBe(403);
+    const me = await call("GET", "/api/me", generated.token);
+    expect(me.text).not.toContain("token_suffix");
+    expect(me.text).not.toContain(generated.token);
+  });
+});

@@ -37,7 +37,7 @@ export const ADMIN_OPERATIONS: Record<string, JsonObject> = {
     id: "listTokens",
     tag: "Tokens",
     summary: "List active tokens and owners",
-    description: `${ROOT} Plaintext and hashes never appear.`,
+    description: `${ROOT} Plaintext and hashes never appear; token_suffix is the last four characters.`,
     auth: rootOnly(),
     responses: { "200": jsonResponse(ref("TokenList")), ...errs(...AUTH_ERRORS) },
   }),
@@ -47,7 +47,7 @@ export const ADMIN_OPERATIONS: Record<string, JsonObject> = {
     summary: "Create a token",
     description: [
       ROOT,
-      "Plaintext is returned exactly once; only a SHA-256 hash is stored. A chosen",
+      "Plaintext is returned exactly once; a SHA-256 hash and the last four characters are stored. A chosen",
       "value that was ever used — revoked included — is 409 token_exists. Give an",
       "agent only the scopes it needs. **A new token is not isolation:** under an",
       "existing owner it reaches that owner's files, per its scopes — omitting both",

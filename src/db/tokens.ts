@@ -10,10 +10,11 @@ export interface TokenListRow {
   expires_at: string | null;
   owner_id: string;
   owner_name: string;
+  token_suffix: string | null;
 }
 
 const COLUMNS = `t.id, t.name, t.scopes_json, t.created_at, t.last_used_at, t.expires_at,
-  t.owner_id, COALESCE(o.name, t.owner_id) AS owner_name`;
+  t.owner_id, COALESCE(o.name, t.owner_id) AS owner_name, t.token_suffix`;
 const FROM = "api_tokens t LEFT JOIN owners o ON o.id = t.owner_id";
 
 /** Every unrevoked token, oldest first. */

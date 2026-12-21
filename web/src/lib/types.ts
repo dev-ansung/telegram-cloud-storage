@@ -158,6 +158,7 @@ export interface ApiTokenInfo {
   expires_at: string | null;
   owner_id: string | null;
   owner_name: string | null;
+  token_suffix: string | null;
 }
 
 export interface Me {

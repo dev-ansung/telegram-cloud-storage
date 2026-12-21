@@ -128,6 +128,14 @@ export function TokensCard({ token }: { token: string }) {
                         <span className="font-medium">{t.name}</span>{" "}
                         {t.id === currentId ? <Badge variant="secondary">This token</Badge> : null}{" "}
                         {isExpired(t) ? <Badge variant="destructive">Expired</Badge> : null}
+                        <span
+                          className="block font-mono text-xs text-muted-foreground"
+                          title={
+                            t.token_suffix ? undefined : "Fills in the next time this token is used"
+                          }
+                        >
+                          {t.token_suffix ? `…${t.token_suffix}` : "—"}
+                        </span>
                       </TableCell>
                       <TableCell>
                         <span className="block max-w-36 truncate" title={t.owner_name ?? undefined}>

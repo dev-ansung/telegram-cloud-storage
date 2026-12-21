@@ -30,7 +30,9 @@ Fixes land on the latest release. There are no backported patches.
 
 - **API tokens are the gate.** Every API and MCP request carries a
   bearer token with explicit scopes; there are no cookies, sessions,
-  or passwords. Only a SHA-256 hash is stored, the plaintext is
+  or passwords. A SHA-256 hash and the token's last four
+  characters are stored — chosen values included, so an admin
+  list shows a memorable token's last four — the plaintext is
   shown once, and revocation takes effect immediately.
 - **Owners separate files; tokens do not.** Each token belongs to
   one owner, and a new token under an existing owner reaches that

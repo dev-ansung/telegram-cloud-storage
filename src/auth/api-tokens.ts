@@ -1,5 +1,6 @@
 // API-token generation, hashing, verification, revocation (TECHNICAL.md §12.1).
-// High-entropy random bearer tokens. Only a SHA-256 hash is stored in D1;
+// High-entropy random bearer tokens. A SHA-256 hash and the last four
+// characters (for the admin list) are stored in D1;
 // the plaintext is shown exactly once, at creation. Verification uses a
 // constant-time hash comparison.
 
@@ -110,6 +111,7 @@ export async function createApiToken(
     id,
     name,
     token_hash: await hashApiToken(plaintext),
+    token_suffix: plaintext.slice(-4),
     scopes_json: JSON.stringify(scopes),
     created_at: now,
     expires_at: expiresAt,
@@ -148,8 +150,10 @@ export async function verifyApiToken(
   // it on every request makes every read a D1 write. Five minutes of
   // staleness is plenty; telemetry carries the precise history.
   const staleBefore = new Date(Date.parse(now) - 5 * 60_000).toISOString();
-  if (!row.last_used_at || row.last_used_at < staleBefore) {
-    await updateTokenLastUsed(db, row.id, now);
+  // A missing suffix (pre-0010 row) is worth the write now: this request
+  // is the one moment the plaintext is in hand to backfill it from.
+  if (!row.last_used_at || row.last_used_at < staleBefore || row.token_suffix === null) {
+    await updateTokenLastUsed(db, row.id, now, token.slice(-4));
   }
   return tokenRowToApiToken(row);
 }

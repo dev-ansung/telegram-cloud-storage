@@ -57,6 +57,7 @@ function tokenView(row: TokenListRow) {
     expires_at: row.expires_at,
     owner_id: row.owner_id,
     owner_name: row.owner_name,
+    token_suffix: row.token_suffix,
   };
 }
 
@@ -223,7 +224,8 @@ export async function createTokenRoute({ request, ctx }: HandlerArgs): Promise<R
       expires_at: created.token.expiresAt,
       owner_id: created.token.ownerId,
       owner_name: created.token.ownerName,
-      // Shown exactly once; only the hash is stored.
+      token_suffix: created.plaintext.slice(-4),
+      // Shown exactly once; only the hash and last four are stored.
       token: created.plaintext,
     },
     201,
