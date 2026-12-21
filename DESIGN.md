@@ -2,7 +2,7 @@
 
 **In one line:** a Cloudflare Worker turns a pool of Telegram bots and one private channel into a file-storage API, with D1 holding the map and Telegram holding the bytes. Personal, single-copy storage: no dedicated server, no MTProto, no user sessions.
 
-The headings are the design — each pattern named with the place it stops being the textbook. This is the *why*; contracts are [TECHNICAL.md](./TECHNICAL.md), trust boundaries [SECURITY.md](./SECURITY.md), installation [docs/SETUP.md](docs/SETUP.md). Numbers are arithmetic from the code's defaults unless labelled otherwise; there are no benchmarks.
+The headings are the design — each pattern named with the place it stops being the textbook. This is the *why*; contracts are [TECHNICAL.md](./TECHNICAL.md), trust boundaries [SECURITY.md](./SECURITY.md), installation [docs/SETUP.md](docs/SETUP.md). Numbers are arithmetic from the code's defaults unless labelled counted or measured; there are no load benchmarks.
 
 ## 1. Requirements: single operator, single copy, no server
 
@@ -82,15 +82,15 @@ Two credential kinds, on purpose: scoped bearer tokens for the API, short-lived 
 
 ## 11. Observability: the platform logs requests, D1 keeps Telegram failures
 
-Cloudflare already records requests, status, CPU, exceptions, D1 rows, and cron runs, so this app does not rebuild that in its own database. Each request and cron run emits one structured `console.log` line — route template, status, duration, scope, owner, Telegram counts, never a token, filename, query string, or alias — to Workers Logs, 7 days on the free tier at zero D1 cost; invocation logs stay off because they carry URLs, and URLs here can hold a share alias. The one durable table is `telegram_errors`: Telegram holds the bytes and is Cloudflare's blind spot, so a Bot API failure that exhausted its retries earns a row (capped per request, 30 days, root-only, best-effort — a missing table or capped D1 never fails storage). This replaced a per-request telemetry table with encrypted cold archives: on D1 the log is billed like the data, and it competed with file metadata for the free tier's daily write budget to answer questions the platform already answers. Given up plainly: request history past Workers Logs retention and an in-app audit view. [§17](TECHNICAL.md#17-observability-and-operations).
+Cloudflare already records requests, status, CPU, exceptions, D1 rows, and cron runs, so this app does not rebuild that in its own database. Each request and cron run emits one structured `console.log` line — route template, status, duration, scope, owner, Telegram counts, never a token, filename, query string, or alias — to Workers Logs, 7 days on the free tier at zero D1 cost; invocation logs stay off because they carry URLs, and URLs here can hold a share alias. The one durable table is `telegram_errors`: Telegram holds the bytes and is Cloudflare's blind spot, so a Telegram call the client gave up on earns a row — service retries and failover come after, so a transfer that succeeds can still leave one (capped at 10 per request or cron run, pruned past 30 days, root-only to read, best-effort — a missing table or capped D1 never fails storage). This replaced a per-request telemetry table with encrypted cold archives: on D1 the log is billed like the data, and it competed with file metadata for the free tier's daily write budget to answer questions the platform already answers. Given up plainly: request history past Workers Logs retention and an in-app audit view. [§17](TECHNICAL.md#17-observability-and-operations).
 
 ## 12. Capacity arithmetic, assumptions labelled, no benchmarks
 
-Nothing here is measured: no load test, no throughput or latency number, no bot count at which Telegram rate-limits this workload. Defaults, all-unique content, happy path:
+No load test, throughput or latency number, or bot count at which Telegram rate-limits this workload. What is counted exactly is D1 rows and per-invocation queries, by regression tests against the real router and migrations (the row model checked against local workerd D1, not a live account). Defaults, all-unique content, happy path:
 
 | File | Chunks | Upload requests | Telegram calls, full download |
 |---|---:|---:|---:|
-| 16 MiB | 1 | 1 PUT + create/complete | 2 |
+| 16 MiB | 1 | 1 request (single-request), or 1 PUT + create/complete | 2 |
 | 100 MiB | 7 | 7 PUTs + create/complete | 14 |
 | 1 GiB | 64 | 64 PUTs + create/complete | 128 |
 | 10 GiB (default max) | 640 | 640 PUTs + create/complete | 1,280 |
@@ -99,14 +99,14 @@ A chunk download is `getFile` plus the byte fetch, all inside **one** Worker req
 
 | Path, happy case | D1 queries | Telegram fetches | Where free breaks |
 |---|---:|---:|---|
-| Download, k chunks | O(bots) — bot rows cached per response | 2k | **k > 25: a full GET past ~400 MiB at default chunks cannot finish.** Range requests of ≤25 chunks each are the workaround; the server does not split a GET |
+| Download, k chunks | O(bots) happy path — bot rows cached per response; failover re-reads the pool per failing chunk | 2k | **k > 25: a full GET past ~400 MiB at default chunks cannot finish, and fails mid-stream rather than refusing** (retries/failover lower the line). Range requests of ≤25 chunks each are the workaround; the server does not split a GET, and the bundled pages send a plain GET |
 | Upload create / complete / delete / cancel | O(1) calls, set-based batches | 0 | Create's one batch holds 1+bots+chunks statements (4,107 at the chunk cap) — batch duration untested |
 | One part PUT | ~14 | 1 | Failures multiply: client retries × part retries can spend 16 external on one transient bot, 44 at `MAX_PART_RETRIES=10`; several dead bots in one PUT can cross 50 |
-| Cron run | ≤50, counted | ≤50, reserved | Budgeted, not broken: ~10 cleanup items a run, so 640 unique chunks take ~5 hours |
+| Cron run | ≤50 queries, counted (rows are not the budget: retention alone can write ~1,100) | ≤50, reserved | Budgeted, not broken: ~10 cleanup items a run, and a budget-stopped job backs off up to 5 minutes, so 640 unique chunks take hours |
 
-On paid, 1,280 fetches fit 10,000 easily and download D1 is O(bots); CPU and Telegram rate limits are then the unmeasured part. Free CPU (10 ms/invocation) may bind before any of this — SHA-256 per 16 MiB chunk is unmeasured. D1 rows: a unique 10 GiB file ≈ 1,282 (file + logical + physical + session), a fully deduplicated copy 642 and no messages. The TTL is a throughput floor: sessions live 3,600 s and never extend, so 10 GiB must average ≈2.8 MiB/s or start over — raise `UPLOAD_TTL_SECONDS` (max 86,400) for slow links. Limits: 4,096 chunks/file, 32 live sessions/owner.
+On paid, 1,280 fetches fit 10,000 easily and download D1 is O(bots) on the happy path; CPU and Telegram rate limits are then the unmeasured part. Free CPU (10 ms/invocation) may bind before any of this — SHA-256 per 16 MiB chunk is unmeasured. Counted D1 rows at four bots (indexes and transitions included, exact regression test): 52 for a unique first chunk (45 deduplicated), 21 per further unique chunk, 14 deduplicated — a unique 10 GiB file is 13,471 rows, a fully deduplicated copy 8,991 and no messages. Large files meet the subrequest ceiling long before the write budget; small files are the reverse. The TTL is a throughput floor: sessions live 3,600 s and never extend, so 10 GiB must average ≈2.8 MiB/s or start over — raise `UPLOAD_TTL_SECONDS` (max 86,400) for slow links. Limits: 4,096 chunks/file, 32 live sessions/owner.
 
-The daily write budget is the other free ceiling: D1's free plan allows 100,000 rows written/day, counting every index a row touches, and writes stop for the day past it — measured the hard way, when a telemetry table ate 87% of it (§11). Observability now costs none on the happy path; a small upload is 52 counted rows at four bots, downloads and idle cron zero (exact regression test), so ~1,900 small uploads a day. A fresh free-tier account is still unverified end to end; capacity beyond this arithmetic is a hypothesis.
+The daily write budget is the other free ceiling: D1's free plan allows 100,000 rows written/day, counting every index a row touches, and writes stop for the day past it — measured the hard way, when a telemetry table ate 87% of it (§11). Observability now costs none on the happy path; a small upload is 52 counted rows at four bots (36 + 4 per bot — the candidate snapshot taxes every file, so 72 at nine), downloads and idle cron zero apart from a cold token's 1-row `last_used_at`. That makes ~1,900 small uploads a day an arithmetic ceiling at four bots (~1,388 at nine), before deletes, retries, and everything else that writes — not a throughput promise. A fresh free-tier account is still unverified end to end; capacity beyond this arithmetic is a hypothesis.
 
 ## 13. Alternatives and trade-offs
 
@@ -127,8 +127,8 @@ Read this as the spec. Gates that would close the gaps: [§18.4](TECHNICAL.md#18
 
 - **Single copy** (§1, §7): every bot dead, channel deleted, or D1 lost = data gone. Back up irreplaceable data independently.
 - **Chunks are not encrypted** (§13): a private channel and opaque names are the protection, the names opt-out per §8.9; a channel reader or bot-token holder can read bytes. Encrypt before uploading if that matters. Bot tokens *are* encrypted.
-- **Unmeasured** (§12): no load test, throughput number, verified free tier, or fresh-account setup run.
-- **Download shape** (§5, §6, §12): in-order plus one prefetch; 2 Telegram fetches per chunk in one Worker request, so a free-plan full GET stops at 25 chunks (~400 MiB default) — use Range or a paid plan; mid-stream failure errors an already-started stream.
-- **Slow, best-effort deletion** (§8, §9, §12): cron is budgeted to the free plan's per-invocation limits on every plan, ~5 hours for a max-size file; `unavailable` items and ambiguous sends may leave messages, the latter permanently.
+- **Unmeasured** (§12): no load test, throughput number, live free-tier verification, or fresh-account setup run. D1 rows and invocation queries are counted in tests; that is not a benchmark.
+- **Download shape** (§5, §6, §12): in-order plus one prefetch; 2 Telegram fetches per chunk in one Worker request, so a free-plan full GET past 25 chunks (~400 MiB default) fails mid-stream — use Range or a paid plan; mid-stream failure errors an already-started stream.
+- **Slow, best-effort deletion** (§8, §9, §12): cron is budgeted to the free plan's per-invocation limits on every plan, hours for a max-size file, backoff included; `unavailable` items and ambiguous sends may leave messages, the latter permanently.
 - **No rotation tooling** (§13): one master key, one signing secret, both manual and breaking to change.
 - **Beta operations**: backup/restore not rehearsed; no alerting or runbooks; MCP tested with the official client, not a second real client or mid-call disconnects. Telegram's rate limits, permissions, and availability are upstream facts.

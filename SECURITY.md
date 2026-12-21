@@ -25,6 +25,9 @@ best-effort response, not a service-level agreement.
 | Anything older | No — upgrade first |
 
 Fixes land on the latest release. There are no backported patches.
+These docs describe `main`; `v0.1.0-beta` predates much of what
+follows (sharing and short links, API docs, token last-four, the
+telemetry removal). The CHANGELOG's Unreleased entry is the diff.
 
 ## Security model
 
@@ -91,7 +94,12 @@ Fixes land on the latest release. There are no backported patches.
   proportionally, and `G` with it. The name
   rides in a URL path, so **platform products you enable can
   contain it**, unlike a guest fragment; the app's log line records
-  only the route template and invocation logs are off (§17). Chosen names are guessable by construction:
+  only the route template, and invocation logs are off in the
+  shipped configs (§17) — an edited or pre-existing config may
+  differ, so check yours ([docs/SETUP.md](docs/SETUP.md#upgrading)).
+  That matters beyond aliases: URLs here also carry `?token=`
+  signed capabilities and `?filename=`. Chosen names are guessable
+  by construction:
   downloads only, behind an explicit public opt-in, never for guest
   uploads. Names are never recycled — expired and revoked names stay
   taken — and revoking a name stops future resolution, not a signed
@@ -178,11 +186,15 @@ Contracts in [TECHNICAL.md](./TECHNICAL.md); the short list:
   (HTML/XML/SVG/XHTML) sandboxed in an opaque origin, media and PDF
   left playable ([§9](./TECHNICAL.md#9-downloads-and-range)).
 - Read scopes never mint write credentials or return bytes ([§12.3](./TECHNICAL.md#123-signed-transfer-capabilities)).
-- No per-request database rows; Telegram failures only, root-only,
-  capped and pruned ([§17](./TECHNICAL.md#17-observability-and-operations)).
+- No per-request history rows in D1; only Telegram calls the client
+  gave up on (failover-recovered ones included), at most 10 per
+  request or cron run, root-only, pruned past 30 days
+  ([§17](./TECHNICAL.md#17-observability-and-operations)).
 - Floors on chosen token values and the signing secret (§12.1, §16);
-  budgets on sessions, chunks, bodies, parts, and cron ([§9.3](./TECHNICAL.md#93-memory-and-concurrency)), with
-  cleanup that requeues rather than strands (§10.2).
+  budgets on sessions, chunks, bodies, and parts
+  ([§9.3](./TECHNICAL.md#93-memory-and-concurrency)), a counted cron
+  budget, and cleanup that requeues a failed job whose items are
+  still pending rather than stranding it (§10.2).
 - Opaque random chunk names by default; SHA-256 verified before
   emitting (§6.3, §8.9, §13.1).
 - Token management needs all 12 scopes; the last admin and your
@@ -199,7 +211,7 @@ Contracts in [TECHNICAL.md](./TECHNICAL.md); the short list:
   documents carry their logical filename and MIME type, so channel
   members, a bot-token holder, and Telegram may see names and types
   that are themselves sensitive. Guest submissions, internal
-  archives, and multi-part files stay opaque; authorization is
+  files, and multi-part files stay opaque; authorization is
   unchanged, nothing is encrypted by it, and the first physical
   upload of identical bytes keeps its identity (TECHNICAL.md §8.9).
 - **Server-side deduplication is global**, so a deduplicated upload

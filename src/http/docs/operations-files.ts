@@ -64,7 +64,19 @@ function downloadResponses(head: boolean): Record<string, JsonObject> {
 const DOWNLOAD_NOTE =
   "Streamed in chunk order, each chunk verified (size + SHA-256) before it is " +
   "emitted; the whole file is never buffered and chunk boundaries never show. " +
-  "502 when the chunk map is incomplete before streaming starts.";
+  "On the free plan a full GET tops out around 25 chunks (~400 MiB at 16 MiB " +
+  "defaults: 2 Telegram fetches per chunk against 50 subrequests; retries or " +
+  "failover lower that) — larger files need Range requests of at most 25 " +
+  "chunks each, or a paid plan; the server does not split a GET. 502 is only " +
+  "an incomplete chunk map, found before streaming starts. A Telegram " +
+  "failure after streaming starts cannot change the status: the 200/206 " +
+  "truncates mid-stream, so verify the received length against " +
+  "Content-Length and resume with a Range from where it stopped.";
+
+const CLEANUP_PACING =
+  "Cron runs every 5 minutes and drains roughly 10 items a run across all " +
+  "jobs under its per-invocation budget, unfinished jobs backing off before " +
+  "their next claim — a many-chunk file can take hours to clear physically.";
 
 export const FILE_OPERATIONS: Record<string, JsonObject> = {
   "GET /api/files": op({
@@ -136,10 +148,13 @@ export const FILE_OPERATIONS: Record<string, JsonObject> = {
     id: "deleteFile",
     tag: "Files",
     summary: "Delete a file",
-    description:
-      "Scope: files:delete. Logical deletion is immediate; Telegram message " +
-      "removal is a durable, best-effort cleanup job. Chunks another file " +
-      "shares are kept. 409 when already deleting or deleted.",
+    description: [
+      "Scope: files:delete. Logical deletion is immediate; Telegram message",
+      "removal is a durable, best-effort cleanup job. Chunks another file",
+      "shares are kept.",
+      CLEANUP_PACING,
+      "409 when already deleting or deleted.",
+    ].join(" "),
     auth: scoped("files:delete"),
     parameters: [fileId],
     responses: {
@@ -184,10 +199,19 @@ export const FILE_OPERATIONS: Record<string, JsonObject> = {
     id: "getCleanupJob",
     tag: "Files",
     summary: "Cleanup job status",
-    description:
-      "Scope: files:read. Owner or root, through the file or session being " +
-      "cleaned up; system jobs are root-only. Per-item outcomes say what " +
-      "Telegram actually deleted.",
+    description: [
+      "Scope: files:read. Owner or root, through the file or session being",
+      "cleaned up; system jobs are root-only.",
+      CLEANUP_PACING,
+      "Per item: deleted also covers a chunk kept because another reference",
+      "still uses it (last_error_code still_referenced — nothing was removed),",
+      "an already-retired chunk, and a message already gone, where only",
+      "Telegram's exact message-to-delete-not-found answer counts as gone.",
+      "Any other hard refusal (authentication, permission, invalid resource,",
+      "permanent), or no usable channel/credential, is terminal unavailable:",
+      "the message may remain in the channel. Transient and rate-limited",
+      "failures are retry_wait, failed after 10 attempts.",
+    ].join(" "),
     auth: scoped("files:read"),
     parameters: [pathParam("id", "Cleanup job ID.")],
     responses: { "200": jsonResponse(ref("CleanupJob")), ...errs(...AUTH_ERRORS, 404) },

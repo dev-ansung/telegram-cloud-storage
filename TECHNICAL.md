@@ -39,7 +39,7 @@ health polling, alerting (§10.3, §12, §13, §18.4).
 ## 3. Components
 
 Architecture diagram and plane split: [DESIGN.md](./DESIGN.md#2-metadatadata-plane-separation-d1-is-the-map-telegram-is-the-bytes) §2. Cron
-`*/5` runs cleanup, expiry, and retention (§16).
+`*/5` runs cleanup, expiry, retention, and the error prune (§16).
 
 `buildContext` validates config and both secrets before routing,
 so invalid config makes **every** route 500, including `/healthz`
@@ -57,6 +57,7 @@ and the pages.
 | `src/auth/`, `src/crypto/` | API tokens, HMAC capabilities, AES-GCM |
 | `src/db/` | All SQL, grouped by concern |
 | `src/mcp/`, `src/observability.ts` | MCP transport/tools; log line, Telegram errors (§17) |
+| `src/invocation-budget.ts`, `src/cancellation.ts` | Counted per-invocation D1/external budget (§10.2); abort, timeout, cancellable sleep |
 | `web/` | Page source: React `/` and `/dashboard`, framework-free `/request` (separate package) |
 | `migrations/`, `test/` | D1 migrations; Vitest suite (mock Telegram, fake D1, mocked setup wizard) |
 | `scripts/` | Setup wizard (`setup.mjs`, `setup/`), deploy config detection, web-freshness check, screenshots |
@@ -210,11 +211,16 @@ signing-secret generation each name was minted under; rows from
 before it stay NULL and fail closed, never backfilled — names live
 15 minutes by default, 24 hours at the cap, and their tombstones
 stay), `0010_token_suffix`, `0011_telemetry_indexes`,
-`0012_telegram_errors` (drops the telemetry tables, §17). Upgrade =
-apply new migrations, then
-deploy promptly — old code running against 0006 inserts NULL
-session/file owners, which read as system. There is no downgrade
-path. 0004 backfills active files and live staging only, and does
+`0012_telegram_errors` (drops the telemetry tables, §17). Upgrade
+order depends on what is pending (procedure:
+[docs/SETUP.md](docs/SETUP.md)): with prior migrations in, deploy
+first, then apply 0012 — new code tolerates the missing table
+(§17.2), old code needs the telemetry tables 0012 drops; 0011 is
+then moot (indexes on a table 0012 drops). If 0007–0010 are also
+pending, take a maintenance window, apply the migrations, and
+deploy immediately — neither code version fits the whole span
+(old code against 0006 likewise inserts NULL session/file owners,
+which read as system). There is no downgrade path. 0004 backfills active files and live staging only, and does
 not merge historical duplicates. 0006 seeds a `Default` owner
 (`owner_default`) and backfills everything to it except system files/sessions, which stay NULL (§12).
 
@@ -228,7 +234,7 @@ not merge historical duplicates. 0006 seeds a `Default` owner
 | `upload_invitations` | One redemption row per guest link: reserved session, guest-secret hash, fingerprint (§12.4) |
 | `share_aliases` | One row per memorable name, ever: type, owner, claims or tombstone (§12.5) |
 | `cleanup_jobs`, `cleanup_job_items` | Durable deletion work (§10.2) |
-| `telegram_errors` | Bot API failures that exhausted retries (§17) |
+| `telegram_errors` | Telegram calls the client gave up on (§17.2) |
 
 ### 7.3 Schema rules
 
@@ -342,7 +348,8 @@ physical chunk that still has a live reference, while the session
 accepts writes; retirement (§10.2) claims `live → retiring` only
 with no live reference, so exactly one side wins. Concurrent first
 uploads of new content coordinate through a short-lived claim:
-others poll ~15 s, then send their own copy.
+others poll 8 times 2 s apart (≤16 s, 16 D1 queries), then send
+their own copy.
 
 **Diagram — content-addressed deduplication: derived references, conditional retirement**
 
@@ -364,7 +371,8 @@ Edges (trade-offs: [DESIGN.md](./DESIGN.md#4-content-addressed-deduplication-int
   simply stays missing and uploads normally, and an adopted chunk's
   new reference protects it from cleanup, so no check-then-adopt
   window exists. Whole-file re-upload is the all-adopted case.
-  Pinned uploads adopt nothing; guest sessions have no preflight
+  Claims batch 100 per D1 query, so 4096 is ~41 queries before
+  reads — most of a free invocation. Pinned uploads adopt nothing; guest sessions have no preflight
   route (a guest learns nothing about the owner's storage). The
   bundled pages hash chunk by chunk with progress and fall back to
   sending everything on any preflight failure.
@@ -520,8 +528,7 @@ nosniff/no-referrer too.
 
 Chunks stream in order from their recorded bot and credential
 version, verified, then emitted; the next prefetches meanwhile —
-at most two in memory, never the whole file (§17.2 is the codebase
-exception). Client disconnect aborts in-flight/prefetched Telegram
+at most two in memory, never the whole file. Client disconnect aborts in-flight/prefetched Telegram
 reads and backoff waits. A mid-stream chunk failure errors a stream
 whose headers (including `Content-Length`) already went out.
 [DESIGN.md](./DESIGN.md#6-random-access-range-and-chunk-checksumming-detection-not-repair) §6.
@@ -545,10 +552,23 @@ Telegram client copies. Budgets (constants, not config): request
 bodies (§11.2), part size (signed capability), 32 live upload
 sessions per owner (one conditional INSERT, so concurrent creates
 cannot race past it; system exempt, expired don't count), 4096
-chunks per file, cron 50 cleanup items / 25 seconds per run
+chunks per file, cron counted at 50 D1 queries / 50 external
+subrequests, 25 seconds to *start* work, ~10 cleanup items a run
 (§10.2). No distributed concurrency control or global backpressure,
-by decision: [DESIGN.md](./DESIGN.md#5-bounded-concurrency-and-buffering--client-scheduled-no-global-backpressure) §5, [§13](./DESIGN.md#13-alternatives-and-trade-offs). Cloudflare plan
-limits remain the untested ceiling (§18.4).
+by decision: [DESIGN.md](./DESIGN.md#5-bounded-concurrency-and-buffering--client-scheduled-no-global-backpressure) §5, [§13](./DESIGN.md#13-alternatives-and-trade-offs).
+
+Downloads carry no server budget. A chunk is 2 fetches (`getFile` +
+bytes) inside one invocation, so the free plan's 50 external
+subrequests cap a full GET at ~25 chunks (~400 MiB at default
+chunks), fewer with retries or failover. Nothing refuses it up
+front: the stream is cut mid-file when the platform stops the
+fetches. Range requests of ≤~25 chunks each are the workaround;
+the server does not split a GET and the bundled pages send a plain
+one. 4096 chunks and 10 GiB are app caps, not free-plan reach.
+Download D1 is O(bots) on the happy path (bot rows cached per
+response); failover re-reads the pool per failing chunk (§9.4).
+Counts are regression-tested (§18); CPU and Telegram rate limits
+are unmeasured ([DESIGN.md](./DESIGN.md#12-capacity-arithmetic-assumptions-labelled-no-benchmarks) §12).
 
 ### 9.4 Download failover via forward-retrieval
 
@@ -564,8 +584,10 @@ transient retries run out), each eligible sibling in turn forwards
 the message inside the channel, downloads via the fresh `file_id`,
 and best-effort deletes the copy (without delete permission it
 stays). Any sibling failure, rate limiting included, moves to the
-next sibling; the own bot being rate-limited does **not** fail over
-(502). Provenance is unchanged, so failover repeats on every
+next sibling; the own bot being rate-limited does **not** fail over.
+Either way a chunk failure is a stream error, not a 502 — headers
+are already out (§9.1); only an incomplete chunk map, caught
+before streaming, is 502. Provenance is unchanged, so failover repeats on every
 download while the own bot is down.
 
 Eligible sibling = enabled destination, different bot identity,
@@ -592,17 +614,27 @@ invisible to list/download; deleting again is 409.
 
 *Exact status meanings are below.*
 
-Cron claims up to `CLEANUP_BATCH_SIZE` **jobs** per run, under one
-counted per-invocation budget: at most 50 D1 queries (one `batch()`
-is one) and 50 external subrequests — the free plan's smaller
-published numbers (DESIGN §12) — or 25 seconds, whichever stops it
-first; the rest stays pending. Work is reserved at worst case
-before it starts (an item 5 D1 queries, 3 with its bot cached, and
-4 Telegram attempts; finalization 5; the cron tail — expired list,
-retention, prune, error flush — 5), so no step discovers the limit
-by hitting it, and expired-session reclaim spends only what cleanup
-left. Roughly 10 items a run is the price. Leases are 60 seconds, one conditional UPDATE per claim.
-A `running` job whose lease expired is due again — a crashed run is
+Cron lists up to `CLEANUP_BATCH_SIZE` due jobs — a due-list
+`LIMIT`, not jobs claimed — under one counted per-invocation
+budget: at most 50 D1 queries (one `batch()` is one) and 50
+external subrequests, the free plan's smaller published numbers
+(DESIGN §12); the rest stays pending. Work is reserved at worst
+case before it starts (job start 2 D1 queries; an item always 5,
+though a cached bot spends 3, plus 4 Telegram attempts;
+finalization 5; the cron tail — expired list, retention, prune,
+error flush — 5), so no step discovers the limit by hitting it,
+and expired-session reclaim spends only what cleanup left. The
+budget stops well before the default 25 jobs, so raising
+`CLEANUP_BATCH_SIZE` does not speed the drain: ~10 items a run, and
+a budget-stopped job derives `retry_wait` and backs off up to
+5 minutes like a failed attempt, so 640 unique chunks take hours.
+The budget counts queries, not rows — retention alone can write
+~1,100 rows a run (500 redemptions + 500 aliases + 100 error rows),
+and one reclaim batch carries a cleanup item per staging part.
+A 25-second deadline gates only *starting* a job or item; a started
+item (30-second timeouts, retries, `retry_after` waits) can outlive
+the run and its 60-second lease. Leases are one conditional UPDATE
+per claim. A `running` job whose lease expired is due again — a crashed run is
 reclaimed, finished items are not redone, item backoff is
 respected. Items retry with bounded backoff up to 10 attempts;
 outcomes `deleted` / `unavailable` / `retry_wait` / `failed`, jobs
@@ -707,8 +739,11 @@ Errors: `{"error": {"code", "message", "request_id"}}`, where
 Internal and upstream bodies are never echoed; Telegram failures
 that propagate map by kind to fixed messages (400
 `invalid_resource`, 401, 403, 429 `rate_limited`, 502
-`upstream_error`), while upload/download paths report their own
-failures as 502. In use: 400, 401 (`unauthorized`,
+`upstream_error`), while upload paths report their own failures as
+502. Downloads mostly cannot: headers precede the chunks, so a
+chunk failure errors the stream (§9.1) and only a pre-stream
+incomplete chunk map is 502. The 416 body mints its own
+`request_id`, not the log line's (§9.2). In use: 400, 401 (`unauthorized`,
 `invalid_capability`), 403, 404, 409 (state conflicts, named codes
 above), 413, 416, 422, 429, 500, 502, and 503 in exactly one place:
 five generated alias names colliding in a row (§12.5).
@@ -788,7 +823,8 @@ and can still go stale where no test reads them.
 
 Scopes say what a token may do; its **owner** says whose files.
 Every token belongs to exactly one owner; sessions and files carry
-their creator token's owner. A NULL owner is a system or legacy row (§17.2). Owner names are unique case-insensitively; owners
+their creator token's owner. A NULL owner is a system or legacy row (§7; pre-`0012` archives,
+§17.2). Owner names are unique case-insensitively; owners
 are never deleted; no quota or transfer, and the only sharing is
 a short-lived capability link (§12.3–§12.5).
 
@@ -1110,25 +1146,31 @@ are isolated by this API, not by Telegram
 
 ## 14. Telegram client and retry policy
 
-One client per bot token per operation, 30-second request timeout.
+One client per bot token, 30-second request timeout; own-bot
+clients are cached per download response and cleanup clients per
+cron run, other operations build their own.
 Error kinds by code: 429/`retry_after` → `rate_limited`, 401
 authentication, 403 permission, 400/404 invalid resource, 5xx and
 network failures transient, rest permanent. Bot API calls retry
 transient and rate-limited failures up to 3 times (fixed, not
 config) with exponential backoff + jitter. `retry_after` is never
-retried inside: a wait of 60 seconds or less is slept in full, a
-longer one surfaces to the caller at once as `rate_limited` (a
-`Retry-After` header where the error maps to 429), and cleanup
-reschedules the item no sooner than Telegram asked. The file-byte fetch itself is not
-retried in the client; services retry transient failures up to
-`MAX_PART_RETRIES` (§5.2, §9.4). Hard failures are never retried by
-the client.
+retried inside: a wait of 60 seconds or less is slept in full, but
+only if a client retry remains; a longer one surfaces at once as
+`rate_limited`, and a 429 with no `retry_after` just takes the
+exponential backoff. Cleanup reschedules no sooner than Telegram
+asked. A `Retry-After` header appears only where the `TelegramError`
+propagates unmapped (429); a part PUT maps rate limiting to its own
+502 (§5.2) and loses it. The file-byte fetch is not retried in the
+client, and every non-OK byte fetch is `transient`, whatever the
+status; services retry transient failures up to `MAX_PART_RETRIES`
+(§5.2, §9.4). Hard failures are never retried by the client.
 
 `MAX_CONCURRENT_TELEGRAM_OPERATIONS` sizes a semaphore inside one
-client instance; clients are built per operation, so it is not
-per-bot or global concurrency control ([DESIGN.md](./DESIGN.md#5-bounded-concurrency-and-buffering--client-scheduled-no-global-backpressure) §5).
+client instance; even cached, a client lives one response or run,
+so it is not per-bot or global concurrency control ([DESIGN.md](./DESIGN.md#5-bounded-concurrency-and-buffering--client-scheduled-no-global-backpressure) §5).
 `deleteMessage` treats exactly one answer as already absent: a 400
-whose description is "message to delete not found". Every other
+whose description is exactly "message to delete not found" after
+trim, lowercase, and stripping a `Bad Request:` prefix. Every other
 400/404 — "message can't be deleted", "chat not found", rights —
 throws, cleanup reports `unavailable`, and the failure earns a §17
 row, because a message may still exist. Telegram publishes no
@@ -1200,7 +1242,7 @@ Missing or invalid → 500 on every route. Local dev reads them from
 | `DOWNLOAD_TTL_SECONDS` | 900 | 86400 | Signed-link lifetime |
 | `MAX_CONCURRENT_TELEGRAM_OPERATIONS` | 2 | 32 | Per-client-instance semaphore (§14) |
 | `MAX_PART_RETRIES` | 3 | 10 | Service-layer transient retries per part/chunk |
-| `CLEANUP_BATCH_SIZE` | 25 | 100 | Cleanup **jobs** claimed per cron run |
+| `CLEANUP_BATCH_SIZE` | 25 | 100 | Due cleanup jobs **listed** per cron run; the counted budget stops well before 25, so raising it does not speed the drain (§10.2) |
 | `ENABLE_API_DOCS` | on | — | `false`/`0` hides `/docs`, `/docs.md`, `/openapi.json`, `/llms.txt`, `/swagger` (§11.4) |
 | `TELEGRAM_PRESERVE_FILENAMES` | off | — | `true`/`1` sends new single-part user documents under their logical name and MIME type (§8.9) |
 
@@ -1210,7 +1252,8 @@ one of `true`/`false`/`1`/`0`; anything else is a config error
 or expose filenames. Cron `*/5 * * * *` runs cleanup, then expired-
 upload reclaim, redemption and alias retention, then the Telegram
 error prune (§17), in that order — a failure stops the later steps
-that run.
+that run, except the Telegram-error flush, which runs in `finally`
+either way; the prune itself never throws.
 
 ## 17. Observability and operations
 
@@ -1219,9 +1262,9 @@ cannot see ([DESIGN.md](./DESIGN.md#11-observability-the-platform-logs-requests-
 Cloudflare already records requests, status, CPU, exceptions, D1
 rows read/written, and cron runs. On top of that, each request and
 cron run emits one structured `console.log` JSON line to Workers
-Logs (7-day retention on the free tier, zero D1 cost), and a Bot API
-failure that exhausted its retries writes one `telegram_errors`
-row. Nothing else is stored, and there is no phone-home: Workers
+Logs (7-day retention on the free tier, zero D1 cost), and a
+Telegram call the client gave up on writes one `telegram_errors`
+row (§17.2). Nothing else is stored, and there is no phone-home: Workers
 Logs are the operator's own Cloudflare account.
 
 Why not a table: D1's free tier allows 100,000 rows written/day,
@@ -1234,20 +1277,25 @@ failures stay durable and queryable.
 
 ### 17.1 The log line
 
-One line per request that gets a context, emitted when the response
+One line per request that gets a context, one per cron run, plus
+at most one persistence warning either way (§17.2). A request's is
+emitted when the response
 stream completes, disconnects, or errors, so a download's bytes and
 Telegram calls are in its line: `request_id`, route template (e.g.
 `GET /api/files/:id`, `POST /mcp tools/call create_upload`, or
 `<method> unmatched`), status, outcome, duration, error code, auth
 type, scope, owner and token IDs, response bytes, Telegram call and failure
-counts. Cron logs one line per run with its work counts. Config
-failures before a context exists log nothing here; Cloudflare still
-records the exception.
+counts. Cron logs one line per run: nonzero work counts only, and
+`d1_queries` as counted before the error flush, so it may
+undercount by 1. Config failure before a context exists logs no
+line: HTTP returns a fixed 500 with no exception, cron throws a
+generic one.
 
 No tokens, filenames, query strings, bodies, headers, aliases,
 signed URLs, chat IDs, Telegram file IDs/paths, or raw upstream
-text — templates and internal IDs only. An MCP method is kept only
-if protocol-shaped, a tool name only if real. Invocation logs are
+text — templates and internal IDs only. An MCP method is shape-gated
+only (`[A-Za-z0-9_./-]`, ≤64 — a caller-invented string of that
+shape can appear), a tool name kept only if real. Invocation logs are
 disabled in the Worker config for the same reason: they carry
 request URLs, and URLs here can hold a share alias (§12.5) or a
 filename (§8.8). Other platform products the operator enables
@@ -1255,7 +1303,7 @@ filename (§8.8). Other platform products the operator enables
 records are the one surface the app does not author: every error
 this code lets escape is generic by construction — unhandled request
 errors become a fixed 500 envelope, a failed response stream and a
-failed cron or config load throw fixed messages, and stable codes
+failed cron (bad config included) throws a fixed message, and stable codes
 ride the log line — so no URL, alias, filename, SQL, or upstream
 text is in an exception message. What Cloudflare attaches around an
 exception (and anything a dependency logs on its own) is the
@@ -1269,13 +1317,18 @@ owner, and route.
 
 ### 17.2 Telegram errors
 
-`telegram_errors`: one row per Bot API failure with no retry left —
-non-retryable, or retries exhausted — with method, stable error
-kind, Telegram error code, attempts, `retry_after`, internal bot
-ID, final-attempt duration, and the `request_id` joining it to the
-log line. Successes, recovered retries, client cancellations, and
-deleting an already-gone message write nothing. At most 10 rows per request, so an outage failing
-every chunk of a transfer is one incident, not a flood; the log
+`telegram_errors`: one row per Telegram call the client gave up
+on — non-retryable, client retries exhausted, `retry_after` over
+60 seconds, or a failed byte fetch (§14). Service retries and
+failover come after, so a transfer that succeeds can still leave
+rows. Fields: method, stable error kind, Telegram error code,
+client attempts, `retry_after`, `channel_id` (the destination,
+nullable — provisioning has none yet), final-attempt duration, and
+the `request_id` joining it to the log line. Successes,
+client-recovered retries, cancellations, and deleting an
+already-gone message write nothing. At most 10 rows per request or
+cron run, so an outage failing every chunk is one incident, not a
+flood; the log
 line carries the full failure count. Integer primary key, no
 secondary index: the list orders by ID and the prune scans a table
 that grows only on failure. Cron deletes rows past 30 days, at most
@@ -1285,14 +1338,14 @@ daily D1 write cap.
 Writes and reads are best-effort: a missing table (migration not
 yet applied) or a capped D1 never fails a storage operation, a cron
 run, or the dashboard — `GET /api/telegram-errors` answers
-`{available: false, errors: []}` until the table exists. Lost rows
-are not silent: a failed flush emits one bounded structured warning
+`{available: false, errors: []}` — for a missing table or any
+other read failure, indistinguishably. Lost rows are not silent:
+a failed flush emits one bounded structured warning
 (`telegram_errors_persistence_failed`, reason `missing_table` or
 `write_failed`, rows dropped) with no exception text or SQL, so a
 pending migration and a D1 outage are distinguishable in Workers
 Logs. Applying migrations is still a deploy step, not something the
-Worker does for itself. The
-endpoint is root-only (`limit` 1–200, default 50, newest first);
+Worker does for itself. The endpoint is root-only (`limit` 1–200, default 50, newest first);
 `GET /api/stats` stays `stats:read` bare aggregates. The dashboard
 shows the latest 20 under Settings → Bots.
 
@@ -1331,7 +1384,12 @@ invitation expiry), memorable aliases (pinned entropy, rejection
 sampling, fail-closed matrix, tombstones, limits, log leakage,
 signing-secret rotation and pre-`0009` rows, naming-scheme
 independence), observability (no per-request rows, failure-only
-Telegram errors, missing-table degradation, log redaction; §17), API docs (OpenAPI validator, route
+Telegram errors, missing-table degradation, log redaction; §17),
+budgets (`d1-write-budget`: exact counted rows per operation, so a
+new index or transition fails as a decision; `invocation-budget`:
+a cron backlog plus tail under the published free 50 D1 queries /
+50 external subrequests, download bot caching, `retry_after` never
+retried inside; §9.3, §10.2), API docs (OpenAPI validator, route
 parity, behavioural scope probes, representative schemas, MCP
 transport headers, fresh-agent flow, the published curl quickstart
 executed verbatim; §11.4), MCP
@@ -1346,11 +1404,16 @@ against mocked Wrangler/Telegram/Cloudflare — credentials, marker
 discovery, config merge/preservation, resume, smoke transfer; not a
 fresh Cloudflare account.
 
-Not covered: real Telegram or Cloudflare behavior. Live verification
-is the operator's own deployment, by hand — striped upload, verified
-download, Range, cleanup. No automated live
-suite, no load test; mock permissions, rate limits, and `file_id`
-rules are assumed, not proven.
+The row model was validated statement by statement against local
+workerd D1 `meta.rows_written`, not a live account; budget tests
+are counted regression against published limits, not load tests.
+Numbers are canonical in
+[DESIGN.md](./DESIGN.md#12-capacity-arithmetic-assumptions-labelled-no-benchmarks) §12 (52 rows for a unique one-chunk file at four bots =
+36 + 4 per bot). Not covered: real Telegram or Cloudflare behavior.
+Live verification is the operator's own deployment, by hand —
+striped upload, verified download, Range, cleanup. No automated
+live suite, no load test; mock permissions, rate limits, and
+`file_id` rules are assumed, not proven.
 
 ### 18.4 Production release gates
 

@@ -23,8 +23,10 @@ Instructions for anyone — human or agent — changing this repo.
   and operational instructions. TECHNICAL.md section numbers are
   cited from code comments; do not renumber them casually.
 - Distinguish guarantees, best-effort behavior, hypothetical
-  estimates, and measured results. This project has no benchmarks;
-  capacity numbers are labelled arithmetic.
+  estimates, and measured results. This project has no load benchmarks;
+  capacity numbers are labelled arithmetic, except D1 rows written
+  and per-invocation queries, which regression tests count exactly
+  (row model validated against local workerd D1, not live).
 - Never imply replication, exactly-once physical writes, global rate
   limiting or backpressure, formal saga orchestration, stored
   reference counters, or file encryption unless verified in code.

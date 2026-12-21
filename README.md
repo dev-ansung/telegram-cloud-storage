@@ -10,7 +10,7 @@ Self-hosted on Cloudflare Workers, powered by the Telegram Bot API. No VPS, no M
 
 <table>
 <tr>
-<td align="center" width="33%" valign="top"><img src="docs/features/large-files.webp" width="300" alt="A document labeled 10 GiB"><br><strong>Large files</strong><br><sub>Up to 10 GiB by default</sub></td>
+<td align="center" width="33%" valign="top"><img src="docs/features/large-files.webp" width="300" alt="A document labeled 10 GiB"><br><strong>Large files</strong><br><sub>Up to 10 GiB; free-plan downloads ~400 MiB per request</sub></td>
 <td align="center" width="33%" valign="top"><img src="docs/features/parallel-transfers.webp" width="300" alt="Three bots each transferring a chunk"><br><strong>Parallel multi-bot transfers</strong><br><sub>Add bots, add parallelism</sub></td>
 <td align="center" width="33%" valign="top"><img src="docs/features/automatic-failover.webp" width="300" alt="A failed bot handing work to two healthy bots"><br><strong>Automatic failover</strong><br><sub>Recover through healthy bots</sub></td>
 </tr>
@@ -53,7 +53,7 @@ npm ci
 npm run setup
 ```
 
-**Beta:** the wizard is mock-tested and has not yet been verified on a fresh Cloudflare account; Cloudflare free-tier compatibility is unverified too. Prefer each step yourself? Use the [manual setup](docs/SETUP.md#manual-setup).
+**Beta:** the wizard is mock-tested, and neither it nor a fresh free-tier account is verified end to end — the free ceilings are counted and test-guarded, not load-tested ([DESIGN §12](DESIGN.md#12-capacity-arithmetic-assumptions-labelled-no-benchmarks)). Prefer each step yourself? Use the [manual setup](docs/SETUP.md#manual-setup).
 
 The wizard guides you through creating one bot and a private channel (a public `@username` channel is refused), finds the channel from a marker post, creates D1, deploys to `workers.dev`, and verifies a test upload and download. Back up your credentials when prompted. Interrupted? Rerun `npm run setup` — it resumes and keeps your edits to the generated `.setup/wrangler.json` (custom domain, vars), and `npm run deploy` finds that config on its own. One bot is enough to start; add more in the dashboard (**Settings**) for parallel transfers and failover. [Setup guide](docs/SETUP.md) for custom domains, troubleshooting, and recovery.
 
@@ -108,13 +108,13 @@ Worker vars, all optional: `CHUNK_SIZE` 16 MiB (capped at 20 MiB — the Bot API
 
 ## Project status & limitations
 
-**v0.1.0-beta**, running in a real deployment, scoped for personal self-hosted operation ([CHANGELOG.md](CHANGELOG.md)). No load test, backup/restore documented not rehearsed, wizard and free tier unverified on a fresh account, MCP verified with the official client in tests only. Gates: [§18.4](TECHNICAL.md#184-production-release-gates).
+**v0.1.0-beta**, running in a real deployment, scoped for personal self-hosted operation ([CHANGELOG.md](CHANGELOG.md)). No load test, backup/restore documented not rehearsed, wizard and a fresh free-tier account unverified end to end, MCP verified with the official client in tests only. Gates: [§18.4](TECHNICAL.md#184-production-release-gates).
 
 - **Single-copy storage.** Each chunk is one Telegram message, no replication. Every bot dead, channel deleted, or D1 lost = data gone. Keep independent backups of irreplaceable data.
 - **Ownership is API-level.** The normal file list is own-owner only, even for the admin (all owners = dashboard); no quotas, transfer, or sign-up; sharing is short-lived capability links only (§12.4–§12.5). Server-side dedup is global, so `deduplicated: true` reveals identical chunk content exists somewhere on the instance, and every bot can read the shared channel. `stats:read` and bot management stay instance-wide (TECHNICAL.md §12).
-- **Telegram limits apply** — file size, rate limits, permissions, availability. A rate-limited origin bot is retried, then surfaced; it never triggers failover. A send whose outcome is ambiguous can leave a permanently unreferenced message (TECHNICAL.md §10.3).
+- **Telegram limits apply** — file size, rate limits, permissions, availability. A rate-limited origin bot never triggers failover: a wait of 60 seconds or less is waited out in-request, a longer one surfaces at once. A send whose outcome is ambiguous can leave a permanently unreferenced message (TECHNICAL.md §10.3).
 - **Chunks are not encrypted.** A private channel and opaque random names are the protection — the names unless you opt single-part files into real ones (§8.9); encrypt before uploading if you need more. Bot tokens are encrypted.
-- **Plan limits are file-size limits.** A download is 2 Telegram fetches per chunk in one Worker request, so the free plan's 50 subrequests stop a full GET at 25 chunks (~400 MiB at defaults) — Range requests or a paid plan for more ([DESIGN §12](DESIGN.md#12-capacity-arithmetic-assumptions-labelled-no-benchmarks)).
+- **Plan limits are file-size limits.** A download is 2 Telegram fetches per chunk in one Worker request, so on the free plan's 50 subrequests a full GET past 25 chunks (~400 MiB at defaults, less with retries or failover) fails mid-stream — the server does not split it; use Range requests from a client that sends them, or a paid plan ([DESIGN §12](DESIGN.md#12-capacity-arithmetic-assumptions-labelled-no-benchmarks)).
 - **Key management.** One master key (version `1`), one signing secret, no rotation tool; changing either is manual and breaking (TECHNICAL.md §13).
 
 Detail: [DESIGN.md §14](DESIGN.md#14-limitations-and-validation-gaps) · [SECURITY.md](SECURITY.md).

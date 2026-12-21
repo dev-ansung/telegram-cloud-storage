@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 628" role="img" aria-labelledby="title desc">
   <title id="title">Cleanup states</title>
-  <desc id="desc">Deleting a file makes it invisible at once and queues a cleanup job. Cron claims the job under a lease; each item claims retirement of its physical chunk. A still-referenced chunk is kept, otherwise the Telegram message is deleted, with deleted, retry_wait or unavailable outcomes. Jobs derive completed, partial, retry_wait or failed.</desc>
+  <desc id="desc">Deleting a file makes it invisible at once and queues a cleanup job. Cron claims the job under a lease; each item claims retirement of its physical chunk. A still-referenced chunk is kept, otherwise the Telegram message is deleted, with deleted, retry_wait or unavailable outcomes. Unavailable is a hard Telegram refusal or no usable bot, so the message may remain in the channel. Jobs derive completed, partial, retry_wait or failed.</desc>
   <defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6Z" fill="#64748B"/></marker></defs>
   <rect width="420" height="628" rx="16" fill="#F8FAFC"/>
   <rect x="1" y="1" width="418" height="626" rx="16" fill="none" stroke="#CBD5E1"/>
@@ -50,8 +50,9 @@
   <!-- unavailable -->
   <rect x="282" y="434" width="122" height="64" rx="10" fill="white" stroke="#B91C1C" stroke-width="1.6"/>
   <rect x="283" y="435" width="5" height="62" rx="2" fill="#B91C1C"/>
-  <text x="343.0" y="462.0" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#B91C1C" text-anchor="middle">unavailable</text>
-  <text x="343.0" y="483.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="12" font-weight="400" fill="#3F4F65" text-anchor="middle">no usable bot</text>
+  <text x="343.0" y="458.0" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#B91C1C" text-anchor="middle">unavailable</text>
+  <text x="343.0" y="476.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="400" fill="#3F4F65" text-anchor="middle">refused / no bot</text>
+  <text x="343.0" y="491.0" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="400" fill="#3F4F65" text-anchor="middle">— may remain</text>
   <path d="M311 390 L311 412" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
   <path d="M77 412 L343 412" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round"/>
   <path d="M77.0 412 L77.0 432" fill="none" stroke="#64748B" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>

@@ -53,8 +53,9 @@ export const UPLOAD_OPERATIONS: Record<string, JsonObject> = {
       "or expired session is 409 session_state / session_expired — use a new key for a new " +
       "upload. Without a key, repeats can create distinct files. Other " +
       "failures: 400 empty body or invalid name/type, 422 no_destination, " +
-      "429 over 32 live sessions, 502 when Telegram fails (with a key, the " +
-      "retry resumes the same session).\n\n" +
+      "429 over 32 live sessions, 502 when Telegram fails, rate limiting " +
+      "included and with no Retry-After (with a key, the retry resumes the " +
+      "same session; see the part PUT for the retry_after waits).\n\n" +
       "The filename rides in the URL. The app log records only the " +
       "route template, but external access logs (a proxy, Cloudflare) may " +
       "capture the name; use multipart when the name itself is sensitive.",
@@ -204,7 +205,13 @@ export const UPLOAD_OPERATIONS: Record<string, JsonObject> = {
       "landed part are 409. Also 409 session_expired / session_state / " +
       "part_in_progress (a concurrent PUT of the same part), 413 over the " +
       "capability's max part size, 502 when Telegram fails the part — rate " +
-      "limiting included; retry the part later, the session stays resumable. " +
+      "limiting included, and rate limits never trigger failover. While a " +
+      "client retry remains, a retry_after of 60 seconds or less is slept in " +
+      "full inside the request, so a PUT can block for minutes across " +
+      "retries; over 60 seconds it surfaces at once, and once retries are " +
+      "exhausted it is 502 either way. That 502 carries no Retry-After — root can " +
+      "read retry_after_seconds at GET /api/telegram-errors. Retry the part " +
+      "later; the session stays resumable. " +
       "A hard bot failure re-places unlanded chunks inside the request and " +
       "returns the new part_assignments.",
     auth: capability("signed-upload-capability"),

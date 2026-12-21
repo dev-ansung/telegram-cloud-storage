@@ -193,7 +193,9 @@ export const ADMIN_SCHEMAS: Record<string, JsonObject> = {
     {
       id: int(),
       created_at: dt(),
-      method: str("Bot API method, e.g. sendDocument."),
+      method: str(
+        "Bot API method, e.g. sendDocument, or downloadFileBytes for the file-byte fetch.",
+      ),
       error_kind: str(
         "Stable classification: transient, rate_limited, authentication, permission, invalid_resource, or permanent.",
       ),
@@ -205,6 +207,7 @@ export const ADMIN_SCHEMAS: Record<string, JsonObject> = {
       request_id: str("Joins the Workers Logs line for the same request."),
     },
     [],
-    "A failure that exhausted its retries. No token, filename, chat ID, or raw upstream text.",
+    "A failure with no client retry left; it can precede a successful failover. " +
+      "No token, filename, chat ID, or raw upstream text.",
   ),
 };

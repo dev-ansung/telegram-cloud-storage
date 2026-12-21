@@ -105,7 +105,18 @@ const RESPONSES: Record<string, JsonObject> = {
     },
   },
   Unprocessable: errorResponse("Well-formed, but the instance cannot do it (see the code)."),
-  RateLimited: errorResponse("A budget or Telegram rate limit. Retry later."),
+  RateLimited: {
+    ...errorResponse("A budget or Telegram rate limit. Retry later."),
+    headers: {
+      "Retry-After": {
+        description:
+          "Seconds to wait, only when a Telegram rate limit maps to this 429 " +
+          "and Telegram named a retry_after. Budget 429s carry none; a part " +
+          "PUT's rate limit is a 502 and carries none either.",
+        schema: { type: "integer" },
+      },
+    },
+  },
   UpstreamError: errorResponse(
     "Telegram failed the operation. Upload sessions stay resumable; retry the part.",
   ),

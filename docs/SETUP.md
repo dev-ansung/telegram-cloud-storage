@@ -139,6 +139,29 @@ both when adding the bot to the channel.
 
 Then open `https://storage.example.com/` and drop a file.
 
+## Free tier, plainly
+
+The ceilings a free-plan install lives under; a fresh
+free-tier account is still unverified end to end, and free CPU may
+bind first (DESIGN.md §12).
+
+- **Big downloads fail mid-stream.** A chunk is two Telegram
+  fetches inside one Worker request, so at 50 external subrequests
+  a full GET past 25 chunks (~400 MiB at default 16 MiB chunks)
+  cannot finish — it errors partway rather than refusing, and
+  retries or failover lower the line. Use a Range client
+  (≤25 chunks a request) or a paid plan; the bundled pages send a
+  plain GET, so they hit this.
+- **~1,900 small files a day, as arithmetic.** D1 allows 100,000
+  rows written a day and a small unique upload costs 52 at four
+  enabled bots: 100,000 / 52 ≈ 1,900. That is a ceiling, not a
+  promise — deletes, retries, and everything else that writes
+  spend the same budget.
+- **Big deletions take hours.** Cron is budgeted to ~10 cleanup
+  items a five-minute run, and a budget-stopped job backs off (up
+  to five minutes), so removing a 640-chunk file's messages runs
+  for hours. The file itself is hidden right away.
+
 ## Custom domains
 
 A custom domain needs a hostname **in a Cloudflare zone on your
@@ -208,13 +231,56 @@ of `/api`, `/mcp`, or `/transfer` breaks API clients, agents, and
 signed links, which authenticate with tokens and cannot do a browser
 login. And it only means anything once `workers.dev` is off (above).
 
+## Upgrading
+
+Read the CHANGELOG's Unreleased entry first, then check two things
+a pull does not do for you.
+
+**Observability.** Your config needs exactly this — Workers Logs on
+for the structured per-request line, invocation logs off because
+they carry request URLs, and URLs here carry `?token=` signed
+capabilities, share aliases in the path, and `?filename=`:
+
+```json
+"observability": {
+  "enabled": true,
+  "logs": { "enabled": true, "invocation_logs": false }
+}
+```
+
+The shipped template and a fresh wizard config have it. A manual
+config you already edited does not get it automatically, and a
+wizard rerun keeps a pre-existing `observability` block as-is — so
+verify the block in the config you deploy with, don't assume it.
+
+**Migrations, in order.** Export D1 first if you want the old
+telemetry ([Backups](#backups)): `0012` drops those tables. If
+`0007`–`0010` are pending, take a brief maintenance window — apply
+all migrations, then deploy immediately; new code expects that
+schema, and old code should not sit on it. If only `0012` is
+pending, the code can deploy first: Telegram-error rows degrade to
+console lines until it is applied.
+
+```bash
+npx wrangler d1 migrations apply telegram-cloud-storage --remote
+# wizard install: add --config .setup/wrangler.json
+npm run deploy
+```
+
+Verify with an admin token: `GET /api/telegram-errors` reports
+`"available": true`. What lands there is one row per Telegram call
+the client gave up on — failover-recovered failures included — at
+most 10 per request or cron run, pruned past 30 days.
+
 ## If something leaks
 
 - **A signed download link.** It works for anyone until it expires
   (15 minutes by default) and there is no per-link revocation. If
   waiting is not an option: delete the file, or rotate
   `SIGNING_SECRET` — that invalidates **every** outstanding link at
-  once, signed and short alike, and touches nothing else.
+  once, signed and short alike, and touches nothing else. Logs
+  won't attribute it: a signed link carries no token ID, so rotation
+  is the real control, not investigation.
 - **A short link.** Revoke the name in the dialog that minted it (or
   `POST /api/aliases/revoke`): new resolution stops at once, and the
   name is never recycled. A signed URL already issued through it and
@@ -225,8 +291,12 @@ login. And it only means anything once `workers.dev` is off (above).
 - **An API token.** Revoke it in **Settings → Tokens** (or
   `DELETE /api/tokens/{id}`). Revocation is immediate; the value can
   never be reused. Then filter Cloudflare Workers Logs on that
-  token ID to see what it did, within log retention (7 days free). Signed links it already minted live
-  until their own expiry — rotate `SIGNING_SECRET` if that matters.
+  token ID, within log retention (7 days free): the lines show route
+  templates, status, timing, and bytes — not which files, since no
+  file ID or name is logged. Signed links it already minted carry no
+  token ID and live until their own expiry, so rotate
+  `SIGNING_SECRET` if that window matters; that, not the logs, is
+  the control.
 - **The admin (root) token.** Mint a replacement first (the server
   refuses to revoke the last admin or the token you are using), switch
   to it, revoke the leaked one, rotate `SIGNING_SECRET`, and check
@@ -282,7 +352,9 @@ throwaway database before you need it.
 - **A bot cannot post, or cleanup never removes messages.** Check
   step 1: every bot administers the *same* private channel, with
   post **and** delete permission (delete is cleanup; a sibling in
-  the channel is download failover).
+  the channel is download failover). Fixing permissions helps future
+  jobs only: a job already `partial` or `failed` is not retried, and
+  its messages stay in the channel until you remove them by hand.
 - **Lost admin token.** If you still control the Cloudflare account,
   mint a new one directly in D1 as in
   [step 3](#3-first-api-token), with two changes: give it a new
@@ -307,13 +379,16 @@ throwaway database before you need it.
   the reset and confirm `GET /api/telegram-errors` reports
   `available: true`. Sanity-check the budget against production the
   same way the suite prices it ([TECHNICAL.md](../TECHNICAL.md)
-  §17, `test/d1-write-budget.test.ts`): note the database's rows
+  §17, `test/d1-write-budget.test.ts`): warm the admin token with
+  one request first (a cold token's `last_used_at` touch is +1 row,
+  and it recurs after five idle minutes), note the database's rows
   written in Cloudflare's D1 analytics, upload one small unique
   file on an otherwise idle instance, and compare the delta with
-  the test's number for your bot count (52 at four bots, plus any
-  cron work that landed in the window). A large gap means the model
-  or the deployment drifted; the exact test is the regression guard,
-  this is the occasional reality check.
+  the test's number — 52 at four enabled bots, +2 if you sent an
+  idempotency key, plus any cron work that landed in the window.
+  Rows read have their own cap; don't mix the two counters. A large
+  gap means the model or the deployment drifted; the exact test is
+  the regression guard, this is the occasional reality check.
 - **Data loss.** Single copy, D1 holds the only chunk maps: every
   bot dead, channel deleted, or D1 lost = data gone. Keep
   independent backups and export D1 regularly ([Backups](#backups)).

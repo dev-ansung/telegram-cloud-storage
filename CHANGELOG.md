@@ -9,24 +9,26 @@
   queries in one invocation. Downloads cache bot rows per response
   (D1 O(bots), was 2 queries per chunk), concurrent-dedup polling is
   8 polls instead of 30, the Telegram-error prune is 100 rows a run,
-  and `retry_after` is never retried inside — a wait over 60 seconds
-  surfaces at once, and cleanup reschedules no sooner than Telegram
-  asked. DESIGN §12 now states the ceilings plainly: a free-plan full
-  GET stops at 25 chunks (~400 MiB at defaults), Range or paid for
-  more; cleanup drains ~10 items a run.
+  and `retry_after` is never retried before the wait Telegram named
+  — a wait of 60 seconds or less is waited out in-request, a longer
+  one surfaces at once, and cleanup reschedules no sooner than
+  Telegram asked. DESIGN §12 now states the ceilings plainly: a
+  free-plan full GET fails mid-stream past 25 chunks (~400 MiB at
+  defaults), Range or paid for more; cleanup drains ~10 items a run.
 
 - **General telemetry deleted; Telegram errors kept** — Cloudflare
   already records requests, status, CPU, exceptions, D1 rows, and
   cron runs, so per-request history is now one structured
   `console.log` line in Workers Logs (route template, status,
   duration, scope, owner/token IDs, Telegram counts; no tokens,
-  filenames, query strings, or aliases; invocation logs off) at zero
-  D1 cost. Migration `0012_telegram_errors.sql` drops
-  `telemetry_events` and `telemetry_archives` and adds the one
-  durable table: Bot API failures that exhausted their retries,
-  capped per request, 30 days, root-only at `GET /api/telegram-errors`
-  and under Settings → Bots. The telemetry tab, API, and encrypted
-  archive exporter are gone; old archive files stay as ordinary
+  filenames, query strings, or aliases; invocation logs off in the
+  shipped configs) at zero D1 cost. Migration
+  `0012_telegram_errors.sql` drops `telemetry_events` and
+  `telemetry_archives` and adds the one durable table: a row per
+  Telegram call the client gave up on, failover-recovered failures
+  included, at most 10 per request or cron run, pruned past 30 days,
+  root-only at `GET /api/telegram-errors` and in Settings. The telemetry
+  tab, API, and encrypted archive exporter are gone; old archive files stay as ordinary
   system files root can delete. Code runs before the migration is
   applied — error logging degrades to console lines. `0011` is
   superseded by `0012` but stays in the migration chain. Given up:
@@ -89,6 +91,10 @@
   different file with the same name and size cannot produce a mixed
   file. TECHNICAL.md §8.5.
 
+- **Token last four** — the admin token list shows each token's last
+  four characters, so tokens can be told apart without the plaintext.
+  Migration `0010_token_suffix`; rows that predate it backfill the
+  next time the token is presented, so nothing needs reissuing.
 - **Sharing links, both directions** — **Share** on a file puts its
   signed link in one dialog: locally generated QR code, copy, native
   share. **Request a file** mints a one-file guest upload link
@@ -100,6 +106,10 @@
   apply it before deploying. [TECHNICAL.md](./TECHNICAL.md) §12.4.
 
 ## v0.1.0-beta — 2026-12-19
+
+*This entry describes that release as shipped; its telemetry,
+sharing, and limitation lines are superseded where Unreleased above
+says so.*
 
 First public release. Self-hosted file storage on one Cloudflare
 Worker and one D1 database, with a pool of Telegram bots storing

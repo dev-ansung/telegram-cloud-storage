@@ -126,9 +126,14 @@ Gotchas, in the order they bite:
   completion. Different bytes are 409. A concurrent PUT of the same
   part can be 409 part_in_progress; retry.
 - Telegram failure on a part is 502, rate limiting included — rate
-  limits never trigger failover. Retry the part later; the session
-  stays resumable. A hard bot failure re-places unlanded chunks inside
-  the request and returns new part_assignments: re-schedule from them.
+  limits never trigger failover. While a client retry remains, a
+  retry_after of 60 seconds or less is slept in full inside the
+  request, so a PUT can block for minutes across retries; over 60
+  seconds, or once retries are exhausted, it surfaces as 502. That 502
+  carries no Retry-After (root can read retry_after_seconds at
+  GET /api/telegram-errors). Retry the part later; the session stays
+  resumable. A hard bot failure re-places unlanded chunks inside the
+  request and returns new part_assignments: re-schedule from them.
 - Resume is GET /api/uploads/{id}: missing_chunks is the send list,
   accepted_parts carries server-computed SHA-256 digests. Verify those
   against your local chunks before resuming, or a different file with
@@ -136,6 +141,10 @@ Gotchas, in the order they bite:
   contradicting re-send, but only for parts you actually re-send.
 - Budgets: 32 live sessions per owner (429), 4096 chunks per file and
   MAX_FILE_SIZE 10 GiB by default (413), 422 when no bot is enabled.
+  Free-plan D1 also caps 100,000 rows written/day: a small upload
+  counts 52 rows at 4 bots, 72 at 9; downloads and idle cron write 0
+  (a cold token +1). So ~1,900 small uploads/day at 4 bots is an
+  arithmetic ceiling, before deletes and retries — not a promise.
 - Filenames are sanitized metadata; the stored name may differ.
 
 Deduplication: POST /api/uploads/{id}/preflight with your chunk
@@ -161,8 +170,25 @@ Single Range only (bytes=A-B, A-, -N); malformed, multiple, or
 unsatisfiable is 416. If-Range needs an exact strong ETag match or
 Range is ignored and the full 200 served. HEAD works on both paths.
 Chunks are SHA-256 verified before emission; &download=1 on a signed
-link forces an attachment. Deleting hides a file immediately (202);
-Telegram removal is an asynchronous cleanup job you can poll.
+link forces an attachment.
+
+Free-plan ceiling: 2 Telegram fetches per chunk against 50
+subrequests per request, so a full GET tops out around 25 chunks
+(~400 MiB at 16 MiB defaults); retries or failover lower that. Larger
+files need Range requests of at most 25 chunks each, or a paid plan —
+the server does not split a GET. A Telegram failure after streaming
+starts cannot change the status: the 200/206 truncates mid-stream
+(502 is only an incomplete chunk map, found before streaming). Verify
+the received length against Content-Length and resume with a Range
+from where it stopped.
+
+Deleting hides a file immediately (202); Telegram removal is an
+asynchronous cleanup job you can poll. Cron runs every 5 minutes and
+drains roughly 10 items a run across all jobs under its
+per-invocation budget, unfinished jobs backing off before their next
+claim — a many-chunk file can take hours to clear physically. Item
+deleted with still_referenced means the chunk was kept for another
+reference; unavailable means the message may still be in the channel.
 
 ## Sharing and guest uploads
 

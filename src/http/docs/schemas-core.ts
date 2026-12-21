@@ -219,7 +219,14 @@ export const CORE_SCHEMAS: Record<string, JsonObject> = {
         telegram_message_id: int(),
         status: enumStr(["pending", "deleted", "unavailable", "retry_wait", "failed"]),
         attempts: int(),
-        last_error_code: nullable(str()),
+        last_error_code: nullable(
+          str(
+            "Null, or still_referenced (deleted, but the chunk was kept for " +
+              "another reference), channel_missing, credential_unavailable, " +
+              "authentication, permission, invalid_resource, permanent, " +
+              "transient, or rate_limited.",
+          ),
+        ),
       }),
     ),
     created_at: dt(),
