@@ -58,9 +58,9 @@ export async function extendRedemption(
   );
 }
 
-/** Rows one cron run may drop. Cheap SQL, not Telegram calls, so a
- *  bigger bite than cleanup's 50 items — still bounded, and a backlog
- *  drains oldest-first over successive 5-minute runs. */
+/** Rows one cron run may drop: one query, bounded so a backlog
+ *  drains oldest-first over successive 5-minute runs instead of
+ *  spending the daily D1 write cap at once. */
 export const REDEMPTION_PRUNE_LIMIT = 500;
 
 /**

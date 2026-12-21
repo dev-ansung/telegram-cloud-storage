@@ -592,9 +592,16 @@ invisible to list/download; deleting again is 409.
 
 *Exact status meanings are below.*
 
-Cron claims up to `CLEANUP_BATCH_SIZE` **jobs** per run, spending
-at most 50 items or 25 seconds across all of them; the rest stays
-pending. Leases are 60 seconds, one conditional UPDATE per claim.
+Cron claims up to `CLEANUP_BATCH_SIZE` **jobs** per run, under one
+counted per-invocation budget: at most 50 D1 queries (one `batch()`
+is one) and 50 external subrequests — the free plan's smaller
+published numbers (DESIGN §12) — or 25 seconds, whichever stops it
+first; the rest stays pending. Work is reserved at worst case
+before it starts (an item 5 D1 queries, 3 with its bot cached, and
+4 Telegram attempts; finalization 5; the cron tail — expired list,
+retention, prune, error flush — 5), so no step discovers the limit
+by hitting it, and expired-session reclaim spends only what cleanup
+left. Roughly 10 items a run is the price. Leases are 60 seconds, one conditional UPDATE per claim.
 A `running` job whose lease expired is due again — a crashed run is
 reclaimed, finished items are not redone, item backoff is
 respected. Items retry with bounded backoff up to 10 attempts;
@@ -1108,9 +1115,11 @@ Error kinds by code: 429/`retry_after` → `rate_limited`, 401
 authentication, 403 permission, 400/404 invalid resource, 5xx and
 network failures transient, rest permanent. Bot API calls retry
 transient and rate-limited failures up to 3 times (fixed, not
-config) with exponential backoff + jitter; `retry_after` is
-honored but **capped at 60 seconds**, so a longer Telegram wait is
-retried early and can fail again. The file-byte fetch itself is not
+config) with exponential backoff + jitter. `retry_after` is never
+retried inside: a wait of 60 seconds or less is slept in full, a
+longer one surfaces to the caller at once as `rate_limited` (a
+`Retry-After` header where the error maps to 429), and cleanup
+reschedules the item no sooner than Telegram asked. The file-byte fetch itself is not
 retried in the client; services retry transient failures up to
 `MAX_PART_RETRIES` (§5.2, §9.4). Hard failures are never retried by
 the client.
@@ -1270,7 +1279,8 @@ every chunk of a transfer is one incident, not a flood; the log
 line carries the full failure count. Integer primary key, no
 secondary index: the list orders by ID and the prune scans a table
 that grows only on failure. Cron deletes rows past 30 days, at most
-500 a run.
+100 a run — one query, but every deleted row counts against the
+daily D1 write cap.
 
 Writes and reads are best-effort: a missing table (migration not
 yet applied) or a capped D1 never fails a storage operation, a cron

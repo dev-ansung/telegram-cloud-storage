@@ -15,7 +15,7 @@
 // reference) lands first, reuse finds no eligible row and the caller
 // sends fresh bytes. No check-then-insert window exists.
 
-import { batch, first, run } from "./index";
+import { batch, run } from "./index";
 import type { UploadPartRow } from "./repositories";
 
 const LIVE_SESSIONS = "('created', 'uploading', 'finalizing', 'cancelling')";
@@ -168,24 +168,27 @@ export async function claimPhysicalRetirement(
   channelId: string,
   messageId: number,
 ): Promise<Retirement> {
-  const claimed = await run(
-    db,
-    `UPDATE physical_chunks SET status = 'retiring'
-      WHERE storage_channel_id = ? AND telegram_message_id = ?
-        AND status = 'live'
-        AND NOT ${activeFileRef("physical_chunks")}
-        AND NOT ${liveStagingRef("physical_chunks")}`,
-    channelId,
-    messageId,
-  );
-  const row = await first<{ id: string; status: string }>(
-    db,
-    "SELECT id, status FROM physical_chunks WHERE storage_channel_id = ? AND telegram_message_id = ?",
-    channelId,
-    messageId,
-  );
+  // One batch(), so one D1 query against the per-invocation limit,
+  // and the SELECT cannot observe a state between claim and read.
+  const [claimed, found] = await db.batch([
+    db
+      .prepare(
+        `UPDATE physical_chunks SET status = 'retiring'
+          WHERE storage_channel_id = ? AND telegram_message_id = ?
+            AND status = 'live'
+            AND NOT ${activeFileRef("physical_chunks")}
+            AND NOT ${liveStagingRef("physical_chunks")}`,
+      )
+      .bind(channelId, messageId),
+    db
+      .prepare(
+        "SELECT id, status FROM physical_chunks WHERE storage_channel_id = ? AND telegram_message_id = ?",
+      )
+      .bind(channelId, messageId),
+  ]);
+  const row = (found?.results?.[0] ?? null) as { id: string; status: string } | null;
   if (!row) return { kind: "legacy", physicalId: null };
-  if ((claimed.meta?.changes ?? 0) === 1 || row.status === "retiring") {
+  if ((claimed?.meta?.changes ?? 0) === 1 || row.status === "retiring") {
     return { kind: "claimed", physicalId: row.id };
   }
   return row.status === "retired"

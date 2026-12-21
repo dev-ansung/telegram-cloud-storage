@@ -9,7 +9,7 @@ import {
   listCleanupJobItems,
   updateCleanupJobItem,
 } from "../db/repositories";
-import { processCleanupItem } from "./cleanup-item";
+import { type CleanupClientCache, type ItemOutcome, processCleanupItem } from "./cleanup-item";
 
 const MAX_ITEM_ATTEMPTS = 10;
 
@@ -34,7 +34,7 @@ interface ItemOutcomeResult {
 async function persistItemOutcome(
   ctx: AppContext,
   item: CleanupJobItemRow,
-  outcome: { status: CleanupJobItemRow["status"]; errorCode: string | null },
+  outcome: ItemOutcome,
   attempts: number,
   nowStr: string,
 ): Promise<ItemOutcomeResult> {
@@ -71,21 +71,50 @@ async function persistItemOutcome(
   await updateCleanupJobItem(ctx.db, item.id, {
     status: "retry_wait",
     attempts,
-    available_at: new Date(ctx.now().getTime() + retryDelayMs(attempts)).toISOString(),
+    // Never sooner than Telegram's retry_after, however small the
+    // local backoff is: the cron is a retry too.
+    available_at: new Date(
+      ctx.now().getTime() +
+        Math.max(retryDelayMs(attempts), (outcome.retryAfterSeconds ?? 0) * 1000),
+    ).toISOString(),
     last_error_code: outcome.errorCode,
     updated_at: nowStr,
   });
   return { deleted: false, retained: false, failed: false, lastError: outcome.errorCode };
 }
 
+/** Worst-case D1 queries one item can spend: retirement claim
+ *  (one batch), channel and credential reads on a cache miss,
+ *  mark-retired, and persisting the outcome. A cached bot's item
+ *  is 3; the reservation stays 5 so a miss cannot overshoot. */
+export const ITEM_D1_QUERIES = 5;
+/** Worst-case finalization: re-list items, update the job, and the
+ *  three staging deletes of a completed upload job. */
+export const FINALIZE_D1_QUERIES = 5;
+/** One deleteMessage with the client's retries: 1 attempt + 3. */
+export const ITEM_TELEGRAM_ATTEMPTS = 4;
+
 /** Shared across one cron run so jobs cannot each spend the full budget. */
 export interface RunBudget {
-  itemsLeft: number;
   deadline: number;
+  /** D1 queries the steps after cleanup must still get (cron tail). */
+  tailReserveD1: number;
+  clients: CleanupClientCache;
 }
 
-export function budgetSpent(budget: RunBudget): boolean {
-  return budget.itemsLeft <= 0 || Date.now() >= budget.deadline;
+export function budgetSpent(ctx: AppContext, budget: RunBudget): boolean {
+  return Date.now() >= budget.deadline || !canStartItem(ctx, budget);
+}
+
+/** One more item fits, with finalization and the cron tail reserved. */
+export function canStartItem(ctx: AppContext, budget: RunBudget, extraD1 = 0): boolean {
+  const invocation = ctx.invocationBudget;
+  if (!invocation) return true;
+  return (
+    invocation.canAffordD1(
+      extraD1 + ITEM_D1_QUERIES + FINALIZE_D1_QUERIES + budget.tailReserveD1,
+    ) && invocation.canAffordExternal(ctx.log.telegramCalls, ITEM_TELEGRAM_ATTEMPTS)
+  );
 }
 
 function actionable(item: CleanupJobItemRow, nowStr: string): boolean {
@@ -113,9 +142,8 @@ export async function processJobItems(
     if (!actionable(item, nowStr)) continue;
     // Out of budget: leave the rest pending. The job derives to
     // retry_wait and the next cron run picks it up where this stopped.
-    if (budgetSpent(budget)) break;
-    budget.itemsLeft -= 1;
-    const outcome = await processCleanupItem(ctx, item);
+    if (budgetSpent(ctx, budget)) break;
+    const outcome = await processCleanupItem(ctx, item, budget.clients);
     const result = await persistItemOutcome(ctx, item, outcome, item.attempts + 1, nowStr);
     if (result.deleted) itemsDeleted++;
     if (result.retained) itemsRetained++;

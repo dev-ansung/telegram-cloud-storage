@@ -116,13 +116,15 @@ describe("cleanup recovery and budget", () => {
     expect(items.results?.map((i) => i.status)).toEqual(["deleted", "failed"]);
   });
 
-  it("spends at most one run's item budget, then resumes", async () => {
+  it("spends at most one run's invocation budget, then resumes", async () => {
     const h = await makeMcpHarness();
     await makeTestChannel(h.testEnv.ctx);
-    const id = await store(h, "many.bin", chunked(60));
+    const id = await store(h, "many.bin", chunked(20));
     const { cleanup_job_id } = await deleteFile(h.testEnv.ctx, id);
     const first = await processDueCleanupJobs(h.testEnv.ctx);
-    expect(first.itemsDeleted).toBe(50);
+    // Query-budgeted, not item-budgeted: see invocation-budget.test.ts
+    // for the accounting. The old 50-item cap spent ~300 D1 queries.
+    expect(first.itemsDeleted).toBe(12);
     const job = await h.testEnv.db
       .prepare("SELECT status FROM cleanup_jobs WHERE id = ?")
       .bind(cleanup_job_id)
@@ -133,7 +135,7 @@ describe("cleanup recovery and budget", () => {
       .bind(cleanup_job_id)
       .run();
     const second = await processDueCleanupJobs(h.testEnv.ctx);
-    expect(second.itemsDeleted).toBe(10);
+    expect(second.itemsDeleted).toBe(8);
   });
 
   it("reports a shared chunk as retained, not deleted", async () => {

@@ -26,6 +26,20 @@ import { downloadFile } from "../telegram/download";
 
 const HARD_FAILURES = new Set(["authentication", "permission", "invalid_resource", "permanent"]);
 
+/** Channel rows and own-bot clients resolved this download. Without
+ *  it every chunk re-reads both rows — 2 D1 queries per chunk, which
+ *  alone put a 640-chunk download over even the paid D1 page's
+ *  1,000-query invocation limit. With it, D1 is O(bots), and the
+ *  external subrequest limit is the only size ceiling (DESIGN §12). */
+export interface DownloadBotCache {
+  channels: Map<string, StorageChannelRow | null>;
+  clients: Map<string, TelegramApi>;
+}
+
+export function newDownloadBotCache(): DownloadBotCache {
+  return { channels: new Map(), clients: new Map() };
+}
+
 /** Classify a fetch failure; a missing channel/credential is a hard
  * failure, anything unclassified is transient. */
 function failureKind(error: unknown): string {
@@ -55,17 +69,23 @@ async function verifyChunk(chunk: FileChunkRow, bytes: Uint8Array): Promise<Uint
 async function fetchViaOwnBot(
   ctx: AppContext,
   chunk: FileChunkRow,
+  cache: DownloadBotCache,
   signal?: AbortSignal,
 ): Promise<Uint8Array> {
-  let token: string;
-  try {
-    ({ token } = await decryptCredentialById(ctx, chunk.credential_version_id));
-  } catch {
-    throw new TelegramError("invalid_resource", "Chunk credential is unavailable");
+  const key = `${chunk.storage_channel_id}\n${chunk.credential_version_id}`;
+  let client = cache.clients.get(key);
+  if (!client) {
+    let token: string;
+    try {
+      ({ token } = await decryptCredentialById(ctx, chunk.credential_version_id));
+    } catch {
+      throw new TelegramError("invalid_resource", "Chunk credential is unavailable");
+    }
+    client = ctx.telegramFactory(token, ctx.config.maxConcurrentTelegramOperations, {
+      channelId: chunk.storage_channel_id,
+    });
+    cache.clients.set(key, client);
   }
-  const client = ctx.telegramFactory(token, ctx.config.maxConcurrentTelegramOperations, {
-    channelId: chunk.storage_channel_id,
-  });
   let transientRetries = 0;
   for (;;) {
     try {
@@ -194,13 +214,18 @@ export async function fetchChunkWithFailover(
   ctx: AppContext,
   chunk: FileChunkRow,
   signal?: AbortSignal,
+  cache: DownloadBotCache = newDownloadBotCache(),
 ): Promise<Uint8Array> {
   throwIfCancelled(signal);
-  const origin = await findChannelById(ctx.db, chunk.storage_channel_id);
+  let origin = cache.channels.get(chunk.storage_channel_id);
+  if (origin === undefined) {
+    origin = await findChannelById(ctx.db, chunk.storage_channel_id);
+    cache.channels.set(chunk.storage_channel_id, origin);
+  }
   if (!origin) throw upstreamError("Chunk origin channel is unavailable");
   let bytes: Uint8Array;
   try {
-    bytes = await fetchViaOwnBot(ctx, chunk, signal);
+    bytes = await fetchViaOwnBot(ctx, chunk, cache, signal);
   } catch (error) {
     if (isCancelled(signal, error)) throw new CancelledError();
     const kind = failureKind(error);

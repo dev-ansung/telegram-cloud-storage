@@ -30,7 +30,10 @@ export class MockTelegramServer {
   readonly #sendFailures = new Map<number, { kind: string; remaining: number }>();
   readonly #downloadFailures = new Map<number, { kind: string; remaining: number }>();
   readonly #forwardFailures = new Map<number, { kind: string; remaining: number }>();
-  readonly #deleteFailures = new Map<number, { kind: string; remaining: number }>();
+  readonly #deleteFailures = new Map<
+    number,
+    { kind: string; remaining: number; retryAfterSeconds?: number }
+  >();
   readonly sendCalls: Array<{
     bot_id: number;
     filename: string;
@@ -73,8 +76,13 @@ export class MockTelegramServer {
     this.#forwardFailures.set(botId, { kind, remaining: times });
   }
 
-  failDelete(botId: number, kind: string, times = Number.POSITIVE_INFINITY): void {
-    this.#deleteFailures.set(botId, { kind, remaining: times });
+  failDelete(
+    botId: number,
+    kind: string,
+    times = Number.POSITIVE_INFINITY,
+    retryAfterSeconds?: number,
+  ): void {
+    this.#deleteFailures.set(botId, { kind, remaining: times, retryAfterSeconds });
   }
 
   clientFor(
@@ -275,6 +283,8 @@ export class MockTelegramServer {
             throw new TelegramError(
               failure.kind as ConstructorParameters<typeof TelegramError>[0],
               `Mock ${failure.kind} failure`,
+              failure.kind === "rate_limited" ? 429 : undefined,
+              failure.retryAfterSeconds,
             );
           }
         }

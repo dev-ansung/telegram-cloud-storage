@@ -11,6 +11,7 @@ import {
   parseConfig,
   requireSigningSecret,
 } from "./config";
+import type { InvocationBudget } from "./invocation-budget";
 import { RequestLog } from "./observability";
 import type { TelegramClientFactory } from "./telegram/client";
 import { createTelegramClient } from "./telegram/client";
@@ -29,6 +30,9 @@ export interface AppContext {
   actor: AuthContext | null;
   /** Clock, injectable in tests; defaults to the real current time. */
   now: () => Date;
+  /** Per-invocation D1/external budget, set on the clone background
+   *  work runs under (invocation-budget.ts); absent on HTTP requests. */
+  invocationBudget?: InvocationBudget;
 }
 
 export interface Env {

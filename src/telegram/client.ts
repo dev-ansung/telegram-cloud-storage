@@ -52,13 +52,25 @@ export interface TelegramApiResponse<T> {
   parameters?: { retry_after?: number };
 }
 
+/** Longest `retry_after` this client will sleep through in-request.
+ *  A longer one is surfaced to the caller at once, never capped and
+ *  retried early: Telegram named the wait, and retrying inside it
+ *  only earns another 429. */
+export const MAX_RETRY_AFTER_WAIT_SECONDS = 60;
+
 function backoffDelayMs(attempt: number, retryAfterSeconds?: number): number {
   if (retryAfterSeconds !== undefined) {
-    return Math.min(retryAfterSeconds * 1000, 60_000);
+    // The full wait Telegram asked for; #call only reaches here when
+    // it is within MAX_RETRY_AFTER_WAIT_SECONDS.
+    return Math.max(retryAfterSeconds, 0) * 1000;
   }
   const base = 250 * 2 ** attempt;
   const jitter = Math.random() * 250;
   return Math.min(base + jitter, 10_000);
+}
+
+function waitsTooLong(retryAfterSeconds: number | null | undefined): boolean {
+  return retryAfterSeconds != null && retryAfterSeconds > MAX_RETRY_AFTER_WAIT_SECONDS;
 }
 
 export interface TelegramClientOptions {
@@ -100,9 +112,11 @@ export class TelegramClient implements TelegramApi {
     errorCode: number | null = null,
     retryAfterSeconds: number | null = null,
     bytes: number | null = null,
-    // #call retries transient/rate_limited up to maxRetries; every
-    // other outcome is final. Callers outside #call pass true.
+    // #call retries transient/rate_limited up to maxRetries, unless
+    // retry_after outlasts the in-request wait; every other outcome
+    // is final. Callers outside #call pass true.
     final = outcome === "ok" ||
+      waitsTooLong(retryAfterSeconds) ||
       !((errorKind === "transient" || errorKind === "rate_limited") && attempt < this.#maxRetries),
     detail: string | null = null,
   ): void {
@@ -211,7 +225,11 @@ export class TelegramClient implements TelegramApi {
           if (isCancelled(signal, error)) throw new CancelledError();
           if (!(error instanceof TelegramError)) throw error;
           lastError = error;
-          if (error.isRetryable && attempt < this.#maxRetries) {
+          if (
+            error.isRetryable &&
+            attempt < this.#maxRetries &&
+            !waitsTooLong(error.retryAfterSeconds)
+          ) {
             await sleep(backoffDelayMs(attempt, error.retryAfterSeconds), signal);
             continue;
           }

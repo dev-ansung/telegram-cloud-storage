@@ -25,7 +25,8 @@ import {
   updateCleanupJob,
 } from "../db/repositories";
 import { type HttpError, notFound } from "../http/errors";
-import { type RunBudget, budgetSpent, processJobItems, retryDelayMs } from "./cleanup-run";
+import { ensureInvocationBudget } from "../invocation-budget";
+import { type RunBudget, canStartItem, processJobItems, retryDelayMs } from "./cleanup-run";
 
 export interface CleanupPartRef {
   storage_channel_id: string;
@@ -52,11 +53,14 @@ export interface CleanupJobInfo {
 }
 
 const LEASE_SECONDS = 60;
-/** One cron run's work budget, on top of the job batch size: a job can
- *  hold hundreds of items, and each is a Telegram call. Whatever is
- *  left stays pending for the next run five minutes later. */
-const MAX_ITEMS_PER_RUN = 50;
+/** Wall-clock ceiling on top of the invocation budget
+ *  (invocation-budget.ts): the query and subrequest reservations are
+ *  what normally stop a run, but slow Telegram calls must not hold a
+ *  cron invocation open either. Whatever is left stays pending for
+ *  the next run five minutes later. */
 const RUN_BUDGET_MS = 25_000;
+/** Claim + list items, before a job's first item. */
+const JOB_START_D1_QUERIES = 2;
 
 /** Create a durable cleanup job with one item per Telegram message. */
 export async function createCleanupJobForParts(
@@ -178,24 +182,37 @@ async function finalizeJob(
  * Safe to run more than once; a crashed run's lease expires and the job
  * is claimed again.
  */
-export async function processDueCleanupJobs(ctx: AppContext): Promise<{
+export async function processDueCleanupJobs(
+  rawCtx: AppContext,
+  tailReserveD1 = 0,
+): Promise<{
   jobsProcessed: number;
   itemsDeleted: number;
   itemsRetained: number;
   itemsFailed: number;
 }> {
+  // One counted budget per invocation; cron passes its own in, with
+  // a reserve for the steps that run after cleanup.
+  const ctx = ensureInvocationBudget(rawCtx);
   const now = ctx.now();
   const nowStr = nowIso(ctx);
   await requeueStrandedCleanupJobs(ctx.db, nowStr);
   const due = await listDueCleanupJobs(ctx.db, nowStr, ctx.config.cleanupBatchSize);
-  const budget: RunBudget = { itemsLeft: MAX_ITEMS_PER_RUN, deadline: Date.now() + RUN_BUDGET_MS };
+  const budget: RunBudget = {
+    deadline: Date.now() + RUN_BUDGET_MS,
+    tailReserveD1,
+    clients: new Map(),
+  };
   let jobsProcessed = 0;
   let itemsDeleted = 0;
   let itemsRetained = 0;
   let itemsFailed = 0;
 
   for (const job of due) {
-    if (budgetSpent(budget)) break;
+    // Claim only when the job's start, one whole item, finalization,
+    // and the cron tail all fit: claiming a job this run cannot work
+    // would just push it into retry backoff.
+    if (Date.now() >= budget.deadline || !canStartItem(ctx, budget, JOB_START_D1_QUERIES)) break;
     const leaseUntil = new Date(now.getTime() + LEASE_SECONDS * 1000).toISOString();
     const claimed = await claimCleanupJob(ctx.db, job.id, nowStr, leaseUntil);
     if (!claimed) continue; // another worker claimed it

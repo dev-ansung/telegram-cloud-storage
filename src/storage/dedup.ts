@@ -24,8 +24,11 @@ import {
 } from "../db/repositories";
 
 const CLAIM_TTL_MS = 5 * 60_000;
-const POLL_ATTEMPTS = 30;
-const POLL_MS = 500;
+// Each poll is 2 D1 queries against the per-invocation limit
+// (50 on the free D1 page): 8 polls 2 s apart waits as long as
+// 30 at 500 ms did, for 16 queries instead of 60.
+const POLL_ATTEMPTS = 8;
+const POLL_MS = 2_000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));

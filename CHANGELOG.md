@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Per-invocation budgets** — cron now counts its own D1 queries and
+  Telegram attempts and stays inside the free plan's smaller
+  published limits (50 and 50), reserving finalization and the cron
+  tail before each item; the old 50-item cap could spend ~300
+  queries in one invocation. Downloads cache bot rows per response
+  (D1 O(bots), was 2 queries per chunk), concurrent-dedup polling is
+  8 polls instead of 30, the Telegram-error prune is 100 rows a run,
+  and `retry_after` is never retried inside — a wait over 60 seconds
+  surfaces at once, and cleanup reschedules no sooner than Telegram
+  asked. DESIGN §12 now states the ceilings plainly: a free-plan full
+  GET stops at 25 chunks (~400 MiB at defaults), Range or paid for
+  more; cleanup drains ~10 items a run.
+
 - **General telemetry deleted; Telegram errors kept** — Cloudflare
   already records requests, status, CPU, exceptions, D1 rows, and
   cron runs, so per-request history is now one structured

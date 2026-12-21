@@ -10,13 +10,23 @@
 import type { AppContext } from "./context";
 import { deleteExpiredRedemptions } from "./db/guest-redemptions";
 import { clearExpiredAliases } from "./db/share-aliases";
+import { ensureInvocationBudget } from "./invocation-budget";
 import { errorCodeOf, flushTelegramErrors, pruneTelegramErrors } from "./observability";
 import { processDueCleanupJobs } from "./storage/cleanup-service";
 import { reclaimExpiredUploads } from "./storage/upload-service";
 
 /** One cron run. Throws what its steps throw, after logging the
  *  error; Telegram error rows flush best-effort either way. */
-export async function runCron(ctx: AppContext): Promise<void> {
+/** D1 queries after cleanup that must always fit: the expired-session
+ *  list, redemption and alias retention, the error prune, and the
+ *  Telegram-error flush — one query each. Reclaiming sessions beyond
+ *  the list spends only what cleanup left over. */
+const TAIL_D1_QUERIES = 5;
+
+export async function runCron(rawCtx: AppContext): Promise<void> {
+  // The whole run shares one counted per-invocation budget, so no
+  // step can discover Cloudflare's limit by hitting it.
+  const ctx = ensureInvocationBudget(rawCtx);
   const started = Date.now();
   // Filled in as steps complete, so an error line still names the
   // work that landed before the failure. Zero counts are left out.
@@ -34,16 +44,17 @@ export async function runCron(ctx: AppContext): Promise<void> {
         error_code: errorCode,
         telegram_calls: ctx.log.telegramCalls,
         telegram_failures: ctx.log.telegramFailures,
+        d1_queries: ctx.invocationBudget.d1Used,
         ...work,
       }),
     );
   try {
-    const cleanup = await processDueCleanupJobs(ctx);
+    const cleanup = await processDueCleanupJobs(ctx, TAIL_D1_QUERIES);
     count("cleanup_jobs", cleanup.jobsProcessed);
     count("cleanup_deleted", cleanup.itemsDeleted);
     count("cleanup_retained", cleanup.itemsRetained);
     count("cleanup_failed", cleanup.itemsFailed);
-    count("expired_uploads", await reclaimExpiredUploads(ctx));
+    count("expired_uploads", await reclaimExpiredUploads(ctx, TAIL_D1_QUERIES - 1));
     count("expired_redemptions", await deleteExpiredRedemptions(ctx.db, ctx.now().toISOString()));
     count("expired_aliases", await clearExpiredAliases(ctx.db, ctx.now().toISOString()));
     count("pruned_telegram_errors", await pruneTelegramErrors(ctx));

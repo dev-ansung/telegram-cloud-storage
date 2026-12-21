@@ -49,9 +49,16 @@ export function errorResponse(
   code: string,
   message: string,
   requestId: string,
+  retryAfterSeconds?: number,
 ): Response {
   const body: ErrorEnvelope = { error: { code, message, request_id: requestId } };
-  return Response.json(body, { status });
+  return Response.json(body, {
+    status,
+    headers:
+      retryAfterSeconds !== undefined && retryAfterSeconds > 0
+        ? { "Retry-After": String(Math.ceil(retryAfterSeconds)) }
+        : undefined,
+  });
 }
 
 export function errorResponseFor(error: unknown, requestId: string): Response {
@@ -87,8 +94,9 @@ export function errorResponseFor(error: unknown, requestId: string): Response {
         return errorResponse(
           429,
           "rate_limited",
-          "Telegram rate-limited the request — try again shortly.",
+          "Telegram rate-limited the request — wait for the Retry-After interval when present.",
           requestId,
+          error.retryAfterSeconds,
         );
       case "transient":
       case "permanent":

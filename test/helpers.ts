@@ -57,6 +57,11 @@ export class FakeD1Statement {
   }
 
   async run(): Promise<{ success: boolean; meta: { changes: number }; results: unknown[] }> {
+    // Real D1 returns a SELECT's rows from run()/batch() too.
+    if (/^\s*(SELECT|WITH)\b/i.test(this.#sql)) {
+      const rows = this.#db.prepare(this.#sql).all(...this.#params);
+      return { success: true, meta: { changes: 0 }, results: rows.map((r) => ({ ...r })) };
+    }
     const result = this.#db.prepare(this.#sql).run(...this.#params);
     return { success: true, meta: { changes: result.changes }, results: [] };
   }

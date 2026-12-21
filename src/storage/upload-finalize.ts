@@ -199,10 +199,14 @@ export async function cancelUpload(ctx: AppContext, uploadId: string): Promise<v
  * read. A session completion claimed in the meantime is left alone.
  * Returns how many sessions were actually reclaimed.
  */
-export async function reclaimExpiredUploads(ctx: AppContext): Promise<number> {
+export async function reclaimExpiredUploads(ctx: AppContext, tailReserveD1 = 0): Promise<number> {
   const expired = await listExpiredUploadSessions(ctx.db, nowIso(ctx));
   let reclaimed = 0;
   for (const session of expired) {
+    // One batch() per session, and the list holds up to 100: stop
+    // while the invocation budget still covers the cron tail. The
+    // rest stay expired and listed again next run.
+    if (ctx.invocationBudget && !ctx.invocationBudget.canAffordD1(1 + tailReserveD1)) break;
     const won = await terminateUploadWithCleanup(
       ctx.db,
       session,

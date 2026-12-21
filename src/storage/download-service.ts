@@ -12,7 +12,7 @@ import type { AppContext } from "../context";
 import { listFileChunksInRange } from "../db/file-chunks";
 import { type FileChunkRow, findFileById, listFileChunks } from "../db/repositories";
 import { HttpError, notFound, upstreamError } from "../http/errors";
-import { fetchChunkWithFailover } from "./download-failover";
+import { fetchChunkWithFailover, newDownloadBotCache } from "./download-failover";
 import { downloadResponseHeaders } from "./file-headers";
 
 export { downloadResponseHeaders };
@@ -125,10 +125,11 @@ export function streamFileContent(
   const abort = new AbortController();
   const cancelled = () => abort.signal.aborted;
   let prefetched: Promise<Uint8Array> | null = null;
+  const bots = newDownloadBotCache(); // one per response, O(bots) D1
   const startPrefetch = (): void => {
     const chunk = needed[index];
     if (cancelled() || chunk === undefined || prefetched !== null) return;
-    prefetched = fetchChunkWithFailover(ctx, chunk, abort.signal);
+    prefetched = fetchChunkWithFailover(ctx, chunk, abort.signal, bots);
     // A cancelled stream must not surface as an unhandled rejection;
     // the pull() await below still observes the real outcome.
     prefetched.catch(() => {});
@@ -142,7 +143,7 @@ export function streamFileContent(
         return;
       }
       startPrefetch();
-      const pending = prefetched ?? fetchChunkWithFailover(ctx, chunk, abort.signal);
+      const pending = prefetched ?? fetchChunkWithFailover(ctx, chunk, abort.signal, bots);
       prefetched = null;
       index += 1;
       let bytes: Uint8Array;

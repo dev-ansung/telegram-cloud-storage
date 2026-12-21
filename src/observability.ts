@@ -27,7 +27,11 @@ export type WaitUntil = (promise: Promise<unknown>) => void;
  *  of a large transfer is one incident, not hundreds of rows. */
 const MAX_ERROR_ROWS = 10;
 const RETENTION_DAYS = 30;
-const PRUNE_BATCH = 500;
+/** Rows one cron prune may delete. One query either way, but every
+ *  row is a D1 row written against the daily cap, and failures are
+ *  capped at 10 rows per request — 100 a run, every 5 minutes,
+ *  drains retention far faster than it can fill. */
+const PRUNE_BATCH = 100;
 
 interface PendingTelegramError {
   method: string;
