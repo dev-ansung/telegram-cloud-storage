@@ -54,8 +54,10 @@ export class RequestLog {
   recordTelegram(event: TelegramAttemptEvent): void {
     this.telegramCalls++;
     if (event.outcome !== "error" || !event.final) return;
-    // A cancelled call is the client leaving, not Telegram failing.
+    // A cancelled call is the client leaving, not Telegram failing;
+    // deleting an already-gone message is the client's documented no-op.
     if (event.errorKind === "cancelled") return;
+    if (event.method === "deleteMessage" && event.errorKind === "invalid_resource") return;
     this.telegramFailures++;
     if (this.errors.length >= MAX_ERROR_ROWS) return;
     this.errors.push({

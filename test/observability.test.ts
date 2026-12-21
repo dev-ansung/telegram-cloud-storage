@@ -115,6 +115,7 @@ describe("observability", () => {
     const log = new RequestLog("req-1");
     log.recordTelegram(attempt({ final: false })); // a retry follows
     log.recordTelegram(attempt({ errorKind: "cancelled" }));
+    log.recordTelegram(attempt({ method: "deleteMessage", errorKind: "invalid_resource" }));
     log.recordTelegram(attempt({ outcome: "ok", errorKind: null }));
     expect(log.errors).toEqual([]);
     log.recordTelegram(attempt({ attempt: 3 }));

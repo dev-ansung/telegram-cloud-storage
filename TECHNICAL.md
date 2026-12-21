@@ -1249,8 +1249,8 @@ owner, and route.
 non-retryable, or retries exhausted — with method, stable error
 kind, Telegram error code, attempts, `retry_after`, internal bot
 ID, final-attempt duration, and the `request_id` joining it to the
-log line. Successes, recovered retries, and client cancellations
-write nothing. At most 10 rows per request, so an outage failing
+log line. Successes, recovered retries, client cancellations, and
+deleting an already-gone message write nothing. At most 10 rows per request, so an outage failing
 every chunk of a transfer is one incident, not a flood; the log
 line carries the full failure count. Integer primary key, no
 secondary index: the list orders by ID and the prune scans a table
