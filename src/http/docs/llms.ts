@@ -5,7 +5,7 @@
 
 import { SCOPES } from "../../auth/api-tokens";
 import { MCP_TOOL_META, MCP_TOOL_NAMES } from "../../mcp/shared";
-import { CURL_QUICKSTART } from "./quickstart";
+import { CURL_QUICKSTART, SINGLE_UPLOAD_CURL } from "./quickstart";
 
 const tools = MCP_TOOL_NAMES.map(
   (name) =>
@@ -61,6 +61,36 @@ list for signed links: short TTLs, deleting the file or cancelling the
 session, or rotating the signing secret are the controls. Short links
 (/s/..., /u/...) are revocable, but a signed URL already issued from
 one runs to its own expiry.
+
+## Small files: one request
+
+POST /api/files?filename=<URL-encoded name> with the file's raw bytes
+as the body, uploads:create + uploads:complete, Content-Type as the
+file's MIME type (omitted: application/octet-stream). 1 byte through
+the instance's chunk size inclusive (16 MiB default); over is 413 and
+means multipart below. 201 is the published file (chunk_count 1), no
+signed URL. Same placement, dedup, and limits as multipart — it is
+that lifecycle run internally — but no pinning, no preflight, no
+guest credentials. Prefer multipart for larger files, resume, a
+pinned bot, skipping bytes your own storage already holds, or a
+filename too sensitive for a URL (app telemetry keeps only the route
+template; external access logs may capture the name).
+
+Send an Idempotency-Key (at most 256 characters): per owner, this
+operation only — the same string on POST /api/uploads is a different
+key — and bound to the bytes' SHA-256 plus name, type, and size. An
+exact retry returns the original file, still 201; different bytes or
+metadata under it are 409 idempotency_conflict, even after
+completion. Concurrent retries converge on one file or answer a
+retryable 409 (part_in_progress / session_conflict): retry with the
+same key. Keys never expire; a deleted file is 409 file_deleted,
+never revived, a cancelled/expired session 409 session_state / session_expired — new
+upload, new key. Without a key, repeats can create distinct files.
+Bytes still never move through MCP; this is REST only.
+
+\`\`\`bash
+${SINGLE_UPLOAD_CURL}
+\`\`\`
 
 ## Upload: create, PUT parts, complete
 

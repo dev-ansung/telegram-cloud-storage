@@ -92,3 +92,23 @@ curl -sS --fail-with-body -H 'Range: bytes=0-1048575' "$LINK" \\
 head -c 1048576 "$FILE" | cmp - "$OUT_DIR/first-megabyte.bin.part"
 mv "$OUT_DIR/first-megabyte.bin.part" "$OUT_DIR/first-megabyte.bin"
 echo "Verified downloads: $OUT_DIR"`;
+
+/** The one-request path (§8.8), shared by the same three surfaces.
+ *  test/single-upload.test.ts extracts it from /llms.txt and executes
+ *  it, so it is CI-run like the multipart script above. */
+export const SINGLE_UPLOAD_CURL = `# One chunk or less (16 MiB by default): raw bytes, one request, the
+# published file back. URL-encode the filename; Content-Type is the
+# file's own MIME type. One Idempotency-Key per logical upload --
+# reuse it only to retry this exact upload (a lost response then
+# returns the original file; different bytes under it are a 409).
+set -euo pipefail
+BASE=\${BASE:-https://storage.example.com}
+TOKEN=\${TOKEN:-tcs_replace_me}
+UPLOAD_KEY=\${UPLOAD_KEY:-$(uuidgen 2>/dev/null ||
+  od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')}
+echo "Idempotency-Key: $UPLOAD_KEY"
+curl -sS --fail-with-body "$BASE/api/files?filename=subtitle.zh.srt" \\
+  -H "Authorization: Bearer $TOKEN" \\
+  -H "Idempotency-Key: $UPLOAD_KEY" \\
+  -H 'Content-Type: application/x-subrip' \\
+  --data-binary @subtitle.zh.srt`;

@@ -4,7 +4,7 @@
 // to paste tokens into reference pages. Collapsible is <details>;
 // colours are the dashboard's (web/src/index.css).
 
-import { CURL_QUICKSTART } from "./quickstart";
+import { CURL_QUICKSTART, SINGLE_UPLOAD_CURL } from "./quickstart";
 import {
   type OperationView,
   contentLines,
@@ -205,6 +205,9 @@ export function docsHtml(): string {
 <main><nav>${nav}</nav>
 ${paragraphs(spec.description)}
 ${OWNERSHIP_PATTERN}
+<h2 id="small-files">Small files: one request</h2>
+<p>One chunk or less, raw bytes, <code>POST /api/files?filename=...</code> — the Uploads section below is the contract. Multipart (next) stays the path for larger files, resume, pinned bots, and preflight.</p>
+<pre>${esc(SINGLE_UPLOAD_CURL)}</pre>
 <h2 id="quickstart">Curl: upload, resume, complete, download</h2>
 <pre>${esc(CURL_QUICKSTART)}</pre>
 ${sections}

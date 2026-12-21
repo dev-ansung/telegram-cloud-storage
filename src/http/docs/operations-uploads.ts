@@ -23,6 +23,70 @@ import {
 const uploadId = pathParam("id", "Upload session ID.");
 
 export const UPLOAD_OPERATIONS: Record<string, JsonObject> = {
+  "POST /api/files": op({
+    id: "uploadFile",
+    tag: "Uploads",
+    summary: "Upload a small file in one request",
+    description:
+      "Scopes: uploads:create AND uploads:complete, both checked before the body " +
+      "is read. The body is the file's raw bytes — no form data, no base64 — " +
+      "1 byte through the instance's chunk size inclusive (16 MiB by default); " +
+      "over that is 413, declared or streamed, and the answer is POST /api/uploads. " +
+      "Content-Type is the file's MIME type (parameters dropped, lowercased; " +
+      "omitted means application/octet-stream). The server runs the multipart " +
+      "lifecycle internally — same placement, dedup, owner limits, and atomic " +
+      "publication — and answers 201 with the published file, chunk_count 1. " +
+      "No channel pinning, no preflight, no guest credentials, and no signed " +
+      "URL in the response; multipart stays the path for larger files, resume, " +
+      "pinned bots, and skipping bytes your storage already holds.\n\n" +
+      "Idempotency-Key is optional and strongly recommended. It is scoped to " +
+      "the caller's owner in this operation's own namespace (the same string " +
+      "on POST /api/uploads is a different key) and bound to the SHA-256 of " +
+      "the bytes plus filename, MIME type, and size: an exact retry returns " +
+      "the original file, still 201 — a lost response costs one re-send — " +
+      "while the same key with different bytes or metadata is 409 " +
+      "idempotency_conflict, even after completion. Concurrent retries " +
+      "converge on one file or answer a retryable 409 (part_in_progress / " +
+      "session_conflict); retry with the same key, never a fresh one. Keys " +
+      "are not expired: one key names one logical upload for good, a deleted " +
+      "file answers 409 file_deleted and is never revived, and a cancelled " +
+      "or expired session is 409 session_state / session_expired — use a new key for a new " +
+      "upload. Without a key, repeats can create distinct files. Other " +
+      "failures: 400 empty body or invalid name/type, 422 no_destination, " +
+      "429 over 32 live sessions, 502 when Telegram fails (with a key, the " +
+      "retry resumes the same session).\n\n" +
+      "The filename rides in the URL. Application telemetry records only the " +
+      "route template, but external access logs (a proxy, Cloudflare) may " +
+      "capture the name; use multipart when the name itself is sensitive.",
+    auth: scoped("uploads:create", "uploads:complete"),
+    parameters: [
+      queryParam(
+        "filename",
+        "URL-encoded file name, decoded once, then sanitized as multipart " +
+          "names are (path separators and controls removed, at most 255 " +
+          "characters stored); the stored name may differ.",
+        str(),
+        true,
+      ),
+      headerParam(
+        "Idempotency-Key",
+        "Optional client key, at most 256 characters, scoped to the caller's " +
+          "owner and this operation. One key per logical upload; reuse it " +
+          "only to retry that exact upload.",
+      ),
+    ],
+    requestBody: {
+      required: true,
+      description:
+        "The file's raw bytes. Content-Type carries the MIME type, so any " +
+        "media type is accepted as the file's own.",
+      content: { "*/*": { schema: { type: "string", format: "binary" } } },
+    },
+    responses: {
+      "201": jsonResponse(ref("CompletedFile"), "Published, or the idempotent original."),
+      ...errs(400, ...AUTH_ERRORS, 409, 413, 422, 429, 502),
+    },
+  }),
   "POST /api/uploads": op({
     id: "createUpload",
     tag: "Uploads",

@@ -1,6 +1,6 @@
 // GET /docs.md, rendered from the same spec object as /openapi.json.
 
-import { CURL_QUICKSTART } from "./quickstart";
+import { CURL_QUICKSTART, SINGLE_UPLOAD_CURL } from "./quickstart";
 import {
   type OperationView,
   contentLines,
@@ -72,6 +72,16 @@ export function docsMarkdown(): string {
     ].join(" "),
     "",
     spec.description,
+    "",
+    "## Small files: one request",
+    "",
+    "One chunk or less, raw bytes, `POST /api/files?filename=...` — the " +
+      "Uploads section below is the contract. Multipart (next) stays the " +
+      "path for larger files, resume, pinned bots, and preflight.",
+    "",
+    "```bash",
+    SINGLE_UPLOAD_CURL,
+    "```",
     "",
     "## Curl: upload, resume, complete, download",
     "",

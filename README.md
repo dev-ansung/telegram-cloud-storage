@@ -67,6 +67,18 @@ The wizard guides you through creating one bot and a private channel (a public `
 
 Bearer token with the matching scope; [full contract](TECHNICAL.md#11-rest-api-contract) §11. Your instance also documents itself: **`/docs`** for people, **`/openapi.json`** (OpenAPI 3.1, paths generated from the router) and **`/llms.txt`** (the flow and its gotchas) for agents — public, no token field, off with `ENABLE_API_DOCS=false`.
 
+**One chunk or less (16 MiB by default) is one request** — raw bytes in, the published file back, same dedup and limits as multipart. Send an `Idempotency-Key` per logical upload: it is bound to the bytes, so a retry after a lost response returns the original file and different bytes under it are a `409` ([§8.8](TECHNICAL.md#88-single-request-upload-the-same-lifecycle-one-round-trip)).
+
+```bash
+curl -sS --fail-with-body "$BASE/api/files?filename=subtitle.zh.srt" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Idempotency-Key: $UPLOAD_KEY" \
+  -H 'Content-Type: application/x-subrip' \
+  --data-binary @subtitle.zh.srt
+```
+
+Larger files, resume, a pinned bot, or preflight skipping bytes your storage already holds — multipart:
+
 1. `POST /api/uploads` `{filename, mime_type, size}` (optional `channel` pin, `allow_failover`, `Idempotency-Key`) → `201` with `upload_id`, `upload_url`, `chunk_size`, `total_chunks`, `part_assignments`, `expires_at`.
 2. `PUT` each part's raw bytes to `upload_url` with `/{part_number}` inserted before `?token=...` — the signed capability authorizes it, no bearer token. One part in flight per bot; scheduling is client-side.
 3. `GET /api/uploads/{id}` — accepted/missing parts and current assignments. This is the resume endpoint.

@@ -105,6 +105,19 @@ export async function requireAuth(
   return context;
 }
 
+/** Authenticate and require every scope (AND, as x-required-scopes
+ *  documents it), before the handler reads a body or writes. */
+export async function requireScopes(
+  request: Request,
+  ctx: AppContext,
+  scopes: string[],
+): Promise<AuthContext> {
+  const context = await authRequest(request, ctx);
+  ctx.telemetry.scope = scopes.join("+");
+  for (const scope of scopes) requireScope(context, scope);
+  return context;
+}
+
 export function isFullScope(scopes: string[]): boolean {
   return SCOPES.every((scope) => scopes.includes(scope));
 }

@@ -49,6 +49,7 @@ import {
   getUploadRoute,
   listFilesRoute,
   preflightUploadRoute,
+  singleUploadRoute,
 } from "./file-routes";
 import {
   createInvitationRoute,
@@ -103,6 +104,9 @@ export const ROUTES: RouteEntry[] = [
   },
   { methods: ["DELETE"], pattern: ["api", "uploads", ":id"], handler: cancelUploadRoute },
   { methods: ["GET"], pattern: ["api", "files"], handler: listFilesRoute },
+  // Single-request upload (§8.8): the filename rides in the query, so
+  // the pattern — all telemetry ever records — stays clean.
+  { methods: ["POST"], pattern: ["api", "files"], handler: singleUploadRoute },
   { methods: ["GET"], pattern: ["api", "files", ":id"], handler: getFileRoute },
   {
     methods: ["GET", "HEAD"],

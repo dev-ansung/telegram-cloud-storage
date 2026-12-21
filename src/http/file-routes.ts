@@ -5,20 +5,24 @@ import { getCleanupJobStatus } from "../storage/cleanup-service";
 import { createDownloadUrl, serveDownload } from "../storage/download-service";
 import { deleteFile, getFileInfo, getStorageStats, listFiles } from "../storage/file-service";
 import { type PreflightPart, preflightUpload } from "../storage/preflight";
+import { singleUploadTooLarge, uploadSingleFile } from "../storage/single-upload";
 import {
   type UploadSessionInfo,
   cancelUpload,
   completeUpload,
   createUpload,
   getUploadStatus,
+  validateCreateInput,
 } from "../storage/upload-service";
-import { badRequest } from "./errors";
+import { HttpError, badRequest } from "./errors";
 import {
   type HandlerArgs,
   absoluteUrl,
   jsonResponse,
+  readBoundedBody,
   readJsonBody,
   requireAuth,
+  requireScopes,
   routeParam,
 } from "./route-helpers";
 
@@ -156,4 +160,45 @@ export async function getCleanupJobRoute({ request, ctx, params }: HandlerArgs):
 export async function getStatsRoute({ request, ctx }: HandlerArgs): Promise<Response> {
   await requireAuth(request, ctx, "stats:read");
   return jsonResponse(await getStorageStats(ctx));
+}
+
+/**
+ * POST /api/files?filename= — single-request upload (§8.8). Both
+ * upload scopes are enforced before the body is touched; metadata is
+ * validated before it is read; the read itself is bounded by the
+ * chunk size, declared Content-Length first, actual bytes always.
+ * `url.searchParams` decodes the filename exactly once — decoding
+ * again would turn a literal `%20` in a name into a space.
+ * Content-Type parameters (`; charset=...`) are dropped and the
+ * media type lowercased, then the multipart MIME validation applies;
+ * omitted means application/octet-stream. Telemetry already holds
+ * only the route template (router.ts), so the filename in the query
+ * reaches no application log — external access logs are the
+ * operator's, as the docs state.
+ */
+export async function singleUploadRoute({ request, ctx, url }: HandlerArgs): Promise<Response> {
+  await requireScopes(request, ctx, ["uploads:create", "uploads:complete"]);
+  const filename = url.searchParams.get("filename");
+  if (filename === null) throw badRequest("filename query parameter is required");
+  const mimeType =
+    request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() || undefined;
+  // Name and type first, at a placeholder size: an invalid request
+  // is refused without reading up to a chunk of body.
+  validateCreateInput(ctx, { filename, mime_type: mimeType, size: 1 });
+  let bytes: Uint8Array;
+  try {
+    bytes = await readBoundedBody(request, ctx.config.chunkSize);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 413) {
+      throw singleUploadTooLarge(ctx.config.chunkSize);
+    }
+    throw error;
+  }
+  const file = await uploadSingleFile(ctx, {
+    filename,
+    mime_type: mimeType,
+    bytes,
+    idempotencyKey: request.headers.get("Idempotency-Key"),
+  });
+  return jsonResponse(file, 201);
 }

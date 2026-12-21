@@ -378,6 +378,81 @@ Edges (trade-offs: [DESIGN.md](./DESIGN.md#4-content-addressed-deduplication-int
   instance, not whose file holds it (§12). That crossing requires
   transmitting the bytes; a bare digest crosses nothing.
 
+### 8.8 Single-request upload: the same lifecycle, one round trip
+
+`POST /api/files?filename=<URL-encoded name>`, raw bytes as the body,
+for files of 1 through `CHUNK_SIZE` bytes inclusive (the current
+config; 16 MiB default). Both `uploads:create` and
+`uploads:complete` are required on the one caller, checked before the
+body is read; no read, download, cancel, or admin scope, and the
+token's owner owns the file, root included. The filename is decoded
+exactly once, then multipart's validation and sanitization apply;
+`Content-Type` is the file's MIME type (parameters dropped,
+lowercased, omitted = `application/octet-stream`). No form data,
+base64, channel pinning, preflight, or guest credentials. A declared
+oversize is refused from `Content-Length`, the actual read is bounded
+by the chunk size either way (a streamed body is cut at the cap, never
+drained), and 413 names `POST /api/uploads` as the way up. Empty is
+400. Success is 201 with the completion shape (`chunk_count: 1`), no
+capability, signed URL, or Telegram identifier.
+
+There is no second engine: the request runs
+`createUpload → acceptPart(0) → completeUpload` internally
+(`src/storage/single-upload.ts`), so placement, per-bot concurrency,
+SHA-256 verification, server-side dedup, owner limits, atomic
+publication, expiry, and cleanup are §8.1–§8.7 by construction. A new
+unique file is one Telegram document, a dedup hit zero, under normal
+operation; D1 work is the session's, unchanged — what drops is client
+round trips (create + PUT + complete, often status or preflight too,
+becomes one request). The session is real but never handed out.
+Multipart stays preferable for larger files, resume across
+connections, pinned bots, and preflight skipping bytes the owner's
+storage already holds — which is why the bundled pages keep using it:
+every unpinned browser upload preflights, pinned ones are ineligible
+here, and the pages' progress, cancel, and resume are session-shaped.
+Bytes never move through MCP; this route is REST only.
+
+**Idempotency, bound to content.** Optional `Idempotency-Key`
+(≤256 chars), claimed *before* the session exists, in its own
+namespace of the shared table —
+`files:single-upload:<owner>:<client key>`, beside
+`uploads:create:...`, part reservations, and dedup claims, so the same
+string on multipart create is a different key and no migration was
+needed. The claim names a predetermined session ID: the table's
+primary key picks one claim, and concurrent retries drive that one
+session (creating it under the claimed ID if the claimant died first;
+a duplicate-ID batch rolls back whole) instead of each creating a
+session and racing for the key. The fingerprint is SHA-256 over the
+normalized filename, MIME type, size, and the server-computed SHA-256
+of the bytes — one hash pass, reused for part acceptance — so the same
+name, type, and length with different bytes is 409
+`idempotency_conflict`, including after completion. Multipart's
+metadata-only fingerprint (§8.1) is untouched.
+
+A lost response retried with the same key returns the original file,
+still 201. Concurrent retries converge on one published file or
+answer the lifecycle's retryable 409s (`part_in_progress`,
+`session_conflict`); the retry uses the same key. A failure after the
+part landed resumes without resending it to Telegram (the client
+resends the body; its digest is checked against the recorded row),
+even past `expires_at` while cron has not reclaimed the session;
+ambiguous Telegram failures keep §8.3 handling, and exactly-once
+external delivery is not claimed. Keys are never expired or purged,
+like multipart create keys: one key names one logical upload for
+good. A deleted file is 409 `file_deleted`, never revived; a
+cancelled, expired, or failed session is 409 `session_state`
+(`session_expired` past `expires_at` before cron reclaims it); a
+capped owner (429) or missing destination (422) leaves the claim in
+place, so the same key resumes once the block clears. Without a key,
+repeats can create distinct logical files, and a failed attempt is
+cancelled best-effort so no live session is left behind.
+
+The filename rides in the URL. Telemetry records only the route
+template (`POST /api/files`) — no query string, name, key, or body in
+application logs — but external access logs (a proxy, Cloudflare) may
+capture the name. Multipart keeps it in a body; use that when the name
+itself is sensitive.
+
 ## 9. Downloads and Range
 
 Two doors, same service: `GET|HEAD /api/files/{id}/content`
@@ -552,6 +627,7 @@ Success is 200 unless shown. "Admin" = all 12 scopes.
 | POST | `/api/guest/redeem` | invitation in body | 201; claim or recover the one session |
 | GET, DELETE | `/api/guest/uploads/{id}` | `X-Guest-Capability` | That session only |
 | POST | `/api/guest/uploads/{id}/complete` | `X-Guest-Capability` | Publish; no file ID returned |
+| POST | `/api/files?filename=` | `uploads:create` + `uploads:complete` | 201; raw bytes, one chunk at most, content-bound `Idempotency-Key` (§8.8) |
 | GET | `/api/files` | `files:read` | Active, caller's owner only (admin included); `limit` 1–100 (50), `cursor` |
 | GET | `/api/files/{id}` | `files:read` | Active only |
 | GET, HEAD | `/api/files/{id}/content` | `files:download` | §9 |
@@ -652,7 +728,9 @@ from the rendered `/llms.txt` and runs it with real bash/curl/jq
 against the router over mocks — twice (a constant idempotency key
 would fail the second run), interrupted mid-parts and resumed with
 the same key (the server must see exactly the missing PUTs), plus
-spent-key and bad-token runs that must exit nonzero. Limits, stated plainly:
+spent-key and bad-token runs that must exit nonzero. The
+single-request curl (§8.8) is extracted and executed the same way,
+including its same-key replay and one-request trace. Limits, stated plainly:
 scope probes use dummy IDs, so a scope checked only after a row is
 found needs a hand probe (alias revoke has one); schema checks cover
 representative responses, not every route; descriptions are prose
@@ -1154,7 +1232,9 @@ is a deterministic mock.
 By file in `test/`: chunk math, range/ETag/`If-Range`, striping
 and re-placement, signing and AES-GCM, tokens/presets, CORS,
 router/pages, upload races (complete/cancel/expire, concurrent
-parts), dedup reuse/retirement races, download failover and abort,
+parts), single-request upload (limits, streamed bound, content-bound
+idempotency races and recovery, the published curl executed; §8.8),
+dedup reuse/retirement races, download failover and abort,
 cleanup leases, ownership (isolation, root, system rows, 0006
 backfill), admin files/metadata, guest links (concurrent/competing
 redemption, recovery after refused creation, isolation, retention,

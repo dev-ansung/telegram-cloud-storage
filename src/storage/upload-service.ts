@@ -410,6 +410,7 @@ async function validateActivePart(
   session: UploadSessionRow,
   partNumber: number,
   bytes: Uint8Array,
+  serverDigest?: string,
 ): Promise<string> {
   if (session.status !== "created" && session.status !== "uploading") {
     throw conflict(`Upload session is ${session.status}`, "session_state");
@@ -424,7 +425,7 @@ async function validateActivePart(
   if (bytes.length !== expected) {
     throw badRequest(`Chunk ${partNumber} must be exactly ${expected} bytes, got ${bytes.length}`);
   }
-  return sha256Hex(bytes);
+  return serverDigest ?? sha256Hex(bytes);
 }
 
 /**
@@ -578,6 +579,10 @@ export async function acceptPart(
   uploadId: string,
   partNumber: number,
   bytes: Uint8Array,
+  // Server-computed SHA-256 of these exact bytes, when the caller
+  // already hashed them (single-request idempotency, §8.8). Never a
+  // client-supplied digest: dedup trusts this value (§6.3).
+  serverDigest?: string,
 ): Promise<AcceptedPart> {
   const session = await findUploadSession(ctx.db, uploadId);
   // Signed parts arrive with no actor (the capability authorizes the
@@ -588,7 +593,7 @@ export async function acceptPart(
   if (session.status === "completed") {
     return handleCompletedSessionPart(ctx, session, partNumber, bytes);
   }
-  const digest = await validateActivePart(ctx, session, partNumber, bytes);
+  const digest = await validateActivePart(ctx, session, partNumber, bytes, serverDigest);
   const existing = await checkExistingPart(
     ctx,
     uploadId,

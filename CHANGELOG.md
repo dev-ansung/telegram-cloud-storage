@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Single-request upload** — `POST /api/files?filename=...` with raw
+  bytes publishes a file of one chunk or less (16 MiB by default) in
+  one authenticated request, running the multipart lifecycle
+  internally: same placement, dedup, limits, and atomic publication,
+  no migration. The optional `Idempotency-Key` is owner-scoped, in its
+  own namespace, and bound to the bytes' SHA-256, so a lost response
+  replays as the original file and different bytes under the key are
+  a 409. The bundled pages keep multipart, whose preflight skips
+  bytes already stored. TECHNICAL.md §8.8.
+
 - **The Worker documents itself** — `/docs` and `/docs.md` for people,
   `/openapi.json` (OpenAPI 3.1) and `/llms.txt` for agents, `/swagger`
   redirecting to `/docs`. Paths and methods are generated from the

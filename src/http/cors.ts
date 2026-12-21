@@ -11,7 +11,7 @@ export const CORS_HEADERS: Record<string, string> = {
   // so they belong here alongside the methods the dashboard uses.
   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS",
   "Access-Control-Allow-Headers":
-    "Authorization, Content-Type, X-Guest-Capability, MCP-Protocol-Version, Mcp-Session-Id, Last-Event-ID, Mcp-Method, Mcp-Name",
+    "Authorization, Content-Type, Idempotency-Key, X-Guest-Capability, MCP-Protocol-Version, Mcp-Session-Id, Last-Event-ID, Mcp-Method, Mcp-Name",
   "Access-Control-Expose-Headers": "Mcp-Session-Id, MCP-Protocol-Version",
   "Access-Control-Max-Age": "86400",
 };
