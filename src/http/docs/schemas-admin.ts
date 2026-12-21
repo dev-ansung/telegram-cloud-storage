@@ -53,7 +53,10 @@ export const ADMIN_SCHEMAS: Record<string, JsonObject> = {
           "quotes, not a common password. Generated is the strong path.",
       ),
       expires_at: nullable(dt("ISO date-time; null or omitted never expires.")),
-      owner_id: str("Existing owner. Neither owner field means the caller's own owner."),
+      owner_id: str(
+        "Existing owner — the token reaches that owner's files. Neither owner " +
+          "field means the caller's own owner, not isolation.",
+      ),
       owner_name: str(
         "Creates the owner, reusing a case-insensitive name match. With owner_id, " +
           "the two must agree.",

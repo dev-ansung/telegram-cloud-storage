@@ -124,7 +124,46 @@ li{margin:4px 0}
 .schema{background:var(--card);border:1px solid var(--border);border-radius:12px;
 padding:4px 15px 10px;margin:10px 0}
 footer{color:var(--muted);font-size:14px;margin-top:44px}
+.table-wrap{overflow-x:auto;background:var(--card);border:1px solid var(--border);border-radius:12px}
+table{border-collapse:collapse;width:100%;min-width:640px;font-size:14px}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-top:1px solid var(--border)}
+thead th{border-top:0;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.04em}
 `;
+
+/**
+ * The one home of the app pattern (SECURITY.md points here rather than
+ * repeating it). Rows are guidance, not presets: explicit scopes, and
+ * the residuals stated in the last column are real scope behaviour.
+ */
+const OWNERSHIP_PATTERN = `<h2 id="ownership-pattern">Ownership: tokens are not isolation</h2>
+<p><strong>The owner is the boundary.</strong> A new token under an existing
+owner reaches that owner's files, per its scopes — creating a token for an
+app isolates nothing unless the app gets its own owner. For an app with
+public and private files:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Token</th><th>Owner</th><th>Scopes</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td>Public read</td><td><code>app_public</code></td>
+<td><code>files:download</code></td>
+<td>Serves published files by ID; cannot list. The same scope also mints
+signed URLs and share aliases.</td></tr>
+<tr><td>Public writer</td><td><code>app_public</code></td>
+<td><code>uploads:create/read/complete/cancel</code></td>
+<td>Publishing pipeline only; add <code>files:delete</code> only if it
+unpublishes. Keep it out of the public-facing service.</td></tr>
+<tr><td>Private operations</td><td><code>app_private</code></td>
+<td>Uploads plus <code>files:read/download</code>, delete as needed</td>
+<td>Quarantine and processing artifacts. Third parties get short-lived
+signed URLs, never this token.</td></tr>
+<tr><td>Guest invitations</td><td><code>app_private</code></td>
+<td><code>uploads:create</code> + <code>uploads:complete</code></td>
+<td>Mints invitations into the private owner. Those scopes also upload
+directly — there is no invitation-only scope.</td></tr>
+<tr><td>Root</td><td>Yours</td><td>All 12</td>
+<td>Administration and cleanup. Never in an app's environment.</td></tr>
+</tbody></table></div>
+<p>All tokens stay server-side. After minting, <code>GET /api/me</code>
+confirms the owner you actually got.</p>`;
 
 let cached: string | null = null;
 
@@ -132,8 +171,13 @@ export function docsHtml(): string {
   if (cached) return cached;
   const spec = specView();
   schemaNames = new Set(spec.schemas.map(([name]) => name));
-  const nav = [...spec.tags.map((t) => t.name), "Schemas"]
-    .map((name) => `<a href="#${name.toLowerCase()}">${name}</a>`)
+  const nav = [
+    ["ownership-pattern", "Ownership"],
+    ...[...spec.tags.map((t) => t.name), "Schemas"].map(
+      (name) => [name.toLowerCase(), name] as const,
+    ),
+  ]
+    .map(([href, name]) => `<a href="#${href}">${name}</a>`)
     .join("");
   const sections = spec.tags
     .map((tag) =>
@@ -160,6 +204,7 @@ export function docsHtml(): string {
 <a href="/llms.txt">llms.txt</a> · <a href="/docs.md">docs.md</a></p></div></header>
 <main><nav>${nav}</nav>
 ${paragraphs(spec.description)}
+${OWNERSHIP_PATTERN}
 <h2 id="quickstart">Curl: upload, resume, complete, download</h2>
 <pre>${esc(CURL_QUICKSTART)}</pre>
 ${sections}

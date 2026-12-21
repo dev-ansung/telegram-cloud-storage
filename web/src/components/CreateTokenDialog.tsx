@@ -15,19 +15,14 @@ import { TOKEN_PRESETS } from "@/lib/token-presets";
 import type { Owner } from "@/lib/types";
 import { useState } from "react";
 import { toast } from "sonner";
-
-/** Select value for "New owner…" — never a real owner id. */
-const NEW_OWNER = "__new_owner__";
-
-const SELECT_CLASS =
-  "flex h-10 w-full rounded-xl border border-input bg-card px-3.5 py-1 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/25";
+import { NEW_OWNER, SELECT_CLASS, TokenOwnerField } from "./TokenOwnerField";
 
 interface CreateTokenDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   token: string;
   owners: Owner[];
-  /** The caller's own owner, so the common case needs no thought. */
+  /** The caller's own owner — labelled, never silently preselected. */
   defaultOwnerId: string | null;
   onCreated: () => Promise<void>;
 }
@@ -41,8 +36,7 @@ export function CreateTokenDialog({
   onCreated,
 }: CreateTokenDialogProps) {
   const [name, setName] = useState("");
-  // Null until the user picks: the dialog stays mounted while the owners
-  // load, so the default is derived below instead of frozen in state.
+  // Null until the user picks; TokenOwnerField explains why.
   const [ownerChoice, setOwnerChoice] = useState<string | null>(null);
   const [newOwnerName, setNewOwnerName] = useState("");
   const [preset, setPreset] = useState<string>("files");
@@ -51,8 +45,7 @@ export function CreateTokenDialog({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const callerOwner = owners.some((o) => o.id === defaultOwnerId) ? defaultOwnerId : owners[0]?.id;
-  const owner = ownerChoice ?? callerOwner ?? NEW_OWNER;
+  const owner = ownerChoice;
 
   const reset = () => {
     setName("");
@@ -68,6 +61,10 @@ export function CreateTokenDialog({
     setError(null);
     if (!name.trim()) {
       setError("Give the token a name.");
+      return;
+    }
+    if (!owner) {
+      setError("Choose an owner — that choice is what this token can reach.");
       return;
     }
     if (owner === NEW_OWNER && !newOwnerName.trim()) {
@@ -155,39 +152,6 @@ export function CreateTokenDialog({
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="tokenOwner">Owner</Label>
-              <select
-                id="tokenOwner"
-                className={SELECT_CLASS}
-                value={owner}
-                onChange={(e) => setOwnerChoice(e.target.value)}
-              >
-                {owners.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.name}
-                  </option>
-                ))}
-                <option value={NEW_OWNER}>New owner…</option>
-              </select>
-              {owner === NEW_OWNER ? (
-                <div className="space-y-1.5 pt-1.5">
-                  <Label htmlFor="newOwnerName">New owner name</Label>
-                  <Input
-                    id="newOwnerName"
-                    placeholder="Sam"
-                    autoComplete="off"
-                    value={newOwnerName}
-                    onChange={(e) => setNewOwnerName(e.target.value)}
-                  />
-                </div>
-              ) : null}
-              <p className="text-sm text-muted-foreground">
-                {preset === "admin"
-                  ? "Uploads belong to this owner. In the dashboard, an admin can still see every owner's files."
-                  : "Tokens under an owner only see that owner's files."}
-              </p>
-            </div>
-            <div className="space-y-1.5">
               <Label htmlFor="tokenPreset">Access</Label>
               <select
                 id="tokenPreset"
@@ -203,6 +167,16 @@ export function CreateTokenDialog({
               </select>
               <p className="text-sm text-muted-foreground">{hint}</p>
             </div>
+            <TokenOwnerField
+              token={token}
+              owners={owners}
+              defaultOwnerId={defaultOwnerId}
+              preset={preset}
+              owner={owner}
+              onOwnerChange={setOwnerChoice}
+              newOwnerName={newOwnerName}
+              onNewOwnerNameChange={setNewOwnerName}
+            />
             <details className="rounded-xl border border-border/80 bg-[#f7fbfe] p-3.5">
               <summary className="cursor-pointer text-sm font-medium">Set your own value</summary>
               <div className="space-y-1.5 pt-3">

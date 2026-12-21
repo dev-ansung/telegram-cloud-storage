@@ -667,6 +667,24 @@ archives, §17.2). Owner names are unique case-insensitively; owners
 are never deleted; no quota or transfer, and the only sharing is
 a short-lived capability link (§12.3–§12.5).
 
+**The owner is the isolation boundary; a token is not.** A new token
+under an existing owner reaches that owner's files, per its scopes,
+and omitting the owner at creation means the caller's own owner
+(§12.1) — so an app handed a fresh token under the operator's owner
+can read the operator's files. Separate apps and people get
+separate owners; `GET /api/me` verifies which owner a token got.
+`owner_default` ("Default") is seeded by migration 0006 on every
+install: pre-ownership files, sessions, and tokens were assigned
+to it (telemetry archives excepted), and bootstrap inserts default
+to it, so it normally holds the operator's personal files. There
+is no transfer API: moving a file between owners is a re-upload
+under the target owner — new file ID, references updated by the
+caller, old signed links live until the old copy is deleted or they
+expire. Preflight is same-owner, so bytes retransmit; global
+server-side dedup (§8.7) means identical chunks are not stored
+again. The app pattern (public/private owners, read, writer,
+invitation, ops tokens) lives in `GET /docs#ownership-pattern`.
+
 - **Normal listing is own-owner only, for everyone** — the admin
   included. The admin endpoints (§10.4) are the one all-owners view.
 - **Direct access by ID** (metadata, content, download URL, delete,
@@ -713,7 +731,11 @@ also returns the owner list. The bootstrap insert in
 
 `files:read` alone sees metadata, never bytes: content and signed
 links both need `files:download` (§11.1). Every preset that
-downloads carries it.
+downloads carries it. Scopes are not split finer: `files:download`
+also mints signed URLs and share aliases (§12.5), and
+`uploads:create` + `uploads:complete` — the pair that mints guest
+invitations (§12.4) — also creates and completes direct uploads.
+There is no read-without-minting or invitation-only scope.
 
 ### 12.2 Scopes
 

@@ -24,6 +24,10 @@ Machine contract: GET /openapi.json (OpenAPI 3.1, paths generated from
 the router). Human reference: GET /docs, same thing as GET /docs.md.
 This file is the flow and the gotchas; the spec is the field list.
 
+**Isolation rule: tokens do not create isolation; owners do.** A new
+token under an existing owner reaches that owner's files, per its
+scopes. A separate app or person needs a separate owner.
+
 Pages (not API): / simple files page, /dashboard admin (/admin
 redirects there), /request guest upload page. All unauthenticated
 HTML; they call this API with a token the person pastes in.

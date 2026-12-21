@@ -32,11 +32,19 @@ Fixes land on the latest release. There are no backported patches.
   bearer token with explicit scopes; there are no cookies, sessions,
   or passwords. Only a SHA-256 hash is stored, the plaintext is
   shown once, and revocation takes effect immediately.
-- **Owners separate files.** Each token belongs to one owner. The
+- **Owners separate files; tokens do not.** Each token belongs to
+  one owner, and a new token under an existing owner reaches that
+  owner's files, per its scopes — minting a token for an app or a
+  person isolates nothing unless they get their own owner. The
   normal file list shows only that owner's files — the admin's too —
   and another owner's file ID answers 404, the same as a file that
   does not exist. Telemetry archives are system-owned and
-  admin-only.
+  admin-only. `Default` (`owner_default`) is seeded on every
+  install: pre-ownership files and tokens were assigned to it, and
+  the bootstrap token lands there, so on most instances it holds
+  the operator's personal files. Treat it as personal, not shared.
+  The public/private owner-and-token pattern for an app is in
+  `GET /docs#ownership-pattern` on the instance.
 - **A full 12-scope token is root.** Whichever owner it belongs to,
   it can reach every file by ID, see all owners in the dashboard,
   manage tokens and bots, and read telemetry. Treat it as a
@@ -112,7 +120,7 @@ is admin. Scopes say *what*; the token's owner says *whose files*.
 | `uploads:complete` | Publish an upload | ✓ | ✓ | ✓ | — |
 | `uploads:cancel` | Cancel an upload | ✓ | ✓ | ✓ | — |
 | `files:read` | List and inspect own files, cleanup status — never bytes | ✓ | ✓ | ✓ | ✓ |
-| `files:download` | File content and signed download links | ✓ | ✓ | ✓ | ✓ |
+| `files:download` | File content, signed download links, and share aliases | ✓ | ✓ | ✓ | ✓ |
 | `files:delete` | Delete own files | ✓ | ✓ | — | — |
 | `channels:read` | List bots (including `chat_id`) and health | ✓ | — | — | — |
 | `channels:write` | Add or edit bots | ✓ | — | — | — |
@@ -121,7 +129,11 @@ is admin. Scopes say *what*; the token's owner says *whose files*.
 | `stats:read` | Instance-wide aggregate counts | ✓ | — | — | — |
 | **All 12 together** | Tokens, telemetry, admin files/metadata, dashboard, root access to every file by ID | ✓ | — | — | — |
 
-Not in the table: bot-pool and stats scopes are instance-wide (a
+Not in the table: scopes do not split finer than this —
+`files:download` cannot be had without minting signed URLs and
+share aliases, and the `uploads:create` + `uploads:complete` pair
+that mints guest invitations also uploads directly; there is no
+invitation-only scope. Bot-pool and stats scopes are instance-wide (a
 custom `channels:write` token manages everyone's bots); 11 of 12 is
 not admin; a signed link is outside the matrix — minting checked,
 using not, until expiry. Contracts: [TECHNICAL.md](./TECHNICAL.md)
@@ -200,8 +212,11 @@ Contracts in [TECHNICAL.md](./TECHNICAL.md); the short list:
 - **Single-copy storage.** Each chunk is one Telegram message, with
   no replication, and the database holds the only chunk maps.
 - **No quotas or ownership transfer** between owners — sharing is
-  short-lived capability links, not access grants — and
-  some scopes stay instance-wide: aggregate stats and bot-pool
+  short-lived capability links, not access grants. Moving a file to
+  another owner means re-uploading it under that owner: a new file
+  ID, old signed links still pointing at the old copy until it is
+  deleted (global dedup means Telegram usually stores no new
+  chunks). Some scopes stay instance-wide: aggregate stats and bot-pool
   management are not per-owner.
 - **Beta.** Load testing has not been done, backup/restore is
   documented rather than rehearsed, a second real MCP client and
@@ -219,7 +234,8 @@ separate instances.
   value blank, store the result in a password manager. A chosen
   value is for a token you genuinely must type.
 - One token per client, device, or agent, with only the scopes it
-  needs, under its own owner if it should not touch your files.
+  needs. A separate app or person gets a separate owner — a token
+  alone is not isolation. Confirm with `GET /api/me` after minting.
 - Never put tokens, bot tokens, signed links, or Telegram file URLs
   in logs, screenshots, issues, or public messages.
 - Revoke first, investigate second. The incident playbook — leaked

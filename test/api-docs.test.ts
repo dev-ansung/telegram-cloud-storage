@@ -213,6 +213,33 @@ describe("docs endpoints (§11.4)", () => {
     expect((await h.call("GET", "/dashboard/")).status).toBe(404);
   });
 
+  it("states the isolation rule where it is decided, matrix in /docs only", async () => {
+    const h = await makeDocsHarness();
+    // llms.txt: near the top, before the auth section an agent may skim.
+    const llms = (await h.call("GET", "/llms.txt")).text;
+    const rule = llms.indexOf("tokens do not create isolation; owners do");
+    expect(rule).toBeGreaterThan(-1);
+    expect(rule).toBeLessThan(llms.indexOf("## Auth"));
+    // The token-creation operation itself carries the warning, so a
+    // client generated from the spec sees it at the call site.
+    const create = specOperations.find((o) => o.key === "POST /api/tokens");
+    expect(String(create?.operation.description)).toContain("A new token is not isolation");
+    expect(String(create?.operation.description)).toContain("GET /api/me");
+    // /docs owns the app pattern; llms.txt and docs.md do not repeat it.
+    const docs = (await h.call("GET", "/docs")).text;
+    expect(docs).toContain('id="ownership-pattern"');
+    for (const row of [
+      "app_public",
+      "app_private",
+      "Guest invitations",
+      "no invitation-only scope",
+    ]) {
+      expect(docs, row).toContain(row);
+    }
+    expect(llms).not.toContain("app_public");
+    expect((await h.call("GET", "/docs.md")).text).not.toContain("app_public");
+  });
+
   it("writes no telemetry rows for static docs", async () => {
     const h = await makeDocsHarness();
     for (const path of ["/openapi.json", "/llms.txt", "/docs", "/docs.md", "/swagger"]) {
