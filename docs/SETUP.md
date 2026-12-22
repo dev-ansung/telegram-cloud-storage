@@ -151,7 +151,9 @@ bind first (DESIGN.md §12).
   cannot finish — it errors partway rather than refusing, and
   retries or failover lower the line. Use a Range client
   (≤25 chunks a request) or a paid plan; the bundled pages send a
-  plain GET, so they hit this.
+  plain GET, so they hit this. One exception: a published custom
+  alias of 10 MiB or less served from the edge cache fetches
+  nothing from Telegram (TECHNICAL.md §12.5).
 - **~1,900 small files a day, as arithmetic.** D1 allows 100,000
   rows written a day and a small unique upload costs 52 at four
   enabled bots: 100,000 / 52 ≈ 1,900. That is a ceiling, not a
@@ -161,7 +163,8 @@ bind first (DESIGN.md §12).
   items a five-minute run (a budget-stopped job stays due for the
   next run; only real failures back off), so removing a 640-chunk
   file's messages runs for hours. The file itself is hidden right
-  away.
+  away — except cached copies of a published alias, which may
+  serve for up to a day after deletion.
 
 ## Custom domains
 
@@ -230,7 +233,8 @@ application for `storage.example.com/dashboard` with your own email
 as the policy. Scope it to that path only: putting Access in front
 of `/api`, `/mcp`, or `/transfer` breaks API clients, agents, and
 signed links, which authenticate with tokens and cannot do a browser
-login. And it only means anything once `workers.dev` is off (above).
+login; in front of `/s/` it unpublishes your custom aliases, which
+are public by design (TECHNICAL.md §12.5). And it only means anything once `workers.dev` is off (above).
 
 ## Upgrading
 
@@ -278,17 +282,25 @@ most 10 per request or cron run, pruned past 30 days.
 - **A signed download link.** It works for anyone until it expires
   (15 minutes by default) and there is no per-link revocation. If
   waiting is not an option: delete the file, or rotate
-  `SIGNING_SECRET` — that invalidates **every** outstanding link at
-  once, signed and short alike, and touches nothing else. Logs
+  `SIGNING_SECRET` — that invalidates every outstanding signed
+  link and generated/guest name at once, and touches nothing else.
+  Published custom aliases survive it; revoke those by name. Logs
   won't attribute it: a signed link carries no token ID, so rotation
   is the real control, not investigation.
-- **A short link.** Revoke the name in the dialog that minted it (or
-  `POST /api/aliases/revoke`): new resolution stops at once, and the
-  name is never recycled. A signed URL already issued through it and
-  a guest session already redeemed run to their own short expiry —
-  rotate `SIGNING_SECRET`, delete the file, or cancel the session if
-  that window matters. The name may also sit in Cloudflare access
-  logs, since it rides in a URL path (SECURITY.md).
+- **A generated or guest short link.** Revoke the name in the dialog
+  that minted it (or `POST /api/aliases/revoke`): new resolution
+  stops at once, and the name is never recycled. A signed URL
+  already issued through it and a guest session already redeemed
+  run to their own short expiry — rotate `SIGNING_SECRET`, delete
+  the file, or cancel the session if that window matters. The name
+  may also sit in Cloudflare access logs, since it rides in a URL
+  path (SECURITY.md).
+- **A published custom alias.** It has no expiry and rotation does
+  not kill it: revoke it by name (`POST /api/aliases/revoke`) or
+  delete the file. There is no list endpoint, so keep your own
+  record of names you mint. Revoke/delete purges only the local
+  colo — other colos, browsers, and shared caches may serve their
+  copy for up to a day; nothing recalls those.
 - **An API token.** Revoke it in **Settings → Tokens** (or
   `DELETE /api/tokens/{id}`). Revocation is immediate; the value can
   never be reused. Then filter Cloudflare Workers Logs on that
@@ -301,7 +313,10 @@ most 10 per request or cron run, pruned past 30 days.
 - **The admin (root) token.** Mint a replacement first (the server
   refuses to revoke the last admin or the token you are using), switch
   to it, revoke the leaked one, rotate `SIGNING_SECRET`, and check
-  Workers Logs for token, bot, and file changes. If you no longer hold
+  Workers Logs for token, bot, and file changes. Published custom
+  aliases survive that rotation and cannot be listed — revoke any
+  name the attacker may have minted, if you know it, or delete the
+  files it could point at. If you no longer hold
   any admin token, mint one directly in D1 — see **Lost admin token**
   below.
 - **A bot token.** Revoke it at BotFather first — that is the real
@@ -368,11 +383,13 @@ throwaway database before you need it.
   instance.
 - **Lost master key.** Stored bot tokens are gone; re-enter bot tokens by hand. No rotation tool
   ([TECHNICAL.md](../TECHNICAL.md) §13.1).
-- **Changing `SIGNING_SECRET`** invalidates every outstanding link,
-  signed and short alike — short links are bound to the secret that
-  minted them and are never re-signed under a new one. Tokens and
-  stored files are unaffected. Applying migration `0009` does the
-  same to short links minted before it, by design; mint new ones.
+- **Changing `SIGNING_SECRET`** invalidates every outstanding signed
+  link and generated/guest name — those are bound to the secret
+  that minted them and are never re-signed under a new one.
+  Published custom aliases survive by design; revoke them by name
+  if they should stop. Tokens and stored files are unaffected.
+  Applying migration `0009` does the same to generated/guest names
+  minted before it, by design; mint new ones.
 - **D1 writes blocked for the day.** The free tier stops writes at
   100,000 rows/day (indexes count) until 00:00 UTC; reads and data
   are unaffected. Deploying code still works, applying a migration

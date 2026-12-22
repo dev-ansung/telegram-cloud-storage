@@ -15,9 +15,13 @@ export interface FileResponsePlan {
   contentLength: number;
   etag: string;
   forceDownload: boolean;
-  /** Signed downloads only: seconds until the capability expires.
+  /** Seconds a cache may hold this response. Signed downloads: the
+   *  capability's remaining life. Published aliases: one day.
    *  Bearer downloads leave this unset and stay uncacheable. */
   cacheMaxAgeSeconds?: number | null;
+  /** Who may cache: signed links are private (the URL is a secret),
+   *  published aliases are public, Range answers are no-store. */
+  cacheScope?: "private" | "public" | "no-store";
 }
 
 /**
@@ -49,13 +53,8 @@ export function downloadResponseHeaders(plan: FileResponsePlan): Record<string, 
       download: plan.forceDownload,
     }),
   };
-  if (plan.cacheMaxAgeSeconds != null) {
-    // Private, never shared: the URL is a bearer secret, so no CDN or
-    // proxy may store it. max-age is the capability's remaining life,
-    // so a browser copy dies when the link does (§9.2).
-    const maxAge = Math.max(0, Math.floor(plan.cacheMaxAgeSeconds));
-    headers["Cache-Control"] = `private, max-age=${maxAge}`;
-  }
+  const cacheControl = cacheControlFor(plan);
+  if (cacheControl) headers["Cache-Control"] = cacheControl;
   if (isScriptableType(plan.mimeType)) {
     // Opaque origin, no scripts: an uploaded page opened from a signed
     // link can render, but it cannot run or reach this origin's storage.
@@ -78,10 +77,8 @@ export function notModifiedHeaders(plan: FileResponsePlan): Record<string, strin
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
   };
-  if (plan.cacheMaxAgeSeconds != null) {
-    const maxAge = Math.max(0, Math.floor(plan.cacheMaxAgeSeconds));
-    headers["Cache-Control"] = `private, max-age=${maxAge}`;
-  }
+  const cacheControl = cacheControlFor(plan);
+  if (cacheControl) headers["Cache-Control"] = cacheControl;
   if (isScriptableType(plan.mimeType)) {
     headers["Content-Security-Policy"] = "sandbox";
   }
@@ -99,4 +96,19 @@ export function ifNoneMatchMatches(header: string, etag: string): boolean {
     .split(",")
     .map((tag) => tag.trim().replace(/^W\//, ""))
     .some((tag) => tag === "*" || tag === etag);
+}
+
+/**
+ * The one Cache-Control rule (§9.2, §12.5). Private is the default
+ * whenever a max-age is set: a signed URL is a bearer secret, so no
+ * CDN or proxy may store it, and max-age is the capability's
+ * remaining life so a browser copy dies when the link does. Public
+ * is opt-in per plan, only for published aliases. No max-age and no
+ * scope means no header — bearer downloads stay uncacheable.
+ */
+function cacheControlFor(plan: FileResponsePlan): string | null {
+  if (plan.cacheScope === "no-store") return "no-store";
+  if (plan.cacheMaxAgeSeconds == null) return null;
+  const maxAge = Math.max(0, Math.floor(plan.cacheMaxAgeSeconds));
+  return `${plan.cacheScope ?? "private"}, max-age=${maxAge}`;
 }

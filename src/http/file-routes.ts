@@ -1,8 +1,10 @@
 // Upload, file, cleanup, and stats routes (TECHNICAL.md §11.1).
 // Scoped bearer token required; handlers call storage services only.
 
+import { listCustomAliasesForFile } from "../db/share-aliases";
 import { getCleanupJobStatus } from "../storage/cleanup-service";
 import { createDownloadUrl, serveDownload } from "../storage/download-service";
+import { purgePublicAlias } from "../storage/edge-cache";
 import { deleteFile, getFileInfo, getStorageStats, listFiles } from "../storage/file-service";
 import { type PreflightPart, preflightUpload } from "../storage/preflight";
 import { singleUploadTooLarge, uploadSingleFile } from "../storage/single-upload";
@@ -151,7 +153,13 @@ export async function createDownloadUrlRoute({
 
 export async function deleteFileRoute({ request, ctx, params }: HandlerArgs): Promise<Response> {
   await requireAuth(request, ctx, "files:delete");
-  const result = await deleteFile(ctx, routeParam(params, "id"));
+  const fileId = routeParam(params, "id");
+  // Published names first: after deletion the rows no longer point
+  // at the file, and this colo's edge copies should go with it.
+  const published = await listCustomAliasesForFile(ctx.db, fileId).catch(() => []);
+  const result = await deleteFile(ctx, fileId);
+  const origin = new URL(request.url).origin;
+  await Promise.all(published.map((alias) => purgePublicAlias(ctx.edgeCache, origin, alias)));
   return jsonResponse(result, 202);
 }
 

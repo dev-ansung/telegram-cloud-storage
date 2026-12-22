@@ -8,6 +8,7 @@ import { toast } from "sonner";
 
 export interface MemorableShareLink extends ShareLink {
   alias: string;
+  custom?: boolean;
 }
 
 /** How one dialog mints and revokes its short link (§12.5). Custom
@@ -82,7 +83,11 @@ export function MemorableLink({
       if (!current) return;
       await source.revoke(current.alias);
       onRevoked();
-      toast.success("Short link revoked. The signed link still works until it expires.");
+      toast.success(
+        current.custom
+          ? "Name revoked. Cached copies may serve for up to a day."
+          : "Short link revoked. The signed link still works until it expires.",
+      );
     });
 
   if (choosing) {
@@ -100,7 +105,8 @@ export function MemorableLink({
             spellCheck={false}
           />
           <p className="text-xs text-muted-foreground">
-            Lowercase letters, digits, and hyphens. A name is never reused, even after it expires.
+            Lowercase letters, digits, and hyphens. A name is never reused, even after you revoke
+            it.
           </p>
         </div>
         <div className="flex items-start gap-2">
@@ -110,7 +116,8 @@ export function MemorableLink({
             onCheckedChange={(v) => setIsPublic(v === true)}
           />
           <Label htmlFor={publicId} className="font-normal">
-            This name is public — anyone who guesses it can download this file until it expires.
+            Publish this file — anyone who knows the name can download it, with no expiry, until you
+            revoke the name or delete the file. Cached copies may serve for up to a day after that.
           </Label>
         </div>
         {error ? <p className="text-sm text-destructive">{error}</p> : null}
@@ -120,7 +127,7 @@ export function MemorableLink({
             disabled={busy || !isPublic || name.trim().length < 3}
             onClick={() => void mint(name.trim().toLowerCase())}
           >
-            Create public link
+            Publish
           </Button>
           <Button variant="ghost" disabled={busy} onClick={() => setChoosing(false)}>
             Cancel
@@ -154,7 +161,7 @@ export function MemorableLink({
               disabled={busy}
               onClick={() => void revoke()}
             >
-              Revoke short link
+              {current.custom ? "Revoke name" : "Revoke short link"}
             </Button>
           </>
         )}

@@ -49,7 +49,7 @@ function fakeStorage(): SecretStorage {
 }
 
 describe("signing-secret rotation (§12.5)", () => {
-  it("rotation revokes download, custom, and guest aliases; new mints work", async () => {
+  it("rotation revokes generated and guest aliases, published names stand; new mints work", async () => {
     const { h, alice } = await setupOwnership();
     const { fileId } = await uploadAs(h, alice.token, "a.txt", utf8("rotate me"));
     const download = minted(await mintDownloadAlias(h, alice.token, fileId)).alias;
@@ -58,7 +58,7 @@ describe("signing-secret rotation (§12.5)", () => {
     ).alias;
     const guest = minted(await mintGuestAliasHttp(h, alice.token)).alias;
     const signed = (await h.call("GET", `/s/${download}`)).headers.get("location") as string;
-    expect((await h.call("GET", `/s/${custom}`)).status).toBe(302);
+    expect((await h.call("GET", `/s/${custom}`)).status).toBe(200);
     expect((await h.call("GET", `/u/${guest}`)).status).toBe(302);
 
     // The row binds a generation, never the secret or a capability.
@@ -70,9 +70,13 @@ describe("signing-secret rotation (§12.5)", () => {
     // One generic 404 for every old name — claims minted under the old
     // secret are never re-signed under the new one — and the signed
     // URL issued before rotation is dead too, as it always was.
-    for (const path of [`/s/${download}`, `/s/${custom}`, `/u/${guest}`]) {
+    for (const path of [`/s/${download}`, `/u/${guest}`]) {
       expect(publicAnswer(await h.call("GET", path)), path).toEqual(GENERIC_404);
     }
+    // Published names re-sign nothing: rotation is not their off switch.
+    const still = await h.call("GET", `/s/${custom}`);
+    expect(still.status).toBe(200);
+    expect(still.text).toBe("rotate me");
     expect((await h.call("GET", signed)).status).toBe(401);
 
     // Tokens are untouched: names minted under the new secret work.
@@ -93,9 +97,7 @@ describe("signing-secret rotation (§12.5)", () => {
   it("a pre-0009 row (NULL generation) fails closed and stays taken", async () => {
     const { h, alice } = await setupOwnership();
     const { fileId } = await uploadAs(h, alice.token, "a.txt", utf8("old row"));
-    const alias = minted(
-      await mintDownloadAlias(h, alice.token, fileId, { alias: "minted-before", public: true }),
-    ).alias;
+    const alias = minted(await mintDownloadAlias(h, alice.token, fileId)).alias;
     expect((await h.call("GET", `/s/${alias}`)).status).toBe(302);
     await sql(h, "UPDATE share_aliases SET key_generation = NULL WHERE alias = ?", alias);
     expect(publicAnswer(await h.call("GET", `/s/${alias}`))).toEqual(GENERIC_404);

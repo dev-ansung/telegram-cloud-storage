@@ -31,14 +31,16 @@ export interface DownloadPlan {
   etag: string;
   /** True when `?download=1`: force an attachment disposition. */
   forceDownload: boolean;
-  /** Signed downloads only: capability seconds remaining (§9.2). */
+  /** Cache lifetime seconds (§9.2 signed, §12.5 published). */
   cacheMaxAgeSeconds: number | null;
+  cacheScope?: "private" | "public" | "no-store";
 }
 
 /** Conditional-request inputs a download route forwards. */
 export interface DownloadConditional {
   ifNoneMatch?: string | null;
   cacheMaxAgeSeconds?: number | null;
+  cacheScope?: "private" | "public" | "no-store";
 }
 
 /**
@@ -78,6 +80,7 @@ export async function planDownload(
     etag,
     forceDownload,
     cacheMaxAgeSeconds: conditional.cacheMaxAgeSeconds ?? null,
+    cacheScope: conditional.cacheScope,
   };
   // Precondition order (RFC 9110 §13.2.2): If-None-Match before
   // Range/If-Range. Access and existence are already settled above,

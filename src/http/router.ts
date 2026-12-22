@@ -7,6 +7,7 @@
 
 import { type AppContext, type Env, buildContext } from "../context";
 import { type WaitUntil, withRequestLog } from "../observability";
+import type { EdgeCache } from "../storage/edge-cache";
 import { withCors } from "./cors";
 import { errorResponseFor, notFound } from "./errors";
 import { publicRoute } from "./public-routes";
@@ -16,6 +17,7 @@ export interface RouterDeps {
   telegramFactory?: AppContext["telegramFactory"];
   now?: () => Date;
   waitUntil?: WaitUntil;
+  edgeCache?: EdgeCache | null;
 }
 
 /**
@@ -45,7 +47,7 @@ export async function handleRequest(
   const requestId = crypto.randomUUID();
   let ctx: AppContext;
   try {
-    ctx = await buildContext(env, { ...deps, requestId });
+    ctx = await buildContext(env, { ...deps, requestId, waitUntil: deps?.waitUntil });
   } catch (error) {
     return withCors(errorResponseFor(error, requestId));
   }

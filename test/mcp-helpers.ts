@@ -73,7 +73,10 @@ export async function makeMcpHarness(): Promise<McpHarness> {
       headers["Content-Type"] ??= "application/json";
     }
     const request = new Request(`https://storage.example.com${path}`, { method, headers, body });
-    const response = await handleRequest(request, env, { telegramFactory: factory });
+    const response = await handleRequest(request, env, {
+      telegramFactory: factory,
+      edgeCache: testEnv.edgeCache,
+    });
     const text = await response.text();
     let json: Record<string, unknown> = {};
     try {

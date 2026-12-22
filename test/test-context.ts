@@ -9,6 +9,7 @@ import type { AppContext } from "../src/context";
 import { base64Encode, randomBytes } from "../src/crypto/utils";
 import { RequestLog } from "../src/observability";
 import { createChannel } from "../src/pool/service";
+import type { EdgeCache } from "../src/storage/edge-cache";
 import { createTestDb } from "./helpers";
 import { MockTelegramServer } from "./mock-telegram";
 
@@ -17,8 +18,26 @@ export const TEST_BOT_TOKEN_V2 = "mock-bot-token-1-rotated";
 export const TEST_BOT_ID = 1001;
 export const TEST_CHAT_ID = "-1000000001";
 
+/** In-memory Workers Cache API stand-in: one colo, clone on read/write. */
+export function makeFakeEdgeCache(): EdgeCache & { entries: Map<string, Response> } {
+  const entries = new Map<string, Response>();
+  return {
+    entries,
+    async match(key) {
+      return entries.get(key)?.clone();
+    },
+    async put(key, response) {
+      entries.set(key, response.clone());
+    },
+    async delete(key) {
+      return entries.delete(key);
+    },
+  };
+}
+
 export interface TestEnv {
   ctx: AppContext;
+  edgeCache: ReturnType<typeof makeFakeEdgeCache>;
   mock: MockTelegramServer;
   db: D1Database;
   /** Base64 master key the ctx was built from, so router Envs can match it. */
@@ -34,6 +53,7 @@ export async function makeTestEnv(chunkSize = 16): Promise<TestEnv> {
   const masterKeyB64 = base64Encode(randomBytes(32));
   const master = await importMasterKeyMaterial(masterKeyB64);
   const log = new RequestLog(crypto.randomUUID());
+  const edgeCache = makeFakeEdgeCache();
   const ctx: AppContext = {
     db,
     config: {
@@ -63,8 +83,9 @@ export async function makeTestEnv(chunkSize = 16): Promise<TestEnv> {
         options?.channelId ?? null,
       ),
     now: () => new Date(),
+    edgeCache,
   };
-  return { ctx, mock, db, masterKeyB64 };
+  return { ctx, mock, db, masterKeyB64, edgeCache };
 }
 
 export async function makeTestChannel(

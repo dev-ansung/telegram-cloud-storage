@@ -77,12 +77,13 @@ export async function mintUploadInvitation(
 export interface AliasLink {
   alias: string;
   url: string;
-  expires_at: string;
+  /** Null for a published chosen name: no expiry. */
+  expires_at: string | null;
   custom: boolean;
   max_size_bytes?: number;
 }
 
-/** Mint a short download link; a chosen name is explicitly public. */
+/** Mint a short download link; a chosen name publishes the file. */
 export async function mintDownloadAlias(
   token: string,
   fileId: string,

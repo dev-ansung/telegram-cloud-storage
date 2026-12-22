@@ -58,8 +58,9 @@ telemetry removal). The CHANGELOG's Unreleased entry is the diff.
   single guest upload, and short-lived — and anyone holding it can
   use it until it expires. Minting one is ownership-checked; using
   one is not, which is what makes a link shareable. There is no
-  per-link revocation; a short link's name can be revoked (§12.5),
-  the capability underneath cannot. A signed download is privately
+  per-link revocation; a generated or guest name can be revoked
+  (§12.5), the capability underneath cannot. A chosen name is
+  different: it publishes the file (below). A signed download is privately
   cacheable by the receiving browser until the link expires
   (`Cache-Control: private`, §9.2) — never by a shared cache — and
   deletion or revocation cannot purge that copy early.
@@ -89,8 +90,9 @@ telemetry removal). The CHANGELOG's Unreleased entry is the diff.
   of them is about `GN/2^64.04` while that is small. A link lives 15
   minutes by default: at a sustained million guesses a second, far
   beyond what one Worker will serve, that is about 5×10⁻¹¹ against
-  one live name and 2×10⁻⁹ against fifty (one owner's cap; more
-  owners scale it linearly). Guesses write no database rows and
+  one live name and 2×10⁻⁹ against fifty (one owner's
+  generated/guest cap; more owners scale it linearly; published
+  chosen names are outside this arithmetic — guessable on purpose). Guesses write no database rows and
   learn nothing — missing, expired, revoked, wrong-type, and
   rotated-away names are one generic 404. Raising
   `DOWNLOAD_TTL_SECONDS` to its 24-hour cap widens the window
@@ -101,13 +103,27 @@ telemetry removal). The CHANGELOG's Unreleased entry is the diff.
   shipped configs (§17) — an edited or pre-existing config may
   differ, so check yours ([docs/SETUP.md](docs/SETUP.md#upgrading)).
   That matters beyond aliases: URLs here also carry `?token=`
-  signed capabilities and `?filename=`. Chosen names are guessable
-  by construction:
-  downloads only, behind an explicit public opt-in, never for guest
-  uploads. Names are never recycled — expired and revoked names stay
-  taken — and revoking a name stops future resolution, not a signed
-  URL already issued or a session already redeemed
+  signed capabilities and `?filename=`. Names are never recycled —
+  expired and revoked names stay taken — and revoking a generated
+  or guest name stops future resolution, not a signed URL already
+  issued or a session already redeemed
   ([TECHNICAL.md](./TECHNICAL.md) §12.5).
+- **A chosen name publishes the file.** Guessable by construction,
+  downloads only, behind an explicit public opt-in, never for guest
+  uploads — and then it is public in full: bytes directly at
+  `/s/name`, no expiry until revoked or the file is deleted,
+  `Cache-Control: public, max-age=86400`, edge-cached up to
+  10 MiB (larger: `max-age=0, must-revalidate`; Range `206` is
+  `no-store` and uncached), scriptable types still sandboxed with
+  `nosniff`. It survives `SIGNING_SECRET` rotation — revoking by
+  name is the off switch, and there is no list endpoint, so a name
+  you forget is a name you cannot revoke except by deleting the
+  file. Revoke or delete purges only the local colo; other colos,
+  browsers, and shared caches may serve their copy for up to a
+  day. Publish only what may stay public for that long, plus a
+  day. Limits are a separate pool: 10,000 live and 1,000 created
+  per day per owner, against 50/200 for generated and guest names
+  together (§12.5).
 - **Bot tokens are encrypted at rest** (AES-256-GCM under your
   master key) and never returned by the API, written to a log, or
   put in errors. Log lines record route templates and internal IDs,
@@ -148,7 +164,8 @@ that mints guest invitations also uploads directly; there is no
 invitation-only scope. Bot-pool and stats scopes are instance-wide (a
 custom `channels:write` token manages everyone's bots); 11 of 12 is
 not admin; a signed link is outside the matrix — minting checked,
-using not, until expiry. Contracts: [TECHNICAL.md](./TECHNICAL.md)
+using not, until expiry — and a published chosen name is outside
+it until revoked. Contracts: [TECHNICAL.md](./TECHNICAL.md)
 §11–§12.
 
 ## Trust boundaries
@@ -185,9 +202,10 @@ Read these before storing anything that matters.
 
 Contracts in [TECHNICAL.md](./TECHNICAL.md); the short list:
 
-- `nosniff`/`no-referrer` on file responses; scriptable types
-  (HTML/XML/SVG/XHTML) sandboxed in an opaque origin, media and PDF
-  left playable ([§9](./TECHNICAL.md#9-downloads-and-range)).
+- `nosniff`/`no-referrer` on file responses, published aliases
+  included; scriptable types (HTML/XML/SVG/XHTML) sandboxed in an
+  opaque origin, media and PDF left playable
+  ([§9](./TECHNICAL.md#9-downloads-and-range)).
 - Read scopes never mint write credentials or return bytes ([§12.3](./TECHNICAL.md#123-signed-transfer-capabilities)).
 - No per-request history rows in D1; only Telegram calls the client
   gave up on (failover-recovered ones included), at most 10 per
@@ -226,21 +244,24 @@ Contracts in [TECHNICAL.md](./TECHNICAL.md); the short list:
   else's, and guests have no preflight. Timing is not equalized;
   owners are trusted parties, not hostile tenants.
 - **No key rotation tool.** One master key, one signing secret.
-  Changing the signing secret breaks every outstanding link, signed
-  and short alike: alias rows carry a domain-separated HMAC of the
-  secret that minted them — never the secret — and stop resolving
-  under a new one. That HMAC also lets a database reader test guesses
-  at a weak, hand-chosen secret offline, which is one more reason to
-  use a generated one. Losing the master key loses the stored bot
-  tokens. Back both secrets up offline.
+  Changing the signing secret breaks every outstanding signed link
+  and generated/guest name: those alias rows carry a
+  domain-separated HMAC of the secret that minted them — never the
+  secret — and stop resolving under a new one. Published chosen
+  names survive rotation by design; revoke them by name. That HMAC
+  also lets a database reader test guesses at a weak, hand-chosen
+  secret offline, which is one more reason to use a generated one.
+  Losing the master key loses the stored bot tokens. Back both
+  secrets up offline.
 - **Single-copy storage.** Each chunk is one Telegram message, with
   no replication, and the database holds the only chunk maps.
 - **No quotas or ownership transfer** between owners — sharing is
-  short-lived capability links, not access grants. Moving a file to
-  another owner means re-uploading it under that owner: a new file
-  ID, old signed links still pointing at the old copy until it is
-  deleted (global dedup means Telegram usually stores no new
-  chunks). Some scopes stay instance-wide: aggregate stats and bot-pool
+  short-lived capability links plus published chosen names, not
+  access grants. Moving a file to another owner means re-uploading
+  it under that owner: a new file ID, old signed links and
+  published aliases still pointing at the old copy until it is
+  deleted or they are revoked (global dedup means Telegram usually
+  stores no new chunks). Some scopes stay instance-wide: aggregate stats and bot-pool
   management are not per-owner.
 - **Beta.** Load testing has not been done, backup/restore is
   documented rather than rehearsed, a second real MCP client and

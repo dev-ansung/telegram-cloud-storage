@@ -41,14 +41,14 @@ const ROWS: Array<[string, string, string]> = [
   [
     "POST",
     "/api/files/:id/share-alias",
-    "Short typeable download link; {alias, public:true} for a chosen public name (files:download)",
+    "Short typeable download link; {alias, public:true} publishes under a chosen name, no expiry (files:download)",
   ],
   ["POST", "/api/upload-invitations/alias", "Short typeable guest link, generated only"],
   ["POST", "/api/aliases/revoke", "Revoke a short link by {alias}"],
   [
     "GET",
     "/s/:alias, /u/:alias",
-    "Resolve a short link into its signed path; generic 404 otherwise",
+    "Generated name: 302 to signed path. Chosen name: published bytes, publicly cached. Generic 404 otherwise",
   ],
   [
     "GET, HEAD",

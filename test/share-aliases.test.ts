@@ -147,8 +147,11 @@ describe("custom download aliases (§12.5)", () => {
     );
     expect(alias).toBe("vacation-2026");
     expect(json.custom).toBe(true);
-    const location = (await h.call("GET", "/s/vacation-2026")).headers.get("location") as string;
-    expect((await h.call("GET", location)).text).toBe("vacation");
+    expect(json.expires_at).toBeNull();
+    const published = await h.call("GET", "/s/vacation-2026");
+    expect(published.status).toBe(200);
+    expect(published.text).toBe("vacation");
+    expect(published.headers.get("cache-control")).toBe("public, max-age=86400");
     for (const bad of ["api", "dashboard", "a--b", "ab", "-abc"]) {
       const res = await mintDownloadAlias(h, alice.token, fileId, { alias: bad, public: true });
       expect(res.status, bad).toBe(400);
@@ -166,8 +169,7 @@ describe("custom download aliases (§12.5)", () => {
     ]);
     expect([a.status, b.status].sort()).toEqual([201, 409]);
     const winner = a.status === 201 ? "one" : "two";
-    const location = (await h.call("GET", "/s/shared-name")).headers.get("location") as string;
-    expect((await h.call("GET", location)).text).toBe(winner);
+    expect((await h.call("GET", "/s/shared-name")).text).toBe(winner);
 
     // Globally unique across types, and tombstones keep the name: an
     // old URL can never reach unrelated content.
@@ -226,9 +228,10 @@ describe("alias authorization and limits (§12.5)", () => {
     const { fileId } = await uploadAs(h, alice.token, "a.txt", utf8("alice"));
     await seedAliases(h, alice.ownerId, 50, { expiresAt: future(), prefix: "active" });
     expect((await mintDownloadAlias(h, alice.token, fileId)).status).toBe(429);
+    // Published names have their own, larger pool.
     expect(
       (await mintDownloadAlias(h, alice.token, fileId, { alias: "one-more", public: true })).status,
-    ).toBe(429);
+    ).toBe(201);
     expect((await mintGuestAlias(h, alice.token)).status).toBe(429);
     // Another owner is untouched; expiry frees the active cap.
     expect((await mintGuestAlias(h, bob.token)).status).toBe(201);

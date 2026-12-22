@@ -12,6 +12,7 @@ import {
   isMessageToDeleteNotFound,
   sanitizeTelegramDescription,
 } from "./errors";
+import { cachedFilePath, forgetFilePath, rememberFilePath } from "./file-path-cache";
 import { Semaphore } from "./semaphore";
 import type {
   BotChat,
@@ -268,14 +269,41 @@ export class TelegramClient implements TelegramApi {
   }
 
   async downloadFileBytes(fileId: string, signal?: AbortSignal): Promise<Uint8Array> {
-    const file = await this.getFile(fileId, signal);
     const started = Date.now();
+    // file_path cache (§9.1): a hit skips getFile. A stale path
+    // fails the fetch, is forgotten, and retries once fresh.
+    const cached = cachedFilePath(this.#token, fileId);
+    if (cached !== null) {
+      try {
+        return await this.#fetchFilePath(cached, signal, started);
+      } catch (error) {
+        if (isCancelled(signal, error)) throw error;
+        forgetFilePath(this.#token, fileId);
+      }
+    }
+    const file = await this.getFile(fileId, signal);
     if (!file.file_path) {
       this.#attempt("downloadFileBytes", 0, started, "error", "invalid_resource");
       throw new TelegramError("invalid_resource", "Telegram file has no downloadable path");
     }
-    // The file URL contains the bot token and stays server-side (§2 rule 10).
-    const url = `${this.#apiBase}/file/bot${this.#token}/${file.file_path}`;
+    rememberFilePath(this.#token, fileId, file.file_path);
+    try {
+      return await this.#fetchFilePath(file.file_path, signal, started);
+    } catch (error) {
+      if (!isCancelled(signal, error)) forgetFilePath(this.#token, fileId);
+      throw error;
+    }
+  }
+
+  /** Fetch bytes from one file_path. The URL carries the bot token
+   *  and stays server-side (§2 rule 10); failures are classified,
+   *  never raw. */
+  async #fetchFilePath(
+    filePath: string,
+    signal: AbortSignal | undefined,
+    started: number,
+  ): Promise<Uint8Array> {
+    const url = `${this.#apiBase}/file/bot${this.#token}/${filePath}`;
     let response: Response;
     try {
       response = await fetch(url, { signal: withTimeout(signal, this.#timeoutMs) });

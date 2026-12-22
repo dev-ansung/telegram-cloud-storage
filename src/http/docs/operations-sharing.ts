@@ -32,8 +32,11 @@ const INVITE_SCOPES =
   "Scopes: uploads:create and uploads:complete — the guest will do both. " +
   "Always the caller's own owner, root included; there is no owner parameter.";
 const ALIAS_LIMITS =
-  "429 over 50 live or 200 per rolling day for the owner; 503 only if five " +
-  "generated names in a row collide.";
+  "Generated names: 429 over 50 live or 200 per rolling day for the owner; " +
+  "503 only if five generated names in a row collide.";
+const CUSTOM_LIMITS =
+  "Published names have their own pool: 10,000 live, 1,000 created per " +
+  "rolling day, per owner.";
 
 function redirect(description: string): JsonObject {
   return {
@@ -142,13 +145,17 @@ export const SHARING_OPERATIONS: Record<string, JsonObject> = {
     tag: "Sharing",
     summary: "Mint a short download link",
     description: [
-      "Scope: files:download. A typeable name for the same claims the signed link",
-      "would carry — same expiry, revocable, never recycled. Empty body generates a",
-      "name (about 64 bits inside the short window, a convenience mode, not a signed",
-      "link's unguessability). A chosen name is guessable by construction, so it",
-      "needs public: true; 409 alias_taken covers live, expired, and revoked names",
-      "alike.",
+      "Scope: files:download. Empty body generates a typeable name for the same",
+      "claims the signed link would carry — same expiry, revocable, never",
+      "recycled, about 64 bits inside the short window. A chosen name with",
+      "public: true publishes the file: bytes served directly at /s/name, no",
+      "expiry until the name is revoked or the file deleted, publicly cached",
+      "(Cache-Control: public, max-age=86400; edge cache up to 10 MiB). Anyone",
+      "who knows the name can download it; revoking cannot purge other colos or",
+      "shared caches, which may serve for up to a day. 409 alias_taken covers",
+      "live, expired, and revoked names alike.",
       ALIAS_LIMITS,
+      CUSTOM_LIMITS,
     ].join(" "),
     auth: scoped("files:download"),
     parameters: [pathParam("id", "File ID.")],
@@ -159,7 +166,7 @@ export const SHARING_OPERATIONS: Record<string, JsonObject> = {
             "Chosen name: 3-64 lowercase letters, digits, and single interior " +
               "hyphens, not reserved. Omit to generate.",
           ),
-          public: bool("Required true with alias: anyone who guesses it can download."),
+          public: bool("Required true with alias: publishes the file under that name, no expiry."),
         },
         ["alias", "public"],
       ),
@@ -197,8 +204,9 @@ export const SHARING_OPERATIONS: Record<string, JsonObject> = {
       "download name, uploads:create for a guest name. The minter's owner, the " +
       "file's owner, or root; everyone else gets the same 404 as a name that " +
       "never existed. Future resolution stops; a signed URL already issued and " +
-      "a guest session already redeemed run to their own expiry. The name is " +
-      "in the body, not a logged path.",
+      "a guest session already redeemed run to their own expiry, and cached " +
+      "copies of a published name may serve for up to a day (this colo is " +
+      "purged). The name is in the body, not a logged path.",
     auth: {
       security: [{ bearerAuth: [] }],
       "x-auth": "bearer",
@@ -213,16 +221,49 @@ export const SHARING_OPERATIONS: Record<string, JsonObject> = {
   "GET /s/{alias}": op({
     id: "resolveDownloadAlias",
     tag: "Sharing",
-    summary: "Follow a short download link",
+    summary: "Follow a short download link, or fetch a published file",
     description:
-      "The name is the credential. Redirects into the signed download path with " +
-      "the alias's stored expiry exactly — resolution never renews anything. " +
+      "Generated name: the name is the credential; 302 into the signed download " +
+      "path at the alias's stored expiry exactly, no-store — resolution never " +
+      "renews anything. Chosen public name: the file's bytes directly, " +
+      "Cache-Control: public, max-age=86400, ETag/If-None-Match 304, single " +
+      "Range as 206 no-store (never cached), edge-cached up to 10 MiB. " +
       "Missing, malformed, expired, revoked, wrong type, and a file no longer " +
-      "active are one generic 404; the resolver is no oracle.",
+      "active are one generic 404; the resolver is no oracle. A cached " +
+      "published copy may answer for up to a day after revoke or delete.",
     auth: capability("alias"),
-    parameters: [pathParam("alias", "Short name. Case is folded; names are lowercase.")],
+    parameters: [
+      pathParam("alias", "Short name. Case is folded; names are lowercase."),
+      headerParam("Range", "Single byte range; published names only.", false),
+      headerParam("If-None-Match", "ETag revalidation; published names only.", false),
+    ],
     responses: {
-      "302": redirect("Into /transfer/downloads/… with a signed capability."),
+      "200": {
+        description: "Published file bytes (chosen public name).",
+        headers: {
+          "Cache-Control": { description: "public, max-age=86400.", schema: str() },
+          ETag: { description: "Strong validator, the file ID.", schema: str() },
+        },
+        content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } },
+      },
+      "206": { description: "Published range, no-store, never cached." },
+      "302": redirect("Generated name: into /transfer/downloads/… signed."),
+      "304": { description: "ETag still current (published name)." },
+      ...errs(404, 416),
+    },
+  }),
+  "HEAD /s/{alias}": op({
+    id: "headDownloadAlias",
+    tag: "Sharing",
+    summary: "Headers for a short download link or published file",
+    description:
+      "Same resolution as GET /s/{alias} without a body: 302 for a generated " +
+      "name, published headers for a chosen public name.",
+    auth: capability("alias"),
+    parameters: [pathParam("alias", "Short name.")],
+    responses: {
+      "200": { description: "Published file headers." },
+      "302": redirect("Generated name: into /transfer/downloads/… signed."),
       ...errs(404),
     },
   }),

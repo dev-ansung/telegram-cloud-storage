@@ -85,7 +85,12 @@ export function FileActions({
               allowCustom: true,
               mint: async (custom) => {
                 const res = await mintDownloadAlias(token, f.file_id, custom);
-                return { alias: res.alias, url: absUrl(res.url), expiresAt: res.expires_at };
+                return {
+                  alias: res.alias,
+                  url: absUrl(res.url),
+                  expiresAt: res.expires_at,
+                  custom: res.custom,
+                };
               },
               revoke: (alias) => revokeAlias(token, alias),
             }}

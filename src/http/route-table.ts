@@ -121,7 +121,7 @@ export const ROUTES: RouteEntry[] = [
   { methods: ["POST"], pattern: ["api", "aliases", "revoke"], handler: revokeAliasRoute },
   // Memorable links (§12.5): :alias — a log line records the
   // pattern only, never the secret in the path.
-  { methods: ["GET"], pattern: ["s", ":alias"], handler: resolveDownloadAliasRoute },
+  { methods: ["GET", "HEAD"], pattern: ["s", ":alias"], handler: resolveDownloadAliasRoute },
   { methods: ["GET"], pattern: ["u", ":alias"], handler: resolveGuestAliasRoute },
   { methods: ["DELETE"], pattern: ["api", "files", ":id"], handler: deleteFileRoute },
   { methods: ["GET"], pattern: ["api", "files", ":id", "metadata"], handler: fileMetadataRoute },

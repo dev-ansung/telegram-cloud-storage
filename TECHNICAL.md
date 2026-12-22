@@ -11,8 +11,9 @@ One Worker (API, two pages, MCP, cron), one D1, a bot pool storing
 bytes as documents in private channels — normally one shared
 channel. Hosted Bot API only ([DESIGN.md](./DESIGN.md#1-requirements-single-operator-single-copy-no-server) §1).
 
-Sharing is short-lived capability links (§12.3–§12.5), nothing
-standing. Not built: persistent ACLs/quotas/ownership transfer,
+Sharing is short-lived capability links (§12.3–§12.5), plus
+published custom aliases — standing public names until revoked.
+Not built: persistent ACLs/quotas/ownership transfer,
 replication, ambiguous-send reconciliation, key-rotation tooling,
 health polling, alerting (§10.3, §12, §13, §18.4).
 
@@ -209,10 +210,11 @@ Migrations are the schema; this is only a map. Entity diagram:
 tokens, sessions, files), `0007_guest_uploads`
 (`upload_invitations`, §12.4), `0008_share_aliases` (memorable-link
 names and tombstones, §12.5), `0009_alias_key_generation` (the
-signing-secret generation each name was minted under; rows from
-before it stay NULL and fail closed, never backfilled — names live
-15 minutes by default, 24 hours at the cap, and their tombstones
-stay), `0010_token_suffix`, `0011_telemetry_indexes`,
+signing-secret generation each generated/guest name was minted
+under; rows from before it stay NULL and fail closed, never
+backfilled — those names live 15 minutes by default, 24 hours at
+the cap, and their tombstones stay; published custom names carry
+no generation binding, §12.5), `0010_token_suffix`, `0011_telemetry_indexes`,
 `0012_telegram_errors` (drops the telemetry tables, §17). Upgrade
 order depends on what is pending (procedure:
 [docs/SETUP.md](docs/SETUP.md)): with prior migrations in, deploy
@@ -234,7 +236,7 @@ not merge historical duplicates. 0006 seeds a `Default` owner
 | `upload_sessions`, `upload_session_candidates`, `upload_part_assignments`, `upload_parts` | Session state (incl. creator token, nullable), candidate snapshot, part→bot map, accepted staging parts |
 | `owners`, `api_tokens`, `idempotency_keys` | Owners (§12); token hashes/scopes/owner; upload idempotency, part reservations, dedup claims |
 | `upload_invitations` | One redemption row per guest link: reserved session, guest-secret hash, fingerprint (§12.4) |
-| `share_aliases` | One row per memorable name, ever: type, owner, claims or tombstone (§12.5) |
+| `share_aliases` | One row per memorable name, ever: type, owner, capability claims, published target, or tombstone (§12.5) |
 | `cleanup_jobs`, `cleanup_job_items` | Durable deletion work (§10.2) |
 | `telegram_errors` | Telegram calls the client gave up on (§17.2) |
 
@@ -506,17 +508,20 @@ encrypted (§13.1).
 
 ## 9. Downloads and Range
 
-Two doors, same service: `GET|HEAD /api/files/{id}/content`
-(bearer, `files:download`) and `GET|HEAD /transfer/downloads/{id}`
-(signed link, `DOWNLOAD_TTL_SECONDS`, default 900). Only `active`
-files are visible; anything else is 404. `?download=1` forces
-`attachment` **on the signed route only**; playable types (video,
-audio, image, PDF, text) are otherwise `inline`, the rest
-`attachment`. HEAD returns headers without fetching chunks.
+Three doors, same service: `GET|HEAD /api/files/{id}/content`
+(bearer, `files:download`), `GET|HEAD /transfer/downloads/{id}`
+(signed link, `DOWNLOAD_TTL_SECONDS`, default 900), and
+`GET|HEAD /s/{alias}` for a published custom alias (§12.5; a
+generated name there 302s into the signed path instead). Only
+`active` files are visible; anything else is 404 at the origin.
+`?download=1` forces `attachment` **on the signed route only**;
+playable types (video, audio, image, PDF, text) are otherwise
+`inline`, the rest `attachment`. HEAD returns headers without
+fetching chunks.
 
 Stored bytes are untrusted (uploader-chosen MIME, same-origin
-signed links; no separate content origin). Every file response
-(200, 206, HEAD, both routes) carries
+signed and published links; no separate content origin). Every
+file response (200, 206, HEAD, all three routes) carries
 `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`;
 scriptable types (`text/html`, any `+xml`, any `…/xml` — SVG and
 XHTML included, case-insensitive) add
@@ -547,7 +552,9 @@ a weak validator, a date, or anything else ignores `Range` and
 serves the full 200 — never a 416. `If-None-Match` (weak
 comparison, lists and `*` included) answers 304 with no body,
 evaluated after the access check and before `Range`, so a deleted
-or invisible file 404s rather than confirming a cached copy, and
+or invisible file 404s at the origin rather than confirming a
+cached copy (a published alias's edge/browser copy is the stated
+exception, below), and
 revalidation costs one D1 read and no Telegram fetch. No
 `Last-Modified`.
 
@@ -555,11 +562,19 @@ Signed downloads carry `Cache-Control: private, max-age=N` where N
 is the capability's remaining life: a browser may reuse the bytes
 until the link itself expires, and no shared cache or CDN may store
 a bearer-secret URL. Bearer content sends no `Cache-Control` (304
-revalidation still applies). Alias and guest redirects stay
-`no-store`; following an alias lands on a signed URL whose max-age
+revalidation still applies). Generated-alias and guest redirects
+stay `no-store`; following one lands on a signed URL whose max-age
 ends at the alias expiry, because resolution never renews it.
-Deletion or alias revocation cannot purge a browser copy already
-cached — it dies at max-age, at most `DOWNLOAD_TTL_SECONDS`.
+A published custom alias is the opposite: bytes directly at
+`/s/{alias}` with `Cache-Control: public, max-age=86400`, held in
+the Workers Cache API at the edge up to 10 MiB — over that cap,
+`public, max-age=0, must-revalidate`, so shared caches revalidate
+(ETag/`If-None-Match` 304, HEAD included) instead of serving
+stale. A Range answer is `206` with `no-store`, never cached.
+Deletion or revocation purges only the local colo's edge copy;
+other colos, browsers, and shared caches may serve theirs for up
+to a day. A signed link's cached browser copy likewise dies only
+at its max-age, at most `DOWNLOAD_TTL_SECONDS` (§12.5).
 
 ### 9.3 Memory and concurrency
 
@@ -580,7 +595,10 @@ chunks), fewer with retries or failover. Nothing refuses it up
 front: the stream is cut mid-file when the platform stops the
 fetches. Range requests of ≤~25 chunks each are the workaround;
 the server does not split a GET and the bundled pages send a plain
-one. 4096 chunks and 10 GiB are app caps, not free-plan reach.
+one. The one exception is a published alias of 10 MiB or less on
+an edge-cache hit: no Telegram fetch at all, so no ceiling —
+misses, larger published files, and Range follow the arithmetic
+above (§12.5). 4096 chunks and 10 GiB are app caps, not free-plan reach.
 Download D1 is O(bots) on the happy path (bot rows cached per
 response); failover re-reads the pool per failing chunk (§9.4).
 Counts are regression-tested (§18); CPU and Telegram rate limits
@@ -620,7 +638,10 @@ still exist. A missing origin row cannot fail over.
 queues a cleanup job, one item per logical chunk row (a deduped
 message can appear in several jobs). Returns 202
 `{cleanup_job_id, status: "deleting"}`. The file is immediately
-invisible to list/download; deleting again is 409.
+invisible to list/download at the origin; deleting again is 409.
+One exception: cached copies of a published custom alias may keep
+serving for up to a day — deletion purges only the local colo
+(§9.2, §12.5).
 
 ### 10.2 Cleanup worker
 
@@ -649,7 +670,8 @@ failure backs the job off (bounded, 5-minute cap), and never
 sooner than the earliest waiting item when no pending item could
 run sooner — Telegram's `retry_after` lives on the item.
 The budget counts queries, not rows — retention alone can write
-~1,100 rows a run (500 redemptions + 500 aliases + 100 error rows),
+~1,100 rows a run (500 redemptions + 500 expired generated/guest
+aliases + 100 error rows; published names never expire into it),
 and one reclaim batch carries a cleanup item per staging part.
 A 25-second deadline gates only *starting* a job or item; a started
 item (30-second timeouts, retries, `retry_after` waits) can outlive
@@ -732,10 +754,11 @@ Success is 200 unless shown. "Admin" = all 12 scopes.
 | GET | `/api/files/{id}` | `files:read` | Active only |
 | GET, HEAD | `/api/files/{id}/content` | `files:download` | §9 |
 | POST | `/api/files/{id}/download-url` | `files:download` | Signed URL + `expires_at` |
-| POST | `/api/files/{id}/share-alias` | `files:download` | 201; short link, or `{alias, public:true}` chosen name (§12.5) |
+| POST | `/api/files/{id}/share-alias` | `files:download` | 201; generated short link, or `{alias, public:true}` chosen name = published, `expires_at: null` (§12.5) |
 | POST | `/api/upload-invitations/alias` | `uploads:create` + `uploads:complete` | 201; short guest link, generated only |
-| POST | `/api/aliases/revoke` | owner + type scope | `{alias}` in body; other owners 404 |
-| GET | `/s/{alias}`, `/u/{alias}` | the name | 302 into the signed path; one generic 404 otherwise |
+| POST | `/api/aliases/revoke` | owner + type scope | `{alias}` in body; other owners 404; no list endpoint |
+| GET, HEAD | `/s/{alias}` | the name | Custom: bytes directly, public cache (§9.2). Generated: 302 into the signed path. One generic 404 otherwise |
+| GET | `/u/{alias}` | the name | 302 to `/request#<capability>`; one generic 404 otherwise |
 | DELETE | `/api/files/{id}` | `files:delete` | 202 |
 | GET | `/api/admin/files`, `/api/files/{id}/metadata` | admin | §10.4 |
 | GET | `/api/cleanup-jobs/{id}` | `files:read` | §10.2 |
@@ -789,6 +812,9 @@ material. File views: ID, filename, MIME type, size, chunk
 size/count, status, `created_at`. Filenames are sanitized metadata
 (path separators, controls, and most punctuation removed, ≤255
 chars), so the stored name may differ from the uploaded one.
+Alias minting returns the name, its URL, and `expires_at` — the
+capability's expiry for generated/guest names, `null` for a
+published custom name, which has none (§12.5).
 
 ### 11.4 Served docs: generated paths, hand-written contracts
 
@@ -848,8 +874,9 @@ Scopes say what a token may do; its **owner** says whose files.
 Every token belongs to exactly one owner; sessions and files carry
 their creator token's owner. A NULL owner is a system or legacy row (§7; pre-`0012` archives,
 §17.2). Owner names are unique case-insensitively; owners
-are never deleted; no quota or transfer, and the only sharing is
-a short-lived capability link (§12.3–§12.5).
+are never deleted; no quota or transfer, and sharing is a
+short-lived capability link or a published custom alias
+(§12.3–§12.5).
 
 **The owner is the isolation boundary; a token is not.** A new token
 under an existing owner reaches that owner's files, per its scopes,
@@ -864,7 +891,8 @@ to it, so it normally holds the operator's personal files. There
 is no transfer API: moving a file between owners is a re-upload
 under the target owner — new file ID, references updated by the
 caller, old signed links live until the old copy is deleted or they
-expire. Preflight is same-owner, so bytes retransmit; global
+expire, and published aliases point at the old copy until revoked
+or it is deleted (cached copies up to a day longer). Preflight is same-owner, so bytes retransmit; global
 server-side dedup (§8.7) means identical chunks are not stored
 again. The app pattern (public/private owners, read, writer,
 invitation, ops tokens) lives in `GET /docs#ownership-pattern`.
@@ -918,7 +946,8 @@ also returns the owner list. The bootstrap insert in
 `files:read` alone sees metadata, never bytes: content and signed
 links both need `files:download` (§11.1). Every preset that
 downloads carries it. Scopes are not split finer: `files:download`
-also mints signed URLs and share aliases (§12.5), and
+also mints signed URLs and share aliases, publishing included
+(§12.5), and
 `uploads:create` + `uploads:complete` — the pair that mints guest
 invitations (§12.4) — also creates and completes direct uploads.
 There is no read-without-minting or invitation-only scope.
@@ -945,10 +974,12 @@ before that (MAC over the payload alone) still verify, for those two
 scopes only. No
 key ID, no rotation tooling, no revocation: a capability is valid
 until it expires or `SIGNING_SECRET` changes (which invalidates all
-of them, short links included — alias rows carry their minting
-generation for exactly this, §12.5). Download links are not re-checked against scopes, only that the
-file is still active. Revocation in full: short TTLs, delete the
-file / cancel the session, or rotate the secret
+of them, generated/guest names included — those rows carry their
+minting generation for exactly this; published custom aliases have
+no capability underneath and survive, §12.5). Download links are
+not re-checked against scopes, only that the file is still active.
+Revocation in full: short TTLs, delete the file / cancel the
+session, or rotate the secret
 ([DESIGN.md](./DESIGN.md#10-capability-based-authorization-signed-urls-no-revocation-list) §10; playbook in
 [docs/SETUP.md](docs/SETUP.md#if-something-leaks)). A session's
 part-write capability is minted only for a caller with
@@ -1043,49 +1074,82 @@ Cleared site data or a different browser is a new link from the
 sender; nothing server-side can tell that guest apart from a
 stranger, by design.
 
-### 12.5 Capability aliasing: memorable URLs as indirection
+### 12.5 Memorable URLs: capability aliasing, and publication
 
-A short name for one capability's claims, not a second transfer
-engine and not a capability at rest. `/s/sleepy-blue-panda-k7m9-x2p8`
+One name space, two modes. `/s/sleepy-blue-panda-k7m9-x2p8`
 downloads, `/u/quiet-green-otter-m2p8-k7m9` requests a file; the
-dialogs offer one on explicit request only (opening a dialog mints
-no names), reusing copy, QR, native share, and expiry display. The
-signed link stays the default and the sensitive-transfer choice.
+dialogs offer a name on explicit request only (opening a dialog
+mints nothing), reusing copy, QR, and native share. The signed
+link stays the default and the sensitive-transfer choice.
 
-**Claims, re-signed at use.** A download row holds the file, its
-owner at mint, and a fixed expiry — the same `DOWNLOAD_TTL_SECONDS`
-the signed link would have had. A guest row holds the invitation
-claims from the one minting rule (ID, owner, allowance, 15 minutes).
-Resolution validates the row and re-signs exactly those claims:
-deterministic HMAC means every resolution is the identical signed
-URL or invitation, expiry never renewed, guest identity and the
-§12.4 redemption protocol untouched. Download redirects to the
-signed transfer path (Range and headers are §9's); guest redirects
-to `/request#<capability>`, fragment only. Both `302`, `no-store`,
-`no-referrer`. Resolution reads one primary-key row (plus the file
-row for a download) and writes no alias state or any other row
-(§17).
+| | Generated download / guest | Custom (chosen) download |
+|---|---|---|
+| Serves | `302` into the signed path, or `/request#<capability>` | The bytes directly at `/s/{alias}` |
+| Expiry | The capability's — `DOWNLOAD_TTL_SECONDS`, or 15 minutes | None until revoked or deleted; minting returns `expires_at: null` |
+| Cache | Redirect `no-store` | `public, max-age=86400`; edge-cached ≤10 MiB (§9.2) |
+| `SIGNING_SECRET` rotation | Dies with every capability | Survives |
+| Limits, per owner | 50 live, 200 creations/day, combined | 10,000 live, 1,000 creations/day, separate pool |
 
-**Bound to a key generation.** Claims at rest have one failure a
-signed link does not: rotate `SIGNING_SECRET` and a naive resolver
-re-signs old claims under the new key, so rotation would revoke
-every signed link and no short one. Each row therefore stores its
-minting generation — a domain-separated HMAC of a fixed label under
-the secret, never the secret, signing nothing — and resolution
+**Generated and guest names alias a capability.** Not a second
+transfer engine and not a capability at rest: a download row holds
+the file, its owner at mint, and a fixed expiry — the same
+`DOWNLOAD_TTL_SECONDS` the signed link would have had; a guest row
+holds the invitation claims from the one minting rule (ID, owner,
+allowance, 15 minutes). Resolution validates the row and re-signs
+exactly those claims: deterministic HMAC means every resolution is
+the identical signed URL or invitation, expiry never renewed,
+guest identity and the §12.4 redemption protocol untouched. Both
+redirects are `302`, `no-store`, `no-referrer`; resolution reads
+one primary-key row (plus the file row for a download) and writes
+no alias state or any other row (§17).
+
+**Bound to a key generation — generated/guest only.** Claims at
+rest have one failure a signed link does not: rotate
+`SIGNING_SECRET` and a naive resolver re-signs old claims under
+the new key, so rotation would revoke every signed link and no
+generated name. Each such row therefore stores its minting
+generation — a domain-separated HMAC of a fixed label under the
+secret, never the secret, signing nothing — and resolution
 requires it to match the live secret's. Old names get the generic
 404, pre-`0009` NULL rows likewise, and the value is cleared with
 the target on revocation and expiry. A database reader can test
 guesses at a weak hand-chosen secret against it offline; generated
 secrets are out of reach of that (SECURITY.md).
 
+**Custom names publish.** `{alias, public:true}` only, with the
+dialog's plain opt-in; the server refuses a chosen name without
+it and refuses guest chosen names at every layer — a guessable
+upload link is an open door. A published name has no capability
+underneath and no expiry: `GET|HEAD /s/{alias}` serves the file
+through §9 directly — same disposition, `ETag`/`If-None-Match`
+304, scriptable types still `Content-Security-Policy: sandbox`
+with `nosniff` — with `Cache-Control: public, max-age=86400` and
+the Workers Cache API holding the response at the edge up to
+10 MiB. Over the cap it is `public, max-age=0, must-revalidate`
+(revalidation, not staleness); a Range answer is `206`,
+`no-store`, never cached. On an edge miss the Telegram
+`file_path` is cached 30 minutes in-isolate, and a stale path is
+re-resolved and retried once. This is the cover-image pattern:
+mint one custom alias per cover, point a stable `<img src>` at
+`/s/{alias}`, and edge hits serve without a Telegram fetch or
+another server minting a signed link per view. Publication
+survives `SIGNING_SECRET` rotation by design — there is nothing
+signed to break — so revoking by name is the off switch, and
+there is no list endpoint to find a forgotten name with.
+
 **Names are opaque.** The resolver applies a shape gate (3–64
-lowercase letters, digits, single hyphens) and looks the string up.
-It never parses words, groups, or suffixes, and no row records which
-generator made it, so replacing the naming scheme needs no migration
-and strands no minted name — tested by minting under one scheme,
-switching generators wholesale, and resolving both. A future scheme
-must still fit the URL shape; that gate is the one naming constraint
-resolution knows.
+lowercase letters, digits, single hyphens; reserved names refused
+at mint) and looks the string up. It never parses words, groups,
+or suffixes, and no row records which generator made it, so
+replacing the naming scheme needs no migration and strands no
+minted name — tested by minting under one scheme, switching
+generators wholesale, and resolving both. A future scheme must
+still fit the URL shape; that gate is the one naming constraint
+resolution knows. Names are globally unique across both modes and
+types, decided by one atomic conditional insert: generated
+collisions retry a fresh draw (5 attempts), custom conflicts are
+409 saying only "taken". Names resolve case-insensitively; no
+entropy was ever in the case.
 
 **Generated entropy, actual.** Adjective-color-animal from
 unique-names-generator 4.7.1 (pinned, server-side, tree-shaken;
@@ -1097,33 +1161,29 @@ no modulo bias; the suite pins the sizes and the 64-bit floor. This
 is a maintainer-approved lower-entropy convenience mode, chosen over
 a 96-bit name nobody types: signed links stay the default and the
 sensitive-transfer choice, there is no global rate limiter, and the
-risk is across every live name at once — for `N` live generated
-aliases and `G` guesses, about `GN/2^64.04` while that is small.
+risk is across every live generated name at once — for `N` live
+names and `G` guesses, about `GN/2^64.04` while that is small.
 [SECURITY.md](./SECURITY.md) works the numbers. Words are for the
 human, the suffix is the security, and the expiry is the bound.
-Names resolve case-insensitively; no entropy was ever in the case.
-
-**Custom names are public downloads.** `{alias, public:true}` only,
-with the dialog's plain opt-in; the server refuses a chosen name
-without it and refuses guest chosen names at every layer — a
-guessable upload link is an open door. Shape: lowercase ASCII,
-digits, single interior hyphens, 3–64, reserved names refused.
-Globally unique across both types, decided by one atomic conditional
-insert: generated collisions retry a fresh draw (5 attempts),
-custom conflicts are 409 saying only "taken".
+Custom names carry no entropy claim at all: guessable is the point.
 
 **No recycling, bounded.** Rows are never deleted. Revocation and
-expiry clear the target and key generation and leave a tombstone
-(alias, type, owner, state), so an old URL can never reach unrelated
-content; cron clears
-expired targets 500 a run, oldest first, as hygiene — resolution
-checks expiry itself. Permanence is bounded at creation, in the
-insert: 50 live aliases and 200 creations per owner per rolling day
-(at the cap daily, ~73k small rows a year for that owner), then 429.
+expiry clear the target (and, for generated/guest, the key
+generation) and leave a tombstone (alias, type, owner, state), so
+an old URL can never reach unrelated content; cron clears expired
+generated/guest targets 500 a run, oldest first, as hygiene —
+resolution checks expiry itself, and a custom name never expires
+to be cleared. Permanence is bounded at creation, in the insert,
+per owner in two separate pools: generated/guest 50 live and 200
+creations per rolling day (~73k small rows a year at the cap),
+custom 10,000 live and 1,000 creations per rolling day (~365k a
+year); past either, 429. Neither pool spends the other.
 
-**Fail closed, no oracle.** Missing, malformed, expired, revoked,
-wrong type, another key generation, and deleted or re-owned target
-are one generic 404.
+**Fail closed, no oracle.** At the origin, missing, malformed,
+expired, revoked, wrong type, another key generation
+(generated/guest), and deleted or re-owned target are one generic
+404. The one exception is a cached published copy, which answers
+without asking the origin until its day runs out (below).
 Guessing names costs the database nothing: resolution writes no
 rows, and a log line records only the route template
 (`GET /s/:alias`; mint/revoke carry the name in bodies, invocation
@@ -1131,13 +1191,19 @@ logs are off, §17). The alias does ride in a request path, so other
 platform products the operator enables can hold it: that is the
 feature's price, stated in SECURITY.md.
 
-**Revocation, and its limit.** The minter's owner, the file's owner,
-or root, with the type's scope (`files:download` / `uploads:create`);
-everyone else 404. Revoking stops future resolution. A signed URL
-already issued and a guest session already redeemed run to their own
-short expiry — revoking a name is not a capability revocation list
-(§12.3). No link dashboard, no list endpoint, no MCP tool: the
-dialog that minted it revokes it.
+**Revocation, and its two tails.** The minter's owner, the file's
+owner, or root, with the type's scope (`files:download` /
+`uploads:create`); everyone else 404. Revoking a generated or
+guest name stops future resolution; a signed URL already issued
+and a guest session already redeemed run to their own short
+expiry — revoking a name is not a capability revocation list
+(§12.3). Revoking a custom name has no signed-URL tail, because
+none was ever issued; its tail is cache: revoke or delete purges
+only the local colo's edge copy, and other colos, browsers, and
+shared caches may serve theirs for up to a day. No link
+dashboard, no list endpoint, no MCP tool: the dialog that minted
+a generated name revokes it, and a published name is revoked by
+name — keep your own record of the names you publish.
 
 ## 13. Credential encryption and key management
 
@@ -1148,7 +1214,9 @@ per encryption, AAD `credential_id|bot_identity_id|version`.
 
 Key version is hardcoded `"1"`: no master-key rotation or
 re-encryption tool, and no signing-secret rotation beyond "change
-it and break outstanding links" — signed and short alike (§12.5) (why manual: [DESIGN.md](./DESIGN.md#13-alternatives-and-trade-offs)
+it and break outstanding links" — signed and generated/guest
+alike; published custom aliases survive and stop only when revoked
+by name or their file is deleted (§12.5) (why manual: [DESIGN.md](./DESIGN.md#13-alternatives-and-trade-offs)
 §13). Losing the master key loses every stored bot token;
 recovery is re-entering bot tokens by hand. Back
 the key up offline; D1 backup/restore is documented in
@@ -1253,7 +1321,8 @@ Bindings/secrets: `DB` (D1), `MASTER_ENCRYPTION_KEY` (base64,
 exactly 32 bytes), `SIGNING_SECRET` (at least 32 characters; setup
 generates 48 random bytes — a shorter one was typed by hand, and
 upgrading with one means rotating it first, which breaks
-outstanding signed links).
+outstanding signed links and generated/guest names, not published
+custom aliases).
 Missing or invalid → 500 on every route. Local dev reads them from
 `.dev.vars` (see `.env.example`); production from
 `wrangler secret put`.
@@ -1263,7 +1332,7 @@ Missing or invalid → 500 on every route. Local dev reads them from
 | `CHUNK_SIZE` | 16777216 | 20971520 (20 MiB) | Bytes per chunk, new uploads only; must be ≤ `MAX_FILE_SIZE` |
 | `MAX_FILE_SIZE` | 10737418240 | — | 10 GiB; larger uploads 413 |
 | `UPLOAD_TTL_SECONDS` | 3600 | 86400 | Fixed session lifetime |
-| `DOWNLOAD_TTL_SECONDS` | 900 | 86400 | Signed-link lifetime |
+| `DOWNLOAD_TTL_SECONDS` | 900 | 86400 | Signed-link and generated download-alias lifetime; published custom aliases have no expiry |
 | `MAX_CONCURRENT_TELEGRAM_OPERATIONS` | 2 | 32 | Per-client-instance semaphore (§14) |
 | `MAX_PART_RETRIES` | 3 | 10 | Service-layer transient retries per part/chunk |
 | `CLEANUP_BATCH_SIZE` | 25 | 100 | Due cleanup jobs **listed** per cron run; the counted budget stops well before 25, so raising it does not speed the drain (§10.2) |
@@ -1404,10 +1473,13 @@ cleanup leases, ownership (isolation, root, system rows, 0006
 backfill), admin files/metadata, guest links (concurrent/competing
 redemption, recovery after refused creation, isolation, retention,
 log leakage, QR decode, recovery from local state after
-invitation expiry), memorable aliases (pinned entropy, rejection
-sampling, fail-closed matrix, tombstones, limits, log leakage,
-signing-secret rotation and pre-`0009` rows, naming-scheme
-independence), observability (no per-request rows, failure-only
+invitation expiry), memorable URLs (pinned entropy, rejection
+sampling, fail-closed matrix, tombstones, separate limit pools,
+log leakage, signing-secret rotation killing generated/guest and
+sparing published custom names, pre-`0009` rows, naming-scheme
+independence, published bytes/cache headers and 10 MiB edge cap,
+Range `no-store`, HEAD/304, revoke-by-name cache tail),
+observability (no per-request rows, failure-only
 Telegram errors, missing-table degradation, log redaction; §17),
 budgets (`d1-write-budget`: exact counted rows per operation, so a
 new index or transition fails as a decision; `invocation-budget`:
@@ -1419,7 +1491,7 @@ transport headers, fresh-agent flow, the published curl quickstart
 executed verbatim; §11.4), MCP
 tools/scopes with the official client, a mock-Telegram end-to-end
 flow. Security (`security-*.test.ts`): file-header matrix (sandbox
-only for scriptable types; 200/206/HEAD, both routes), negative
+only for scriptable types; 200/206/HEAD, all file routes), negative
 scope matrix over every REST route and MCP tool, 11-of-12-is-not-root,
 capability misuse, credential floors, session/chunk/cron budgets,
 stranded-job requeue, retained shared chunks, public-channel

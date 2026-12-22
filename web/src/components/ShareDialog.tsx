@@ -19,7 +19,8 @@ import { toast } from "sonner";
 
 export interface ShareLink {
   url: string;
-  expiresAt: string;
+  /** Null for a published name: it does not expire. */
+  expiresAt: string | null;
   /** One plain line about what the link does, e.g. its size allowance. */
   note?: string;
 }
@@ -171,7 +172,10 @@ export function ShareAction({
                   />
                 )}
                 <p className="text-center text-sm text-muted-foreground">
-                  {link.note ? `${link.note} ` : ""}Expires {fmtExpiry(link.expiresAt)}.
+                  {link.note ? `${link.note} ` : ""}
+                  {link.expiresAt
+                    ? `Expires ${fmtExpiry(link.expiresAt)}.`
+                    : "Published — no expiry. Revoke the name to take it down."}
                 </p>
               </div>
               <div className="flex gap-2">

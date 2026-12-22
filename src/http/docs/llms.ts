@@ -54,13 +54,14 @@ read_only, or explicit scopes.
 ## Capability URLs are bearer secrets
 
 Signed part URLs, download links, invitations, guest capabilities, and
-short-link names authorize whoever holds them, until they expire.
-Never log them, never paste them into public messages or commits.
-Minting is ownership-checked; using is not. There is no revocation
-list for signed links: short TTLs, deleting the file or cancelling the
-session, or rotating the signing secret are the controls. Short links
-(/s/..., /u/...) are revocable, but a signed URL already issued from
-one runs to its own expiry.
+generated short-link names authorize whoever holds them, until they
+expire. Never log them, never paste them into public messages or
+commits. Minting is ownership-checked; using is not. There is no
+revocation list for signed links: short TTLs, deleting the file or
+cancelling the session, or rotating the signing secret are the
+controls. Generated short links (/s/..., /u/...) are revocable, but a
+signed URL already issued from one runs to its own expiry. A chosen
+public name is not a secret at all: it publishes the file (below).
 
 ## Small files: one request
 
@@ -172,7 +173,8 @@ Range is ignored and the full 200 served. ETag is the file ID;
 If-None-Match revalidates to 304. Signed downloads send
 Cache-Control: private, max-age=<seconds left on the link> — browser
 caching only, never a shared cache; bearer content is uncacheable.
-HEAD works on both paths.
+HEAD works on both paths. Published names (below) are the exception:
+public, max-age=86400, edge-cached up to 10 MiB, Range uncached.
 Chunks are SHA-256 verified before emission; &download=1 on a signed
 link forces an attachment.
 
@@ -206,11 +208,21 @@ reference; unavailable means the message may still be in the channel.
   preflight, never pin a bot, and completion returns no file ID.
 - Short links: POST /api/files/{id}/share-alias (/s/name) and POST
   /api/upload-invitations/alias (/u/name, generated names only).
-  Same expiry as the signed link underneath, revocable via POST
-  /api/aliases/revoke {alias}, never recycled. Generated names are
-  about 64 bits inside a short window — convenience, not a signed
-  link's unguessability. Chosen download names need public: true.
-  Resolvers answer one generic 404 for everything not live.
+  Generated names carry the signed link's expiry, 302 no-store into
+  it, about 64 bits inside a short window — convenience, not a signed
+  link's unguessability. Revocable via POST /api/aliases/revoke
+  {alias}, never recycled, one generic 404 for everything not live.
+  Limits: 50 live / 200 per day per owner.
+- Published names: share-alias with {alias, public: true} publishes
+  the file at a stable /s/name — bytes directly, expires_at null, no
+  expiry until revoke or delete, Cache-Control: public,
+  max-age=86400, edge-cached up to 10 MiB (over: revalidate by ETag),
+  Range 206 no-store, HEAD works. Anyone who knows the name can
+  download; signing-secret rotation does not take it down, revoke by
+  name does (cached copies may serve up to a day). Limits: 10,000
+  live / 1,000 per day per owner. This is the cover-image pattern:
+  mint once per public file, use /s/name as the img src, no minting
+  hop per page load.
 
 ## MCP: POST /mcp
 

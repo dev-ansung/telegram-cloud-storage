@@ -13,6 +13,7 @@ import {
 } from "./config";
 import type { InvocationBudget } from "./invocation-budget";
 import { RequestLog } from "./observability";
+import { type EdgeCache, defaultEdgeCache } from "./storage/edge-cache";
 import type { TelegramClientFactory } from "./telegram/client";
 import { createTelegramClient } from "./telegram/client";
 
@@ -33,6 +34,12 @@ export interface AppContext {
   /** Per-invocation D1/external budget, set on the clone background
    *  work runs under (invocation-budget.ts); absent on HTTP requests. */
   invocationBudget?: InvocationBudget;
+  /** Workers Cache API for published aliases (§12.5); null where the
+   *  platform has none. Publishing degrades to uncached serving. */
+  edgeCache: EdgeCache | null;
+  /** Background work past the response (cache puts); absent in tests,
+   *  where the work is simply awaited or dropped by the caller. */
+  waitUntil?: (promise: Promise<unknown>) => void;
 }
 
 export interface Env {
@@ -54,6 +61,8 @@ export interface ContextOverrides {
   telegramFactory?: TelegramClientFactory;
   now?: () => Date;
   requestId?: string;
+  edgeCache?: EdgeCache | null;
+  waitUntil?: (promise: Promise<unknown>) => void;
 }
 
 export async function buildContext(env: Env, overrides?: ContextOverrides): Promise<AppContext> {
@@ -91,6 +100,8 @@ export async function buildContext(env: Env, overrides?: ContextOverrides): Prom
     log,
     actor: null,
     now,
+    edgeCache: overrides?.edgeCache !== undefined ? overrides.edgeCache : defaultEdgeCache(),
+    waitUntil: overrides?.waitUntil,
   };
 }
 

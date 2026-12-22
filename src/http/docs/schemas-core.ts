@@ -280,10 +280,12 @@ export const CORE_SCHEMAS: Record<string, JsonObject> = {
   ),
   AliasMinted: obj(
     {
-      alias: str("The short name. The name itself is the credential."),
+      alias: str("The short name. Generated: the name is the credential. Chosen: a public name."),
       url: str("Absolute /s/… (download) or /u/… (guest upload) link."),
-      expires_at: dt("Same expiry the signed link underneath would have had."),
-      custom: bool("True for a chosen public download name."),
+      expires_at: nullable(
+        dt("Generated/guest: the signed expiry. Published custom name: null, no expiry."),
+      ),
+      custom: bool("True for a published chosen name: bytes at /s/name, publicly cached."),
       max_size_bytes: int("Guest links only."),
     },
     ["max_size_bytes"],

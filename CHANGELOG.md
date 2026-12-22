@@ -2,13 +2,36 @@
 
 ## Unreleased
 
+- **Custom aliases publish** — a chosen name (`{alias, public:true}`)
+  no longer expires with a signed link: the bytes serve directly
+  at `/s/{alias}`, no expiry until revoked or the file is deleted
+  (minting returns `expires_at: null`), `Cache-Control: public,
+  max-age=86400`, held in the Workers Cache API at the edge up to
+  10 MiB — over the cap, `public, max-age=0, must-revalidate`.
+  Range answers `206 no-store`, uncached; HEAD and
+  ETag/`If-None-Match` 304 work; scriptable types keep the sandbox
+  CSP and `nosniff`. Published names survive `SIGNING_SECRET`
+  rotation — revoking by name is the off switch, there is no list
+  endpoint — and revoke/delete purges only the local colo, so
+  other colos, browsers, and shared caches may serve their copy
+  for up to a day. Limits are a separate pool: 10,000 live and
+  1,000 creations/day per owner; generated and guest names keep
+  50/200, their `302 no-store` redirects, and death by rotation.
+  On an edge miss the Telegram `file_path` is cached 30 minutes
+  in-isolate, retried once when stale. The pattern this is for:
+  one custom alias per cover image, a stable `<img src="/s/…">`,
+  edge hits with no per-view link-minting hop. TECHNICAL.md §12.5,
+  [SECURITY.md](./SECURITY.md).
+
 - **Signed downloads cache privately; If-None-Match 304** — a signed
   download carries `Cache-Control: private, max-age=N`, N being the
   capability's remaining life, so a browser reuses the bytes until
   the link expires and no shared cache stores a bearer-secret URL.
   `If-None-Match` revalidates to a bodyless 304 (weak comparison,
   before `Range`, after the access check) on signed and bearer
-  downloads alike. Alias/guest redirects stay `no-store`.
+  downloads alike. Generated-alias and guest redirects stay
+  `no-store`; a published custom alias serves bytes under public
+  caching instead (above).
   TECHNICAL.md §9.2.
 
 - **Audit fixes: cleanup drain, Retry-After, 416 request_id** — a
@@ -35,7 +58,8 @@
   one surfaces at once, and cleanup reschedules no sooner than
   Telegram asked. DESIGN §12 now states the ceilings plainly: a
   free-plan full GET fails mid-stream past 25 chunks (~400 MiB at
-  defaults), Range or paid for more; cleanup drains ~10 items a run.
+  defaults), Range or paid for more — published aliases ≤10 MiB on
+  an edge-cache hit excepted; cleanup drains ~10 items a run.
 
 - **General telemetry deleted; Telegram errors kept** — Cloudflare
   already records requests, status, CPU, exceptions, D1 rows, and
@@ -87,19 +111,21 @@
 
 - **Memorable sharing URLs** — either share dialog can make a short,
   typeable link on request (`/s/sleepy-blue-panda-k7m9-x2p8` to
-  download, `/u/…` to request a file): same expiry and guarantees as
-  the signed link underneath, a less dense QR, revocable, and never
-  recycled. Generated names are 64.04 bits inside the link's short
-  window; chosen names are downloads only, behind an explicit public
-  opt-in, and guest links never get one. Each name is bound to the
+  download, `/u/…` to request a file): a generated name keeps the
+  expiry and guarantees of the signed link underneath, with a less
+  dense QR, revocable, and never recycled. Generated names are
+  64.04 bits inside the link's short window; guest links get
+  generated names only. Each generated/guest name is bound to the
   signing-secret generation that minted it, so rotating
-  `SIGNING_SECRET` revokes short links with every signed link; names
-  are opaque to the resolver, so a future naming scheme strands
+  `SIGNING_SECRET` revokes it with every signed link; names are
+  opaque to the resolver, so a future naming scheme strands
   nothing. A redeemed guest resumes from the upload page in the same
   browser after the invitation and its short link have expired.
+  Chosen names are downloads only, behind an explicit public
+  opt-in — and publish outright, per the entry above.
   Migrations `0008_share_aliases` and `0009_alias_key_generation`;
-  apply them before deploying — short links minted before `0009`
-  fail closed rather than being backfilled.
+  apply them before deploying — generated/guest names minted
+  before `0009` fail closed rather than being backfilled.
   [TECHNICAL.md](./TECHNICAL.md) §12.5, [SECURITY.md](./SECURITY.md).
 
 - **Source-side deduplication** — signed-in uploads hash chunks in

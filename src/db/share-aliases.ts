@@ -3,7 +3,7 @@
 // atomic conditional insert decides collisions and creation limits
 // together, and rows are tombstoned, never deleted.
 
-import { first, run } from "./index";
+import { all, first, run } from "./index";
 
 export interface AliasRow {
   alias: string;
@@ -29,6 +29,11 @@ export const MAX_ACTIVE_ALIASES = 50;
  *  permanent, so this is also the storage bound: at the cap, every
  *  day, one owner adds at most ~73k small rows a year. */
 export const MAX_ALIASES_PER_DAY = 200;
+/** Published (custom) names are a catalog, not a handful of links:
+ *  a cover library is thousands of names that never expire. The cap
+ *  is a storage bound, not a sharing bound. */
+export const MAX_ACTIVE_CUSTOM_ALIASES = 10_000;
+export const MAX_CUSTOM_ALIASES_PER_DAY = 1_000;
 
 export async function findAlias(db: D1Database, alias: string): Promise<AliasRow | null> {
   return first<AliasRow>(db, "SELECT * FROM share_aliases WHERE alias = ?", alias);
@@ -56,9 +61,10 @@ export async function insertAlias(
         max_size, custom, created_at, expires_at, revoked_at, key_generation)
      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?
      WHERE (SELECT COUNT(*) FROM share_aliases
-            WHERE owner_id = ? AND revoked_at IS NULL AND expires_at > ?) < ?
+            WHERE owner_id = ? AND custom = ? AND revoked_at IS NULL
+              AND expires_at > ?) < ?
        AND (SELECT COUNT(*) FROM share_aliases
-            WHERE owner_id = ? AND created_at > ?) < ?`,
+            WHERE owner_id = ? AND custom = ? AND created_at > ?) < ?`,
     row.alias,
     row.type,
     row.owner_id,
@@ -71,11 +77,13 @@ export async function insertAlias(
     row.expires_at,
     row.key_generation,
     row.owner_id,
+    row.custom,
     now,
-    MAX_ACTIVE_ALIASES,
+    row.custom === 1 ? MAX_ACTIVE_CUSTOM_ALIASES : MAX_ACTIVE_ALIASES,
     row.owner_id,
+    row.custom,
     dayAgo,
-    MAX_ALIASES_PER_DAY,
+    row.custom === 1 ? MAX_CUSTOM_ALIASES_PER_DAY : MAX_ALIASES_PER_DAY,
   );
   if ((result.meta?.changes ?? 0) === 1) return "inserted";
   return (await findAlias(db, row.alias)) ? "collision" : "limit";
@@ -126,4 +134,15 @@ export async function clearExpiredAliases(
     limit,
   );
   return result.meta?.changes ?? 0;
+}
+
+/** Live published names pointing at one file, for edge purge on
+ *  delete. Generated names redirect and cache nothing. */
+export async function listCustomAliasesForFile(db: D1Database, fileId: string): Promise<string[]> {
+  const rows = await all<{ alias: string }>(
+    db,
+    "SELECT alias FROM share_aliases WHERE file_id = ? AND custom = 1 AND revoked_at IS NULL",
+    fileId,
+  );
+  return rows.map((r) => r.alias);
 }
