@@ -13,7 +13,7 @@ import { listFileChunksInRange } from "../db/file-chunks";
 import { type FileChunkRow, findFileById, listFileChunks } from "../db/repositories";
 import { HttpError, notFound, upstreamError } from "../http/errors";
 import { fetchChunkWithFailover, newDownloadBotCache } from "./download-failover";
-import { downloadResponseHeaders } from "./file-headers";
+import { downloadResponseHeaders, ifNoneMatchMatches, notModifiedHeaders } from "./file-headers";
 
 export { downloadResponseHeaders };
 import { type ByteRange, chunkRangeForPart, parseRange, partsForRange } from "./range";
@@ -25,12 +25,20 @@ export interface DownloadPlan {
   fileSize: number;
   chunkSize: number;
   range: ByteRange | null;
-  status: 200 | 206;
+  status: 200 | 206 | 304;
   contentLength: number;
   /** Strong ETag for this file's immutable content. */
   etag: string;
   /** True when `?download=1`: force an attachment disposition. */
   forceDownload: boolean;
+  /** Signed downloads only: capability seconds remaining (§9.2). */
+  cacheMaxAgeSeconds: number | null;
+}
+
+/** Conditional-request inputs a download route forwards. */
+export interface DownloadConditional {
+  ifNoneMatch?: string | null;
+  cacheMaxAgeSeconds?: number | null;
 }
 
 /**
@@ -49,6 +57,7 @@ export async function planDownload(
   rangeHeader: string | null,
   forceDownload = false,
   ifRange: string | null = null,
+  conditional: DownloadConditional = {},
 ): Promise<DownloadPlan> {
   const file = await findFileById(ctx.db, fileId);
   // A bearer caller needs owner-or-root; a signed link arrives with no
@@ -57,15 +66,32 @@ export async function planDownload(
     throw notFound("File not found or not visible");
   }
   const etag = fileEtag(file.id);
-  let range: ByteRange | null = null;
-  let status: 200 | 206 = 200;
-  let contentLength = file.size_bytes;
+  const plan: DownloadPlan = {
+    fileId: file.id,
+    filename: file.filename,
+    mimeType: file.mime_type,
+    fileSize: file.size_bytes,
+    chunkSize: file.chunk_size,
+    range: null,
+    status: 200,
+    contentLength: file.size_bytes,
+    etag,
+    forceDownload,
+    cacheMaxAgeSeconds: conditional.cacheMaxAgeSeconds ?? null,
+  };
+  // Precondition order (RFC 9110 §13.2.2): If-None-Match before
+  // Range/If-Range. Access and existence are already settled above,
+  // so a deleted or invisible file 404s instead of confirming a
+  // cached copy with 304.
+  if (conditional.ifNoneMatch != null && ifNoneMatchMatches(conditional.ifNoneMatch, etag)) {
+    return { ...plan, status: 304, contentLength: 0 };
+  }
   // If-Range (RFC 9110 §13.1.5): honor Range only on an exact strong
   // ETag match. A weak validator, a date (we send no Last-Modified),
   // or anything else means the client's copy may differ, so Range is
   // ignored entirely and the full 200 is served — never a 416.
   if (rangeHeader !== null && (ifRange === null || ifRange.trim() === etag)) {
-    range = parseRange(rangeHeader, file.size_bytes);
+    const range = parseRange(rangeHeader, file.size_bytes);
     if (!range) {
       throw new HttpError(
         416,
@@ -73,21 +99,11 @@ export async function planDownload(
         "The requested byte range is not satisfiable",
       );
     }
-    status = 206;
-    contentLength = range.end - range.start + 1;
+    plan.range = range;
+    plan.status = 206;
+    plan.contentLength = range.end - range.start + 1;
   }
-  return {
-    fileId: file.id,
-    filename: file.filename,
-    mimeType: file.mime_type,
-    fileSize: file.size_bytes,
-    chunkSize: file.chunk_size,
-    range,
-    status,
-    contentLength,
-    etag,
-    forceDownload,
-  };
+  return plan;
 }
 
 /**
@@ -193,10 +209,11 @@ export async function serveDownload(
   method: string,
   forceDownload = false,
   ifRange: string | null = null,
+  conditional: DownloadConditional = {},
 ): Promise<Response> {
   let plan: DownloadPlan;
   try {
-    plan = await planDownload(ctx, fileId, rangeHeader, forceDownload, ifRange);
+    plan = await planDownload(ctx, fileId, rangeHeader, forceDownload, ifRange, conditional);
   } catch (error) {
     if (error instanceof HttpError && error.status === 416) {
       // Unsatisfiable range: 416 with Content-Range: bytes */{file_size} (§9.2).
@@ -226,6 +243,10 @@ export async function serveDownload(
       );
     }
     throw error;
+  }
+  if (plan.status === 304) {
+    // No chunk rows, no Telegram fetches: revalidation is one D1 read.
+    return new Response(null, { status: 304, headers: notModifiedHeaders(plan) });
   }
   const chunks = await loadChunks(ctx, plan);
   const headers = downloadResponseHeaders(plan);

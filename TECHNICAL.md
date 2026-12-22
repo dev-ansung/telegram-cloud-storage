@@ -544,8 +544,22 @@ only intersecting chunks. Responses carry a strong
 `ETag: "<file_id>"` (content is immutable) and `Accept-Ranges:
 bytes`. `If-Range` is honored only on an exact ETag match (206);
 a weak validator, a date, or anything else ignores `Range` and
-serves the full 200 — never a 416. No `If-None-Match`/304 or
+serves the full 200 — never a 416. `If-None-Match` (weak
+comparison, lists and `*` included) answers 304 with no body,
+evaluated after the access check and before `Range`, so a deleted
+or invisible file 404s rather than confirming a cached copy, and
+revalidation costs one D1 read and no Telegram fetch. No
 `Last-Modified`.
+
+Signed downloads carry `Cache-Control: private, max-age=N` where N
+is the capability's remaining life: a browser may reuse the bytes
+until the link itself expires, and no shared cache or CDN may store
+a bearer-secret URL. Bearer content sends no `Cache-Control` (304
+revalidation still applies). Alias and guest redirects stay
+`no-store`; following an alias lands on a signed URL whose max-age
+ends at the alias expiry, because resolution never renews it.
+Deletion or alias revocation cannot purge a browser copy already
+cached — it dies at max-age, at most `DOWNLOAD_TTL_SECONDS`.
 
 ### 9.3 Memory and concurrency
 

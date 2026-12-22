@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Signed downloads cache privately; If-None-Match 304** — a signed
+  download carries `Cache-Control: private, max-age=N`, N being the
+  capability's remaining life, so a browser reuses the bytes until
+  the link expires and no shared cache stores a bearer-secret URL.
+  `If-None-Match` revalidates to a bodyless 304 (weak comparison,
+  before `Range`, after the access check) on signed and bearer
+  downloads alike. Alias/guest redirects stay `no-store`.
+  TECHNICAL.md §9.2.
+
 - **Audit fixes: cleanup drain, Retry-After, 416 request_id** — a
   cleanup job stopped only by the invocation budget no longer takes
   failure backoff or an attempt increment; it stays due for the next

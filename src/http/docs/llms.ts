@@ -168,7 +168,11 @@ GET /api/files/{id}/content with files:download, or POST
 instance-wide, not per link). files:read sees metadata, never bytes.
 Single Range only (bytes=A-B, A-, -N); malformed, multiple, or
 unsatisfiable is 416. If-Range needs an exact strong ETag match or
-Range is ignored and the full 200 served. HEAD works on both paths.
+Range is ignored and the full 200 served. ETag is the file ID;
+If-None-Match revalidates to 304. Signed downloads send
+Cache-Control: private, max-age=<seconds left on the link> — browser
+caching only, never a shared cache; bearer content is uncacheable.
+HEAD works on both paths.
 Chunks are SHA-256 verified before emission; &download=1 on a signed
 link forces an attachment.
 

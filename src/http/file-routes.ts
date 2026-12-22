@@ -123,6 +123,8 @@ export async function fileContentRoute({ request, ctx, params }: HandlerArgs): P
   // Every preset that can download carries files:download, and MCP
   // get_download_url already required it.
   await requireAuth(request, ctx, "files:download");
+  // Bearer bytes stay uncacheable (no Cache-Control); If-None-Match
+  // revalidation still answers 304 after the access check (§9.2).
   return serveDownload(
     ctx,
     routeParam(params, "id"),
@@ -130,6 +132,7 @@ export async function fileContentRoute({ request, ctx, params }: HandlerArgs): P
     request.method,
     false,
     request.headers.get("If-Range"),
+    { ifNoneMatch: request.headers.get("If-None-Match") },
   );
 }
 

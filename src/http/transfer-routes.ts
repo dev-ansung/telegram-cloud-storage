@@ -62,6 +62,12 @@ export async function getTransferDownload({
   // `?download=1` forces an attachment disposition; the capability token
   // is the separate `token` param and is verified above, unaffected.
   const forceDownload = url.searchParams.get("download") === "1";
+  // Private browser caching bounded by the capability itself (§9.2):
+  // max-age is what is left of this link, never a fresh TTL.
+  const cacheMaxAgeSeconds = Math.max(
+    0,
+    Math.floor((capability.exp * 1000 - ctx.now().getTime()) / 1000),
+  );
   return serveDownload(
     ctx,
     fileId,
@@ -69,5 +75,6 @@ export async function getTransferDownload({
     request.method,
     forceDownload,
     request.headers.get("If-Range"),
+    { ifNoneMatch: request.headers.get("If-None-Match"), cacheMaxAgeSeconds },
   );
 }

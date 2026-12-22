@@ -26,6 +26,11 @@ const rangeParams = [
       "unsatisfiable ranges are 416 with Content-Range: bytes */{size}.",
   ),
   headerParam(
+    "If-None-Match",
+    "Weak comparison against the ETag; a match answers 304 with no " +
+      "body, before Range is considered.",
+  ),
+  headerParam(
     "If-Range",
     "Honoured only on an exact strong ETag match; anything else ignores Range " +
       "and serves the full 200.",
@@ -38,6 +43,12 @@ const downloadHeaders: JsonObject = {
   "Content-Range": { description: "On 206 only.", schema: str() },
   "Accept-Ranges": { description: "bytes", schema: str() },
   ETag: { description: "Strong validator; a file ID names immutable bytes.", schema: str() },
+  "Cache-Control": {
+    description:
+      "Signed downloads only: private, max-age=<seconds left on the " +
+      "link>. Bearer content sends none.",
+    schema: str(),
+  },
   "Content-Disposition": {
     description:
       "Inline for browser-playable types (video, audio, image, PDF, text), " +
@@ -58,6 +69,13 @@ function downloadResponses(head: boolean): Record<string, JsonObject> {
       ...body,
     },
     "206": { description: "The requested range.", headers: downloadHeaders, ...body },
+    "304": {
+      description: "If-None-Match matched; no body, no Telegram fetch.",
+      headers: {
+        ETag: downloadHeaders.ETag as JsonObject,
+        "Cache-Control": downloadHeaders["Cache-Control"] as JsonObject,
+      },
+    },
   };
 }
 

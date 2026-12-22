@@ -59,7 +59,10 @@ telemetry removal). The CHANGELOG's Unreleased entry is the diff.
   use it until it expires. Minting one is ownership-checked; using
   one is not, which is what makes a link shareable. There is no
   per-link revocation; a short link's name can be revoked (§12.5),
-  the capability underneath cannot.
+  the capability underneath cannot. A signed download is privately
+  cacheable by the receiving browser until the link expires
+  (`Cache-Control: private`, §9.2) — never by a shared cache — and
+  deletion or revocation cannot purge that copy early.
 - **A file-request link admits one guest, once.** It is bound to the
   issuing token's owner, one file up to 1 GiB, and 15 minutes to
   redeem; the first browser to redeem it is the guest, a second is
