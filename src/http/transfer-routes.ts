@@ -75,6 +75,6 @@ export async function getTransferDownload({
     request.method,
     forceDownload,
     request.headers.get("If-Range"),
-    { ifNoneMatch: request.headers.get("If-None-Match"), cacheMaxAgeSeconds },
+    { ifNoneMatch: request.headers.get("If-None-Match"), cacheMaxAgeSeconds, origin: url.origin },
   );
 }

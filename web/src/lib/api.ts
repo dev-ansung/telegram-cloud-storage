@@ -56,6 +56,20 @@ export async function api<T>(token: string, path: string, options: ApiOptions = 
   return JSON.parse(text) as T;
 }
 
+/**
+ * Fetch a file's bytes with the bearer token, as a Blob typed by the
+ * response Content-Type. Dashboard Open/Download use this instead of
+ * minting a signed URL first — one round trip saved before the bytes
+ * move. The caller owns the size cap and the signed-URL fallback.
+ */
+export async function fetchFileBlob(token: string, fileId: string): Promise<Blob> {
+  const res = await fetch(`/api/files/${encodeURIComponent(fileId)}/content`, {
+    headers: { Authorization: `Bearer ${cleanToken(token)}` },
+  });
+  if (!res.ok) throw parseError(res.status, await res.text());
+  return res.blob();
+}
+
 /** Mint a short-lived signed download URL for a file. */
 export async function mintDownloadUrl(
   token: string,

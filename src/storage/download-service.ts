@@ -1,9 +1,6 @@
-// File reconstruction and range reads (TECHNICAL.md §9).
-// The server rebuilds the file from its Telegram chunks and streams it
-// through a ReadableStream in chunk order. Each bounded chunk is verified
-// (byte count + SHA-256) before it is emitted downstream. The whole file
-// is never buffered. Telegram's internal file URL stays server-side; the
-// client receives one continuous stream and never sees chunk boundaries.
+// File reconstruction and range reads (TECHNICAL.md §9). Chunks stream in order, each
+// verified (byte count + SHA-256) before emission; only the ≤10 MiB byte-cache fill
+// buffers a whole file (§9.2). Telegram's file URL and chunk boundaries stay invisible.
 
 import { canAccess } from "../auth/ownership";
 import { mintDownloadCapability } from "../auth/signing";
@@ -13,6 +10,7 @@ import { listFileChunksInRange } from "../db/file-chunks";
 import { type FileChunkRow, findFileById, listFileChunks } from "../db/repositories";
 import { HttpError, notFound, upstreamError } from "../http/errors";
 import { fetchChunkWithFailover, newDownloadBotCache } from "./download-failover";
+import { collectBytes, serveByteCached } from "./edge-cache";
 import { downloadResponseHeaders, ifNoneMatchMatches, notModifiedHeaders } from "./file-headers";
 
 export { downloadResponseHeaders };
@@ -38,17 +36,15 @@ export interface DownloadPlan {
 
 /** Conditional-request inputs a download route forwards. */
 export interface DownloadConditional {
+  origin?: string; // byte-cache key prefix (§9.2); absent = no fill
   ifNoneMatch?: string | null;
   cacheMaxAgeSeconds?: number | null;
   cacheScope?: "private" | "public" | "no-store";
 }
 
-/**
- * Strong ETag: a file ID names one immutable byte sequence (content
- * is never rewritten in place), so the ID itself is the validator.
- * IDs are server-generated (`upl_<uuid>`); percent-encoding keeps a
- * stray quote, backslash, or space from breaking the quoted form.
- */
+/** Strong ETag: a file ID names one immutable byte sequence (never rewritten in
+ *  place), so the ID itself is the validator; percent-encoding keeps a stray quote,
+ *  backslash, or space from breaking the quoted form. */
 function fileEtag(fileId: string): string {
   return `"${encodeURIComponent(fileId)}"`;
 }
@@ -109,15 +105,10 @@ export async function planDownload(
   return plan;
 }
 
-/**
- * Stream a file (or one range of it) in chunk order. Each chunk is
- * fetched from its own bot (striped files span the pool) and verified
- * before emission; if that bot hard-fails, a sibling bot in the same
- * channel retrieves the chunk by forwarding its message (§9.4). The
- * next chunk is prefetched while the current one streams, so
- * switching bots between chunks does not stall playback; at most two
- * chunks are held in memory.
- */
+/** Stream a file (or one range) in chunk order, each chunk fetched from its own bot
+ *  (striped files span the pool) and verified before emission; a hard-failing bot
+ *  falls over to a sibling forwarding its message (§9.4). The next chunk prefetches
+ *  while the current streams; at most two chunks are held in memory. */
 /** The part of one chunk this response emits, or null if none. */
 function sliceForPlan(
   plan: DownloadPlan,
@@ -183,12 +174,9 @@ export function streamFileContent(
   });
 }
 
-/**
- * Chunk rows this response needs, validated before streaming. A range
- * queries only its intersecting parts (§9.2); a full read keeps the
- * whole-map completeness check. Either way the rows must be exactly
- * the expected contiguous absolute part numbers.
- */
+/** Chunk rows this response needs, validated before streaming: a range queries only
+ *  its intersecting parts (§9.2), a full read keeps the whole-map completeness check;
+ *  either way the rows must be exactly the expected contiguous part numbers. */
 async function loadChunks(ctx: AppContext, plan: DownloadPlan): Promise<FileChunkRow[]> {
   const total = Math.ceil(plan.fileSize / plan.chunkSize);
   const { first, last } = plan.range
@@ -256,6 +244,18 @@ export async function serveDownload(
   if (method === "HEAD") {
     return new Response(null, { status: plan.status, headers });
   }
+  // Small signed/bearer GETs: byte cache after the plan check (§9.2).
+  const cached = await serveByteCached(
+    ctx.edgeCache,
+    ctx.waitUntil,
+    conditional.origin,
+    method,
+    plan,
+    headers,
+    () => collectBytes(streamFileContent(ctx, plan, chunks)),
+  );
+
+  if (cached) return cached;
   return new Response(streamFileContent(ctx, plan, chunks), { status: plan.status, headers });
 }
 

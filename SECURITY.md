@@ -63,7 +63,12 @@ telemetry removal). The CHANGELOG's Unreleased entry is the diff.
   different: it publishes the file (below). A signed download is privately
   cacheable by the receiving browser until the link expires
   (`Cache-Control: private`, §9.2) — never by a shared cache — and
-  deletion or revocation cannot purge that copy early.
+  deletion or revocation cannot purge that copy early. Small
+  (≤10 MiB) signed/bearer downloads are also held in the Worker's
+  per-colo Cache API keyed by file ID + ETag, but only ever served
+  after the capability/bearer and ownership plan check, so deleting
+  the file or losing access 404s despite a warm entry; the entry
+  itself holds no filename or token.
 - **A file-request link admits one guest, once.** It is bound to the
   issuing token's owner, one file up to 1 GiB, and 15 minutes to
   redeem; the first browser to redeem it is the guest, a second is

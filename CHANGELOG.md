@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Faster preview: no mint hop, edge byte cache** — dashboard and
+  root-page Open/Download up to 50 MiB fetch
+  `/api/files/{id}/content` with the bearer token and open a Blob
+  URL instead of minting a signed URL first (one round trip saved);
+  larger files, scriptable Open (a Blob URL has no sandbox CSP),
+  and fetch failures fall back to the signed link. Behind it,
+  small (≤10 MiB) signed/bearer GETs are held in the per-colo
+  Workers Cache API keyed by file ID + ETag and served only after
+  the auth + plan check — a repeat preview skips Telegram's
+  `getFile` + download, a deleted or invisible file still 404s,
+  and Range/HEAD bypass. TECHNICAL.md §9.2.
+
 - **Custom aliases publish** — a chosen name (`{alias, public:true}`)
   no longer expires with a signed link: the bytes serve directly
   at `/s/{alias}`, no expiry until revoked or the file is deleted

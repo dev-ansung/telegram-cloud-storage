@@ -120,7 +120,12 @@ export async function getFileRoute({ request, ctx, params }: HandlerArgs): Promi
   return jsonResponse(await getFileInfo(ctx, routeParam(params, "id")));
 }
 
-export async function fileContentRoute({ request, ctx, params }: HandlerArgs): Promise<Response> {
+export async function fileContentRoute({
+  request,
+  ctx,
+  params,
+  url,
+}: HandlerArgs): Promise<Response> {
   // Content is a download: files:read alone sees metadata, never bytes.
   // Every preset that can download carries files:download, and MCP
   // get_download_url already required it.
@@ -134,7 +139,7 @@ export async function fileContentRoute({ request, ctx, params }: HandlerArgs): P
     request.method,
     false,
     request.headers.get("If-Range"),
-    { ifNoneMatch: request.headers.get("If-None-Match") },
+    { ifNoneMatch: request.headers.get("If-None-Match"), origin: url.origin },
   );
 }
 

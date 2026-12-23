@@ -535,8 +535,9 @@ nosniff/no-referrer too.
 
 Chunks stream in order from their recorded bot and credential
 version, verified, then emitted; the next prefetches meanwhile —
-at most two in memory, never the whole file. Client disconnect aborts in-flight/prefetched Telegram
-reads and backoff waits. A mid-stream chunk failure errors a stream
+at most two in memory, never the whole file — except a ≤10 MiB
+byte-cache fill, which buffers the verified bytes (§9.2). Client
+disconnect aborts in-flight/prefetched Telegram reads and waits. A mid-stream chunk failure errors a stream
 whose headers (including `Content-Length`) already went out.
 [DESIGN.md](./DESIGN.md#6-random-access-range-and-chunk-checksumming-detection-not-repair) §6.
 
@@ -576,6 +577,26 @@ other colos, browsers, and shared caches may serve theirs for up
 to a day. A signed link's cached browser copy likewise dies only
 at its max-age, at most `DOWNLOAD_TTL_SECONDS` (§12.5).
 
+Behind those headers, a small (≤10 MiB) signed or bearer GET also
+uses the Workers Cache API as a private byte cache, per colo, for
+one day. Authorization and the download plan run first — a deleted
+or invisible file 404s before the cache is consulted, so an orphan
+entry is never served — and the key is file ID + ETag, never the
+request URL or token, so both doors share one entry. The stored
+response carries internal headers only (no filename or disposition;
+a `public` max-age the Cache API will store, never sent as-is):
+hits and misses answer with the requesting door's headers, so
+disposition, sandbox CSP, and the signed private max-age are
+unchanged. A miss buffers the verified chunk stream (bounded by
+the cap) before the first byte; a hit skips Telegram's `getFile` +
+download entirely. Range and HEAD bypass; a published alias keeps
+its own public entry above. The bundled pages' Open/Download skip
+the mint hop the same way: up to 50 MiB they fetch
+`/api/files/{id}/content` with the bearer token and open a Blob
+URL (inline types in a tab, the rest as a named download); larger
+files, a failed fetch, and scriptable Open — a Blob URL inherits
+the page origin and carries no sandbox CSP — use the signed link.
+
 ### 9.3 Memory and concurrency
 
 Per request: one chunk uploading, up to two downloading, plus
@@ -595,10 +616,10 @@ chunks), fewer with retries or failover. Nothing refuses it up
 front: the stream is cut mid-file when the platform stops the
 fetches. Range requests of ≤~25 chunks each are the workaround;
 the server does not split a GET and the bundled pages send a plain
-one. The one exception is a published alias of 10 MiB or less on
-an edge-cache hit: no Telegram fetch at all, so no ceiling —
-misses, larger published files, and Range follow the arithmetic
-above (§12.5). 4096 chunks and 10 GiB are app caps, not free-plan reach.
+one. The exception is a file of 10 MiB or less on an edge-cache
+hit — published alias (§12.5) or signed/bearer byte cache (§9.2):
+no Telegram fetch at all, so no ceiling. Misses, larger files,
+and Range follow the arithmetic above. 4096 chunks and 10 GiB are app caps, not free-plan reach.
 Download D1 is O(bots) on the happy path (bot rows cached per
 response); failover re-reads the pool per failing chunk (§9.4).
 Counts are regression-tested (§18); CPU and Telegram rate limits
