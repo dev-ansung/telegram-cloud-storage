@@ -32,6 +32,7 @@ const MIGRATIONS = [
   "0010_token_suffix.sql",
   "0011_telemetry_indexes.sql",
   "0012_telegram_errors.sql",
+  "0013_rows_read_indexes.sql",
 ];
 
 /** One fake world (Cloudflare + Telegram + Worker) shared across runs. */

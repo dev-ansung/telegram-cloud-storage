@@ -35,10 +35,16 @@ export function cappedSessionStatement(row: UploadSessionRow, now: string): [str
         status, version, created_at, expires_at, completed_at, created_by_token_id, owner_id)
      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
      WHERE ? IS NULL OR (
-       SELECT COUNT(*) FROM upload_sessions
-       WHERE owner_id = ?
-         AND status IN ('created', 'uploading', 'finalizing')
-         AND expires_at > ?
+       -- LIMIT stops the count at the cap: D1 bills rows read, and an
+       -- unbounded COUNT over an owner's whole session history cost
+       -- millions of rows per bulk import (migration 0013).
+       SELECT COUNT(*) FROM (
+         SELECT 1 FROM upload_sessions
+         WHERE owner_id = ?
+           AND status IN ('created', 'uploading', 'finalizing')
+           AND expires_at > ?
+         LIMIT ?
+       )
      ) < ?`,
     [
       row.id,
@@ -62,6 +68,7 @@ export function cappedSessionStatement(row: UploadSessionRow, now: string): [str
       row.owner_id,
       row.owner_id,
       now,
+      MAX_LIVE_SESSIONS_PER_OWNER,
       MAX_LIVE_SESSIONS_PER_OWNER,
     ],
   ];

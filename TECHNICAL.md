@@ -215,7 +215,11 @@ under; rows from before it stay NULL and fail closed, never
 backfilled — those names live 15 minutes by default, 24 hours at
 the cap, and their tombstones stay; published custom names carry
 no generation binding, §12.5), `0010_token_suffix`, `0011_telemetry_indexes`,
-`0012_telegram_errors` (drops the telemetry tables, §17). Upgrade
+`0012_telegram_errors` (drops the telemetry tables, §17),
+`0013_rows_read_indexes` (covering indexes so the live-session cap,
+admin cleanup lookup, and alias caps read only matching rows — D1
+bills rows read, and the cap count alone cost millions a day once an
+owner held thousands of sessions). Upgrade
 order depends on what is pending (procedure:
 [docs/SETUP.md](docs/SETUP.md)): with prior migrations in, deploy
 first, then apply 0012 — new code tolerates the missing table
@@ -1525,7 +1529,7 @@ The row model was validated statement by statement against local
 workerd D1 `meta.rows_written`, not a live account; budget tests
 are counted regression against published limits, not load tests.
 Numbers are canonical in
-[DESIGN.md](./DESIGN.md#12-capacity-arithmetic-assumptions-labelled-no-benchmarks) §12 (52 rows for a unique one-chunk file at four bots =
+[DESIGN.md](./DESIGN.md#12-capacity-arithmetic-assumptions-labelled-no-benchmarks) §12 (55 rows for a unique one-chunk file at four bots =
 36 + 4 per bot). Not covered: real Telegram or Cloudflare behavior.
 Live verification is the operator's own deployment, by hand —
 striped upload, verified download, Range, cleanup. No automated

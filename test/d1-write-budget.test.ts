@@ -128,22 +128,22 @@ describe("D1 write budget", () => {
     const r = await rig(4);
     const data = bytes("unique-one", 15 * 1024);
 
-    // 22 logical rows, 52 counted: session 4, candidates 12+4,
+    // 22 logical rows, 55 counted: session 7 (0013 composite index), candidates 12+4,
     // assignment 3+1, part reservation and content claim 4+1,
     // physical chunk 4, staging part 4+1, three status transitions
     // 6, file 5, chunk map 3. Single-request drives the multipart
     // lifecycle, so the two doors cost the same.
     const up = await counted(r, "single unique", () => single(r, "a.srt", data));
-    expect(up.rows).toBe(52);
+    expect(up.rows).toBe(55);
     expect(
       (
         await counted(r, "multipart one chunk", () =>
           multipart(r, "m.srt", bytes("unique-m", 15 * 1024), 16 * 1024 * 1024),
         )
       ).rows,
-    ).toBe(52);
+    ).toBe(55);
     // Dedup saves the physical chunk and the content claim only.
-    expect((await counted(r, "single dedup", () => single(r, "b.srt", data))).rows).toBe(45);
+    expect((await counted(r, "single dedup", () => single(r, "b.srt", data))).rows).toBe(48);
     // A client idempotency key is one row plus its primary-key index.
     expect(
       (
@@ -151,7 +151,7 @@ describe("D1 write budget", () => {
           single(r, "c.srt", bytes("unique-c", 15 * 1024), "key-1"),
         )
       ).rows,
-    ).toBe(54);
+    ).toBe(57);
 
     // Reads are reads: no telemetry table, stateless signed URLs.
     const download = await counted(r, "download", () =>
@@ -181,7 +181,7 @@ describe("D1 write budget", () => {
           r.h.call("DELETE", `/api/files/${doomed}`, { token: r.h.admin }),
         )
       ).rows,
-    ).toBe(9);
+    ).toBe(11);
     expect((await counted(r, "cron cleanup", () => runCron(r.h.testEnv.ctx))).rows).toBe(13);
     expect(
       (
@@ -189,7 +189,7 @@ describe("D1 write budget", () => {
           r.h.call("DELETE", `/api/files/${up.out}`, { token: r.h.admin }),
         )
       ).rows,
-    ).toBe(9);
+    ).toBe(11);
     expect((await counted(r, "cron cleanup shared", () => runCron(r.h.testEnv.ctx))).rows).toBe(9);
 
     // The five-minute cron with nothing due: four statements, zero
@@ -198,11 +198,11 @@ describe("D1 write budget", () => {
   });
 
   it("scales with bots and chunks, and prices a guest upload", async () => {
-    // 36 + 4 per bot: every bot added to the pool taxes every file,
+    // 39 + 4 per bot: every bot added to the pool taxes every file,
     // however small, because the candidate snapshot names them all.
     for (const [bots, rows] of [
-      [1, 40],
-      [9, 72],
+      [1, 43],
+      [9, 75],
     ] as const) {
       const r = await rig(bots);
       const up = await counted(r, `single ${bots} bots`, () =>
@@ -218,13 +218,13 @@ describe("D1 write budget", () => {
     const r = await rig(4, 16);
     const big = new Uint8Array(11 * 16);
     for (let i = 0; i < 11; i++) big.set(bytes(`big${i}-`.padEnd(8, "z"), 16), i * 16);
-    expect((await counted(r, "11 chunks", () => multipart(r, "big.bin", big, 16))).rows).toBe(262);
+    expect((await counted(r, "11 chunks", () => multipart(r, "big.bin", big, 16))).rows).toBe(265);
     expect(
       (await counted(r, "11 chunks dedup", () => multipart(r, "big2.bin", big, 16))).rows,
-    ).toBe(185);
+    ).toBe(188);
 
     // Guest: minting is stateless; redemption adds the invitation row
-    // and its expiry touch to the same lifecycle (52 + 4 + 2).
+    // and its expiry touch to the same lifecycle (55 + 4 + 2).
     const g = await rig(4);
     const link = await counted(g, "guest mint", () => mintLink(g.h, g.h.admin));
     expect(link.rows).toBe(0);
@@ -248,7 +248,7 @@ describe("D1 write budget", () => {
       );
     });
     expect(guest.out.status).toBe(200);
-    expect(guest.rows).toBe(58);
+    expect(guest.rows).toBe(61);
 
     // A cold token's first request: last_used_at, no indexed column.
     const token = await g.h.scopedToken(["files:read"]);

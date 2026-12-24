@@ -155,7 +155,7 @@ bind first (DESIGN.md §12).
   alias of 10 MiB or less served from the edge cache fetches
   nothing from Telegram (TECHNICAL.md §12.5).
 - **~1,900 small files a day, as arithmetic.** D1 allows 100,000
-  rows written a day and a small unique upload costs 52 at four
+  rows written a day and a small unique upload costs 55 at four
   enabled bots: 100,000 / 52 ≈ 1,900. That is a ceiling, not a
   promise — deletes, retries, and everything else that writes
   spend the same budget.
